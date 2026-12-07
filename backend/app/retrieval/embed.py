@@ -62,8 +62,8 @@ class BgeM3Embedder:
 
 
 def get_embedder(name: str) -> Embedder:
-    if name == "fake":
+    if name in ("fake", FakeEmbedder.name):
         return FakeEmbedder()
-    if name in ("bge-m3", "bge_m3"):
+    if name in ("bge-m3", "bge_m3", BgeM3Embedder.name):
         return BgeM3Embedder()
     raise ValueError(f"embedder không hỗ trợ: {name}")

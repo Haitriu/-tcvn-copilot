@@ -76,6 +76,7 @@ def test_fake_embedder_deterministic_and_normalized() -> None:
     sim_near = float(e.embed(["bề rộng làn xe"])[0] @ e.embed(["bề rộng một làn xe tối thiểu"])[0])
     sim_far = float(e.embed(["bề rộng làn xe"])[0] @ e.embed(["dự toán chi phí quản lý dự án"])[0])
     assert sim_near > sim_far
+    assert get_embedder(FakeEmbedder.name).name == get_embedder("fake").name  # tên lưu trong IndexVersion tra ngược được
     with pytest.raises(ValueError):
         get_embedder("khong-co")
 
