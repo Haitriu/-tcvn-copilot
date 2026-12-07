@@ -53,6 +53,7 @@ def init_db(engine: Engine) -> None:
     from app.auth import models as auth_models  # noqa: F401
     from app.documents import models as document_models  # noqa: F401
     from app.jobs import models as job_models  # noqa: F401
+    from app.validity import models as validity_models  # noqa: F401
 
     filename = engine.url.database
     if (
