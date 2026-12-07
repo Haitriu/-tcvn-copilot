@@ -5,6 +5,8 @@ from app.jobs.worker import run_once
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from .conftest import login_headers, make_user
+
 
 def test_api_health(settings: Settings) -> None:
     with TestClient(create_app(settings)) as client:
@@ -23,7 +25,10 @@ def test_api_get_job_exists_and_404(settings: Settings, db: Session) -> None:
     db.refresh(queued_job)
     db.refresh(done_job)
 
+    make_user(db, "viewer1", "viewer")
     with TestClient(create_app(settings)) as client:
+        assert client.get(f"/jobs/{queued_job.id}").status_code == 401
+        client.headers.update(login_headers(client, "viewer1"))
         first_resp = client.get(f"/jobs/{queued_job.id}")
         assert first_resp.status_code == 200
         first_data = first_resp.json()

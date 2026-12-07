@@ -98,11 +98,11 @@ def test_prod_rejects_default_or_blank_jwt_secret(
 def test_prod_accepts_custom_jwt_secret(monkeypatch: pytest.MonkeyPatch) -> None:
     _clear_config_env(monkeypatch)
     monkeypatch.setenv("ENV", "prod")
-    monkeypatch.setenv("JWT_SECRET", "prod-strong-secret-key")
+    monkeypatch.setenv("JWT_SECRET", "prod-strong-secret-key-with-32-plus-bytes")
     get_settings.cache_clear()
     try:
         settings = Settings()
         assert settings.env == "prod"
-        assert settings.jwt_secret == "prod-strong-secret-key"
+        assert settings.jwt_secret == "prod-strong-secret-key-with-32-plus-bytes"
     finally:
         get_settings.cache_clear()
