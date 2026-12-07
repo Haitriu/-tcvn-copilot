@@ -1,0 +1,44 @@
+# Chạy trên VPS: cp deploy/.env.example .env  (điền JWT_SECRET, POSTGRES_PASSWORD, ANTHROPIC_API_KEY)  →  docker compose up -d --build
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tcvn
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?đặt POSTGRES_PASSWORD trong .env}
+      POSTGRES_DB: tcvn
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tcvn"]
+      interval: 5s
+      retries: 10
+
+  api: &app
+    build: { context: ., dockerfile: deploy/Dockerfile.api }
+    restart: unless-stopped
+    depends_on: { db: { condition: service_healthy } }
+    environment: &env
+      ENV: prod
+      DATABASE_URL: postgresql+psycopg://tcvn:${POSTGRES_PASSWORD}@db:5432/tcvn
+      JWT_SECRET: ${JWT_SECRET:?đặt JWT_SECRET (>= 32 ký tự) trong .env}
+      DATA_DIR: /app/data
+      LLM_PROVIDER: ${LLM_PROVIDER:-claude}
+      EMBEDDER: ${EMBEDDER:-fake}
+      RULES_PATH: ${RULES_PATH:-/app/data/samples/rules_sample.yaml}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    volumes: [appdata:/app/data]
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "app.jobs.worker"]
+    ports: []
+
+  web:
+    build: { context: ., dockerfile: deploy/Dockerfile.web }
+    restart: unless-stopped
+    depends_on: [api]
+    ports: ["80:80"]
+
+volumes:
+  pgdata:
+  appdata:
