@@ -10,7 +10,13 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest", "pytest-cov", "ruff"]
+dev = [
+    "fpdf2>=2.9.0",
+    "psycopg[binary]>=3.3.9",
+    "pytest",
+    "pytest-cov",
+    "ruff",
+]
 
 [tool.uv]
 package = false
