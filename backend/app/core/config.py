@@ -31,7 +31,9 @@ class Settings(BaseSettings):
     def resolve_defaults(self) -> Self:
         if "upload_dir" not in self.model_fields_set:
             self.upload_dir = self.data_dir / "uploads"
-        if self.env == "prod" and self.jwt_secret.strip() in ("", DEV_JWT_SECRET):
+        if self.env == "prod" and (
+            self.jwt_secret.strip() in ("", DEV_JWT_SECRET) or len(self.jwt_secret.encode()) < 32
+        ):
             raise ValueError("Cần cấu hình JWT_SECRET riêng cho môi trường prod")
         return self
 

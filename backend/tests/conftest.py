@@ -31,3 +31,20 @@ def db(settings: Settings) -> Iterator[Session]:
             yield session
     finally:
         engine.dispose()
+
+
+def make_user(db: Session, username: str, role: str, password: str = "mat-khau-an-toan-123") -> int:
+    """Tạo user trực tiếp trong DB cho test; trả id."""
+    from app.auth.models import User
+    from app.auth.security import hash_password
+
+    user = User(username=username, password_hash=hash_password(password), role=role)
+    db.add(user)
+    db.commit()
+    return user.id
+
+
+def login_headers(client: object, username: str, password: str = "mat-khau-an-toan-123") -> dict[str, str]:
+    response = client.post("/auth/login", json={"username": username, "password": password})  # type: ignore[attr-defined]
+    assert response.status_code == 200, response.text
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}

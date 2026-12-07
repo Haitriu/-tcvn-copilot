@@ -7,6 +7,10 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.auth.admin import router as admin_router
+from app.auth.deps import require_role
+from app.auth.models import User
+from app.auth.router import router as auth_router
 from app.core.config import Settings
 from app.core.db import engine, get_db, init_db, make_engine
 from app.jobs.models import Job
@@ -28,7 +32,11 @@ class JobStatus(BaseModel):
 
 
 @jobs_router.get("/{id}")
-def get_job(id: int, db: Annotated[Session, Depends(get_db)]) -> JobStatus:
+def get_job(
+    id: int,
+    db: Annotated[Session, Depends(get_db)],
+    _user: Annotated[User, Depends(require_role("viewer"))],
+) -> JobStatus:
     job = db.get(Job, id)
     if job is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy job")
@@ -61,6 +69,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    application.include_router(auth_router)
+    application.include_router(admin_router)
     application.include_router(jobs_router)
     return application
 
