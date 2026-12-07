@@ -2,3 +2,4 @@
 
 from app.ingest import service as _ingest  # noqa: F401
 from app.retrieval import index as _retrieval  # noqa: F401
+from app.review import pipeline as _review  # noqa: F401
