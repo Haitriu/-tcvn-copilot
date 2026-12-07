@@ -109,3 +109,27 @@ def _handle(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
     run = review(db, payload["source_document_id"], get_provider(settings), config, at_date=at, user_id=payload.get("user_id"))
     db.commit()
     return {"review_run_id": run.id, **(run.summary or {})}
+
+
+@job_handler("review_upload")
+def _handle_upload(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
+    """Ingest hồ sơ vừa upload rồi rà soát (dùng chỉ mục đang hoạt động nếu có)."""
+    from pathlib import Path
+
+    from app.core.config import get_settings
+    from app.documents.models import StoredFile
+    from app.ingest.service import ingest_file
+    from app.llm.base import get_provider
+    from app.qa.service import get_retriever
+
+    settings = get_settings()
+    stored = db.get(StoredFile, payload["stored_file_id"])
+    source = ingest_file(db, stored, payload.get("dataset_version_id"))
+    rules = load_rules(Path(settings.rules_path).read_text(encoding="utf-8")) if settings.rules_path else []
+    config = ReviewConfig(rules, settings.llm_model_extract, settings.llm_model_judge,
+                          confidential=bool(payload.get("confidential")))
+    at = date.fromisoformat(payload["at_date"]) if payload.get("at_date") else None
+    run = review(db, source.id, get_provider(settings), config, at_date=at, retriever=get_retriever(db, settings),
+                 user_id=payload.get("user_id"))
+    db.commit()
+    return {"review_run_id": run.id, "source_document_id": source.id, **(run.summary or {})}

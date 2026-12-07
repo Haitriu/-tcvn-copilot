@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.api.routes import router as api_router
 from app.auth.admin import router as admin_router
 from app.auth.deps import require_role
 from app.auth.models import User
@@ -72,6 +73,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(auth_router)
     application.include_router(admin_router)
     application.include_router(jobs_router)
+    application.include_router(api_router)
     return application
 
 

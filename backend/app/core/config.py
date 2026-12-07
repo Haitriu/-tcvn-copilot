@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     jwt_access_minutes: PositiveInt = 15
     jwt_refresh_days: PositiveInt = 7
     admin_password: SecretStr | None = Field(default=None, exclude=True, repr=False)
+    rules_path: Path | None = None
     job_max_attempts: PositiveInt = 3
     job_poll_interval_s: PositiveFloat = 1.0
     llm_provider: str = "fake"
