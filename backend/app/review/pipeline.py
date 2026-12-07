@@ -14,7 +14,7 @@ from app.llm.base import LLMProvider
 from app.qa.verifier import Passage
 from app.review.judge import judge
 from app.review.models import Finding, ReviewRun
-from app.review.params import extract_params
+from app.review.params import extract_params_report
 from app.review.rules import Rule, evaluate, load_rules
 from app.validity.refs import extract_refs
 from app.validity.service import check_text
@@ -58,7 +58,19 @@ def review(db: Session, source_id: int, llm: LLMProvider, config: ReviewConfig, 
                 clause=res.current_doc_key, location=_location_of(db, source_id, res.mention_key.split(":")[0]))
 
     # 2) Thông số + luật ngưỡng.
-    params = [] if config.confidential else extract_params(llm, source.full_text, config.rules, model=config.model_extract)
+    if config.confidential:
+        params, failed_windows = [], 0
+        add("info", "coverage", "Hồ sơ đánh dấu mật: KHÔNG gửi nội dung cho LLM nên bỏ qua kiểm tra thông số và điều khoản định tính; "
+            "chỉ kiểm tra hiệu lực văn bản viện dẫn. Cần rà soát thủ công các phần còn lại.")
+    else:
+        extraction = extract_params_report(llm, source.full_text, config.rules, model=config.model_extract)
+        params, failed_windows = extraction.params, extraction.failed_windows
+        if failed_windows:
+            add("warning", "coverage", f"Không trích xuất được thông số ở {failed_windows}/{extraction.windows} đoạn hồ sơ do dịch vụ LLM lỗi "
+                "hoặc trả kết quả không hợp lệ. Kiểm tra thông số CHƯA đầy đủ — không kết luận 'đạt' từ báo cáo này; hãy chạy lại.")
+        elif config.rules and not params:
+            add("info", "coverage", f"Không tìm thấy thông số nào thuộc danh sách {len({r.param for r in config.rules})} thông số có luật kiểm tra. "
+                "Cần rà soát thông số thủ công.")
     for r in evaluate(config.rules, params):
         rule, p = r.rule, r.param
         where = p.location or ""
@@ -89,7 +101,8 @@ def review(db: Session, source_id: int, llm: LLMProvider, config: ReviewConfig, 
                     citation={"citations": [{"chunk_id": c.chunk_id, "quote": c.quote} for c in j.citations]})
     db.add_all(findings)
     run.summary = {"errors": sum(f.severity == "error" for f in findings), "warnings": sum(f.severity == "warning" for f in findings),
-                   "params_extracted": len(params), "sentences_judged": judged}
+                   "params_extracted": len(params), "sentences_judged": judged,
+                   "extraction_failed_windows": failed_windows}
     db.flush()
     return run
 
