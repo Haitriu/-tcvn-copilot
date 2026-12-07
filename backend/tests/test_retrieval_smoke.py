@@ -1,0 +1,144 @@
+from datetime import date
+
+import numpy as np
+import pytest
+from app.documents.models import StoredFile
+from app.ingest.models import Chunk, SourceDocument
+from app.jobs import queue
+from app.jobs.worker import run_once
+from app.retrieval.embed import FakeEmbedder, fold, get_embedder, tokens
+from app.retrieval.hybrid import Retriever
+from app.retrieval.index import active_index, build_index, load_index, promote_index
+from app.retrieval.rerank import OverlapReranker
+from app.validity.models import LegalDoc, Relation
+from sqlalchemy.orm import Session
+
+CORPUS = {
+    "TCVN 4054:2005": [
+        "Bề rộng một làn xe tối thiểu bằng 3,5 m đối với đường cấp III trở lên",
+        "Tầm nhìn tối thiểu phải bảo đảm an toàn giao thông ở mọi vị trí trên tuyến",
+        "Độ dốc dọc lớn nhất của đường cấp IV vùng núi không vượt quá 9 phần trăm",
+    ],
+    "10/2021/NĐ-CP": [
+        "Chi phí đầu tư xây dựng bao gồm chi phí bồi thường và chi phí quản lý dự án",
+        "Dự toán xây dựng được xác định theo định mức và giá xây dựng công trình",
+    ],
+    "TCVN 4054:1998": [
+        "Bề rộng một làn xe tối thiểu bằng 3,0 m đối với đường cấp III",
+    ],
+}
+
+
+@pytest.fixture
+def corpus(db: Session) -> dict[str, list[int]]:
+    from app.auth.models import User
+
+    db.add(User(username="seed", password_hash="x", role="admin"))
+    old = LegalDoc(key="TCVN 4054:1998", doc_type="TCVN", status="in_force", effective_date=date(1998, 1, 1))
+    new = LegalDoc(key="TCVN 4054:2005", doc_type="TCVN", status="in_force", effective_date=date(2005, 1, 1))
+    db.add_all([old, new])
+    db.flush()
+    db.add(Relation(from_doc_id=new.id, relation="replaces", to_doc_id=old.id, effective_date=date(2005, 1, 1)))
+    ids: dict[str, list[int]] = {}
+    for number, texts in CORPUS.items():
+        stored = StoredFile(sha256=number.replace(" ", "x"), original_name=number, size=1, path="-")
+        db.add(stored)
+        db.flush()
+        source = SourceDocument(stored_file_id=stored.id, dataset_version_id=None, doc_type="TCVN", doc_number=number)
+        db.add(source)
+        db.flush()
+        ids[number] = []
+        for seq, text in enumerate(texts):
+            chunk = Chunk(source_document_id=source.id, seq=seq, label=f"Mục {seq}", path=[number], kind="text",
+                          text=text, page_from=1, page_to=1, char_start=0, char_end=len(text))
+            db.add(chunk)
+            db.flush()
+            ids[number].append(chunk.id)
+    db.commit()
+    return ids
+
+
+def make_retriever(db: Session, tmp_path, reranker=None) -> Retriever:
+    emb = FakeEmbedder()
+    version = build_index(db, emb, root=tmp_path / "idx")
+    return Retriever(db, version, emb, reranker)
+
+
+def test_fold_and_tokens() -> None:
+    assert fold("Đường Ô TÔ, độ dốc") == "duong o to, do doc"
+    assert tokens("Bề rộng làn xe") == tokens("be rong lan xe")
+
+
+def test_fake_embedder_deterministic_and_normalized() -> None:
+    e = FakeEmbedder()
+    a, b = e.embed(["làn xe rộng 3,5 m", "làn xe rộng 3,5 m"])
+    assert np.allclose(a, b) and np.linalg.norm(a) == pytest.approx(1.0, abs=1e-5)
+    sim_near = float(e.embed(["bề rộng làn xe"])[0] @ e.embed(["bề rộng một làn xe tối thiểu"])[0])
+    sim_far = float(e.embed(["bề rộng làn xe"])[0] @ e.embed(["dự toán chi phí quản lý dự án"])[0])
+    assert sim_near > sim_far
+    with pytest.raises(ValueError):
+        get_embedder("khong-co")
+
+
+def test_index_roundtrip_and_promote(db: Session, corpus, tmp_path) -> None:
+    v1 = build_index(db, FakeEmbedder(), root=tmp_path)
+    v2 = build_index(db, FakeEmbedder(), root=tmp_path)
+    matrix, ids = load_index(v1)
+    assert matrix.shape == (6, 256) and sorted(ids) == sorted(i for v in corpus.values() for i in v)
+    promote_index(db, v1.id)
+    promote_index(db, v2.id)
+    db.commit()
+    db.refresh(v1)
+    assert active_index(db).id == v2.id and v1.status == "archived"
+
+
+def test_search_finds_relevant_chunk_and_excludes_replaced_doc(db: Session, corpus, tmp_path) -> None:
+    r = make_retriever(db, tmp_path)
+    hits = r.search("bề rộng làn xe tối thiểu đường cấp III", k=3, at_date=date(2024, 1, 1))
+    assert hits[0].chunk_id == corpus["TCVN 4054:2005"][0]
+    assert corpus["TCVN 4054:1998"][0] not in [h.chunk_id for h in hits]  # văn bản đã bị thay thế bị loại
+    with_expired = r.search("bề rộng làn xe tối thiểu đường cấp III", k=3, at_date=date(2024, 1, 1), include_expired=True)
+    assert corpus["TCVN 4054:1998"][0] in [h.chunk_id for h in with_expired]
+    # Tại năm 2000 bản 1998 còn hiệu lực nên được trả về.
+    old = r.search("bề rộng làn xe tối thiểu đường cấp III", k=3, at_date=date(2000, 1, 1))
+    assert corpus["TCVN 4054:1998"][0] in [h.chunk_id for h in old]
+
+
+def test_hit_at_k_on_queries_without_diacritics(db: Session, corpus, tmp_path) -> None:
+    r = make_retriever(db, tmp_path)
+    cases = {
+        "cho toi biet do doc doc toi da duong cap IV vung nui": corpus["TCVN 4054:2005"][2],
+        "dutoan xay dung xac dinh theo dinh muc": corpus["10/2021/NĐ-CP"][1],
+        "chi phi boi thuong va quan ly du an": corpus["10/2021/NĐ-CP"][0],
+        "tam nhin an toan giao thong": corpus["TCVN 4054:2005"][1],
+    }
+    found = sum(expected in [h.chunk_id for h in r.search(q, k=3, at_date=date(2024, 1, 1))]
+                for q, expected in cases.items())
+    assert found >= 3
+
+
+def test_hybrid_ranks_reported_and_reranker_used(db: Session, corpus, tmp_path) -> None:
+    r = make_retriever(db, tmp_path, OverlapReranker())
+    hits = r.search("tầm nhìn tối thiểu", k=2, at_date=date(2024, 1, 1))
+    assert hits[0].chunk_id == corpus["TCVN 4054:2005"][1] and hits[0].rerank_score > 0
+    assert hits[0].bm25_rank is not None and hits[0].dense_rank is not None
+    assert r.search("", k=2) is not None
+
+
+def test_embedder_mismatch_rejected_and_empty_corpus(db: Session, tmp_path) -> None:
+    version = build_index(db, FakeEmbedder(), root=tmp_path)
+    assert version.n_chunks == 0 and Retriever(db, version, FakeEmbedder()).search("bất kỳ") == []
+
+    class Other(FakeEmbedder):
+        name = "other"
+
+    with pytest.raises(ValueError):
+        Retriever(db, version, Other())
+
+
+def test_reindex_job(db: Session, corpus, settings) -> None:
+    job = queue.enqueue(db, "reindex", {})
+    db.commit()
+    assert run_once(db, "w")
+    db.refresh(job)
+    assert job.status == "succeeded" and job.result["n_chunks"] == 6
