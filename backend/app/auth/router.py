@@ -3,7 +3,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 from sqlalchemy.orm import Session
 
 from app.auth.deps import get_current_user, unauthorized
@@ -27,8 +27,16 @@ AppSettings = Annotated[Settings, Depends(get_settings)]
 
 
 class LoginIn(BaseModel):
-    username: str
-    password: str
+    # Giới hạn độ dài chống tốn tài nguyên băm; NUL bị Postgres từ chối (sẽ thành lỗi 500 nếu lọt xuống DB).
+    username: str = Field(max_length=255)
+    password: str = Field(max_length=1024)
+
+    @field_validator("username", "password")
+    @classmethod
+    def no_nul(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("ký tự không hợp lệ")
+        return value
 
 
 class RefreshIn(BaseModel):
