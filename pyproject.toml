@@ -24,12 +24,12 @@ dependencies = [
   "anthropic",
   "scikit-learn>=1.9.1",
   "joblib>=1.6.0",
+  "psycopg[binary]>=3.3.9",
 ]
 
 [dependency-groups]
 dev = [
     "fpdf2>=2.9.0",
-    "psycopg[binary]>=3.3.9",
     "pytest",
     "pytest-cov",
     "ruff",
