@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Self
 
-from pydantic import PositiveFloat, PositiveInt, model_validator
+from pydantic import Field, PositiveFloat, PositiveInt, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEV_JWT_SECRET = "dev-secret-change-me"
@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     max_upload_mb: PositiveInt = 200
     env: Literal["dev", "prod"] = "dev"
     jwt_secret: str = DEV_JWT_SECRET
+    jwt_access_minutes: PositiveInt = 15
+    jwt_refresh_days: PositiveInt = 7
+    admin_password: SecretStr | None = Field(default=None, exclude=True, repr=False)
     job_max_attempts: PositiveInt = 3
     job_poll_interval_s: PositiveFloat = 1.0
     llm_provider: str = "fake"
