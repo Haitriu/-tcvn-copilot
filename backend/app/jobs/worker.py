@@ -10,7 +10,10 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.db import SessionLocal, engine, init_db
-from app.jobs import queue
+from app.jobs import (
+    handlers,  # noqa: F401  (đăng ký handler)
+    queue,
+)
 from app.jobs.registry import get_handler
 
 logger = logging.getLogger(__name__)

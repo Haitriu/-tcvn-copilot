@@ -1,0 +1,243 @@
+"""Nhận diện cấu trúc văn bản (Chương/Mục/Điều/Khoản/Điểm hoặc mục số TCVN) và chia thành chunk trích dẫn được."""
+
+import re
+from dataclasses import dataclass, field
+
+from app.ingest.extract import Line, RawDocument, Table
+from app.validity.refs import doc_type_of, extract_refs
+
+CHUONG = re.compile(r"^(?:Chương|CHƯƠNG)\s+([IVXLC]+|\d+)\b[.:]?\s*(.*)$")
+MUC = re.compile(r"^(?:Mục|MỤC)\s+(\d+|[IVXLC]+)\b[.:]?\s*(.*)$")
+DIEU = re.compile(r"^Điều\s+(\d+[a-zđ]?)\s*[.:]\s*(.*)$")
+KHOAN = re.compile(r"^(\d{1,2})[.)]\s+(\S.*)$")
+DIEM = re.compile(r"^([a-zđ])\)\s+\S")
+PHULUC = re.compile(r"^(?:PHỤ LỤC|Phụ lục)\s+([A-ZĐ0-9]+)\b[.:]?\s*(.*)$")
+SECTION = re.compile(r"^(\d{1,2}(?:\.\d{1,2}){0,3})\.?\s+([A-ZÀ-ỸĐ][^\n]{2,150})$")
+TABLE_TITLE = re.compile(r"^(?:Bảng|BẢNG)\s+([A-ZĐ]?\.?\d+[\w.]*)\s*[-–—:.]?\s*(.*)$")
+SENTENCE_END = (".", ";", ":", "!", "?")
+
+
+@dataclass
+class ChunkData:
+    seq: int
+    label: str
+    path: list[str]
+    kind: str
+    text: str
+    page_from: int
+    page_to: int
+    char_start: int
+    char_end: int
+    table_markdown: str | None = None
+    part: int = 1
+
+
+@dataclass
+class ParsedDocument:
+    doc_type: str
+    doc_number: str | None
+    title: str | None
+    full_text: str
+    chunks: list[ChunkData] = field(default_factory=list)
+
+
+@dataclass
+class _Unit:
+    path: list[str]
+    label: str
+    parent: tuple
+    kind: str = "text"
+    lines: list[tuple[str, int, int]] = field(default_factory=list)  # (text, page, offset)
+    heading_lines: int = 1
+    table_md: str | None = None
+    page_to: int = 0
+
+    @property
+    def body(self) -> str:
+        return "\n".join(t for t, _, _ in self.lines[self.heading_lines:]).strip()
+
+
+def _join_wrapped(lines: list[Line]) -> list[Line]:
+    """Nối dòng bị ngắt giữa câu: dòng trước không kết thúc câu và dòng sau bắt đầu chữ thường."""
+    out: list[Line] = []
+    for ln in lines:
+        if out and out[-1].page <= ln.page and ln.text[:1].islower() and not out[-1].text.endswith(SENTENCE_END) \
+                and not DIEM.match(ln.text):
+            out[-1] = Line(out[-1].text + " " + ln.text, out[-1].page)
+        else:
+            out.append(ln)
+    return out
+
+
+def detect_metadata(raw: RawDocument, overrides: dict | None) -> tuple[str, str | None, str | None]:
+    overrides = overrides or {}
+    head = " ".join(e.text for e in raw.elements[:25] if isinstance(e, Line))
+    number = overrides.get("doc_number")
+    doc_type = overrides.get("doc_type")
+    if number is None:
+        refs = extract_refs(head)
+        if refs:
+            number, doc_type = refs[0].key, doc_type or doc_type_of(refs[0].key)
+    if doc_type is None:
+        upper = head.upper()
+        doc_type = next((t for k, t in (("NGHỊ ĐỊNH", "NGHI_DINH"), ("THÔNG TƯ", "THONG_TU"), ("QUYẾT ĐỊNH", "QUYET_DINH"),
+                                         ("LUẬT", "LUAT")) if k in upper), "KHAC")
+    title = overrides.get("title")
+    if title is None:
+        for e in raw.elements[:25]:
+            if isinstance(e, Line) and len(e.text) > 12 and sum(c.isupper() for c in e.text) / max(
+                    sum(c.isalpha() for c in e.text), 1) > 0.6 and not extract_refs(e.text):
+                title = e.text
+                break
+    return doc_type, number, title
+
+
+def parse(raw: RawDocument, overrides: dict | None = None, *, max_chars: int = 2000, min_chars: int = 200) -> ParsedDocument:
+    doc_type, number, title = detect_metadata(raw, overrides)
+    # Gom dòng liên tiếp rồi nối dòng gãy; giữ nguyên thứ tự với bảng.
+    elements: list = []
+    buffer: list[Line] = []
+    for e in raw.elements:
+        if isinstance(e, Line):
+            buffer.append(e)
+        else:
+            elements += _join_wrapped(buffer) + [e]
+            buffer = []
+    elements += _join_wrapped(buffer)
+
+    has_articles = any(isinstance(e, Line) and DIEU.match(e.text) for e in elements)
+    prefix = number or title or "Văn bản"
+    units: list[_Unit] = []
+    full: list[str] = []
+    offset = 0
+
+    def emit(text: str) -> int:
+        nonlocal offset
+        start = offset
+        full.append(text)
+        offset += len(text) + 1
+        return start
+
+    state = {"chuong": None, "muc": None, "dieu": None, "phuluc": None}
+    section_stack: list[tuple[tuple[int, ...], str]] = []
+    last_child: dict[tuple[int, ...], int] = {}
+    cur: _Unit | None = None
+    pending_title: tuple[str, str] | None = None
+
+    def base_path() -> list[str]:
+        return [prefix] + [v for k in ("phuluc", "chuong", "muc") if (v := state[k])]
+
+    def add_line(unit: _Unit, text: str, page: int) -> None:
+        unit.lines.append((text, page, emit(text)))
+        unit.page_to = max(unit.page_to, page)
+
+    def start(unit: _Unit, text: str, page: int) -> _Unit:
+        units.append(unit)
+        add_line(unit, text, page)
+        return unit
+
+    for e in elements:
+        if isinstance(e, Table):
+            title_text, tlabel = (pending_title or ("", f"Bảng (trang {e.page})"))
+            pending_title = None
+            parent = tuple(cur.path) if cur else (prefix,)
+            unit = _Unit(path=(cur.path if cur else [prefix]) + [tlabel], label=tlabel, parent=parent, kind="table",
+                         heading_lines=0)
+            md = e.markdown()
+            unit.table_md = md
+            start(unit, (title_text + "\n" if title_text else "") + md, e.page)
+            unit.page_to = e.page_to or e.page
+            continue
+        text, page = e.text, e.page
+        if (m := TABLE_TITLE.match(text)) and len(text) < 200:
+            pending_title = (text, f"Bảng {m.group(1)}")
+            if cur is not None:
+                add_line(cur, text, page)
+            continue
+        pending_title = None
+        if m := PHULUC.match(text):
+            state.update(phuluc=f"Phụ lục {m.group(1)}", chuong=None, muc=None, dieu=None)
+            cur = start(_Unit(base_path(), f"Phụ lục {m.group(1)}", tuple(base_path())), text, page)
+            section_stack, last_child = [], {}
+        elif m := CHUONG.match(text):
+            state.update(chuong=f"Chương {m.group(1)}", muc=None, dieu=None)
+            cur = start(_Unit(base_path(), state["chuong"], tuple(base_path())), text, page)
+        elif has_articles and (m := MUC.match(text)):
+            state.update(muc=f"Mục {m.group(1)}", dieu=None)
+            cur = start(_Unit(base_path(), state["muc"], tuple(base_path())), text, page)
+        elif m := DIEU.match(text):
+            state["dieu"] = f"Điều {m.group(1)}"
+            cur = start(_Unit(base_path() + [state["dieu"]], state["dieu"], tuple(base_path() + [state["dieu"]])), text, page)
+        elif has_articles and state["dieu"] and (m := KHOAN.match(text)):
+            path = base_path() + [state["dieu"], f"Khoản {m.group(1)}"]
+            cur = start(_Unit(path, f"{state['dieu']} Khoản {m.group(1)}", tuple(base_path() + [state["dieu"]]), heading_lines=0),
+                        text, page)
+        elif has_articles and cur is not None and state["dieu"] and (m := DIEM.match(text)):
+            add_line(cur, text, page)
+        elif not has_articles and (m := SECTION.match(text)) and _plausible(m.group(1), last_child, section_stack):
+            parts = tuple(int(p) for p in m.group(1).split("."))
+            while section_stack and len(section_stack[-1][0]) >= len(parts):
+                section_stack.pop()
+            section_stack.append((parts, f"Mục {m.group(1)}"))
+            last_child[parts[:-1]] = parts[-1]
+            path = [prefix] + [f"{s[1]}" for s in section_stack[:-1]] + [f"Mục {m.group(1)} {m.group(2)}".strip()]
+            cur = start(_Unit(path, f"Mục {m.group(1)}", tuple(path[:-1])), text, page)
+        elif cur is not None:
+            add_line(cur, text, page)
+        else:
+            cur = start(_Unit([prefix], "Mở đầu", (prefix,)), text, page)
+
+    return ParsedDocument(doc_type, number, title, "\n".join(full), _finalize(units, max_chars, min_chars))
+
+
+def _plausible(num: str, last_child: dict, stack: list) -> bool:
+    parts = tuple(int(p) for p in num.split("."))
+    parent = parts[:-1]
+    if parent and not any(s[0] == parent for s in stack):
+        return False
+    expected = last_child.get(parent, 0) + 1
+    # Cấp 1 hay nhảy cóc (mục 1 → mục 5 vì các mục giữa là thuật ngữ/tài liệu viện dẫn); cấp sâu hơn chặt hơn.
+    return expected <= parts[-1] <= expected + (10 if not parent else 2)
+
+
+def _finalize(units: list[_Unit], max_chars: int, min_chars: int) -> list[ChunkData]:
+    # Bỏ đơn vị chỉ có tiêu đề (đã nằm trong path của con); gộp đơn vị ngắn vào anh em kế tiếp cùng cha.
+    kept = [u for u in units if u.kind == "table" or u.body or (u.heading_lines == 0 and u.lines)]
+    merged: list[_Unit] = []
+    for u in kept:
+        if merged and merged[-1].kind == "text" and u.kind == "text" and merged[-1].parent == u.parent \
+                and len(merged[-1].body) + len(merged[-1].lines[0][0]) < min_chars:
+            prev = merged.pop()
+            u.lines = prev.lines + u.lines
+            u.heading_lines = 0
+            u.label = f"{prev.label} – {u.label}" if prev.label != u.label else u.label
+            u.path = prev.path
+        merged.append(u)
+    chunks: list[ChunkData] = []
+    for u in merged:
+        header = " › ".join(u.path)
+        pages = [p for _, p, _ in u.lines]
+        text_all = "\n".join(t for t, _, _ in u.lines)
+        pieces = [text_all] if len(text_all) <= max_chars or u.kind == "table" else _split(text_all, max_chars)
+        char_start = u.lines[0][2]
+        for i, piece in enumerate(pieces, start=1):
+            chunks.append(ChunkData(
+                seq=len(chunks), label=u.label + (f" (phần {i}/{len(pieces)})" if len(pieces) > 1 else ""),
+                path=list(u.path), kind=u.kind, text=f"{header}\n{piece}", page_from=min(pages),
+                page_to=max(pages + [u.page_to]), char_start=char_start + text_all.find(piece),
+                char_end=char_start + text_all.find(piece) + len(piece), table_markdown=u.table_md, part=i,
+            ))
+    return chunks
+
+
+def _split(text: str, max_chars: int) -> list[str]:
+    parts, current = [], ""
+    for para in re.split(r"(?<=[.;:])\s+|\n", text):
+        if current and len(current) + len(para) + 1 > max_chars:
+            parts.append(current)
+            current = para
+        else:
+            current = f"{current} {para}".strip() if current else para
+    if current:
+        parts.append(current)
+    return parts
