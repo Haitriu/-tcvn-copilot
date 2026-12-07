@@ -1,0 +1,14 @@
+.agent-tasks/
+.worktrees/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+data/*
+!data/samples/
+node_modules/
+frontend/dist/
+.env
+*.db
+artifacts/
