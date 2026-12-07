@@ -1,6 +1,7 @@
 """Trích thông số kỹ thuật từ văn bản hồ sơ bằng LLM (đầu ra JSON theo lược đồ); không phán đúng/sai ở đây."""
 
 import re
+from dataclasses import dataclass
 
 from app.llm.base import LLMError, LLMProvider, extract_json
 from app.review.rules import ParamValue, Rule
@@ -35,12 +36,25 @@ def _num(value: object) -> float | str:
         return text
 
 
+@dataclass
+class Extraction:
+    params: list[ParamValue]
+    windows: int
+    failed_windows: int  # LLM lỗi hoặc trả JSON hỏng — kết quả rà soát thông số KHÔNG đầy đủ
+
+
 def extract_params(llm: LLMProvider, text: str, rules: list[Rule], *, model: str) -> list[ParamValue]:
+    return extract_params_report(llm, text, rules, model=model).params
+
+
+def extract_params_report(llm: LLMProvider, text: str, rules: list[Rule], *, model: str) -> Extraction:
     vocab = sorted({(r.param, r.description) for r in rules}) + sorted({(k, "") for r in rules for k in (r.applies_if or {})})
     listing = "\n".join(f"- {p}: {d}" if d else f"- {p}" for p, d in vocab)
     known = {name for name, _ in vocab}
     found: list[ParamValue] = []
-    for window in _windows(text):
+    windows = _windows(text)
+    failed = 0
+    for window in windows:
         try:
             data = extract_json(llm.generate(SYSTEM, f"DANH SÁCH THÔNG SỐ:\n{listing}\n\nVĂN BẢN:\n{window}", model=model,
                                              max_tokens=2000).text)
@@ -52,5 +66,5 @@ def extract_params(llm: LLMProvider, text: str, rules: list[Rule], *, model: str
                 found.append(ParamValue(str(item["param"]).strip(), _num(item["value"]),
                                         re.sub(r"\s+", "", str(item.get("unit", ""))), str(item.get("location", ""))))
         except (LLMError, AttributeError, TypeError):
-            continue  # cửa sổ lỗi bỏ qua; không làm hỏng cả lần rà soát
-    return found
+            failed += 1  # cửa sổ lỗi bỏ qua nhưng được đếm để báo cho người dùng
+    return Extraction(found, len(windows), failed)

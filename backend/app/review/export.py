@@ -9,7 +9,7 @@ from openpyxl.styles import Font, PatternFill
 from app.review.models import Finding, ReviewRun
 
 SEV_VI = {"error": "Lỗi", "warning": "Cảnh báo", "info": "Ghi chú"}
-CAT_VI = {"validity": "Hiệu lực văn bản", "rule": "Thông số kỹ thuật", "judge": "Điều khoản định tính"}
+CAT_VI = {"validity": "Hiệu lực văn bản", "rule": "Thông số kỹ thuật", "judge": "Điều khoản định tính", "coverage": "Phạm vi rà soát"}
 FILL = {"error": "F8CBAD", "warning": "FFE699", "info": "DDEBF7"}
 
 

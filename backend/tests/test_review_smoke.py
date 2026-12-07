@@ -127,7 +127,7 @@ def test_confidential_mode_never_calls_llm(db: Session) -> None:
     llm = FakeLLM()
     run = review(db, source_id, llm, ReviewConfig(RULES, confidential=True), at_date=date(2024, 1, 1), retriever=retriever)
     assert llm.calls == [] and run.summary["params_extracted"] == 0
-    assert [f.category for f in db.scalars(select(Finding).where(Finding.run_id == run.id))] == ["validity"]
+    assert [f.category for f in db.scalars(select(Finding).where(Finding.run_id == run.id))] == ["validity", "coverage"]
 
 
 def test_judge_without_valid_citation_yields_no_finding(db: Session) -> None:
@@ -151,3 +151,27 @@ def test_export_word_and_excel(db: Session) -> None:
     assert len(word.tables[0].rows) == len(findings) + 1 and "Hồ sơ mẫu" in word.paragraphs[0].text
     sheet = load_workbook(BytesIO(to_xlsx(run, findings))).active
     assert sheet.max_row == len(findings) + 1 and sheet["B2"].value in ("Lỗi", "Cảnh báo")
+
+
+def test_llm_failure_is_reported_not_silently_clean(db: Session) -> None:
+    """LLM hỏng → báo cáo phải nói rõ phần thông số chưa kiểm tra, không được trông như 'hồ sơ sạch'."""
+    source_id, _ = make_seed(db)
+    run = review(db, source_id, FakeLLM(["không phải json"] * 5), ReviewConfig(RULES), at_date=date(2024, 1, 1))
+    cov = [f for f in db.scalars(select(Finding).where(Finding.run_id == run.id)) if f.category == "coverage"]
+    assert len(cov) == 1 and cov[0].severity == "warning" and "CHƯA đầy đủ" in cov[0].message
+    assert run.summary["extraction_failed_windows"] >= 1
+
+
+def test_confidential_review_states_what_was_skipped(db: Session) -> None:
+    source_id, _ = make_seed(db)
+    llm = FakeLLM(responder=responder)
+    run = review(db, source_id, llm, ReviewConfig(RULES, confidential=True), at_date=date(2024, 1, 1))
+    cov = [f for f in db.scalars(select(Finding).where(Finding.run_id == run.id)) if f.category == "coverage"]
+    assert len(cov) == 1 and "mật" in cov[0].message and llm.calls == []  # không gửi gì cho LLM
+
+
+def test_no_params_found_is_info_not_pass(db: Session) -> None:
+    source_id, _ = make_seed(db)
+    run = review(db, source_id, FakeLLM(responder=lambda *_: json.dumps({"params": []})), ReviewConfig(RULES), at_date=date(2024, 1, 1))
+    cov = [f for f in db.scalars(select(Finding).where(Finding.run_id == run.id)) if f.category == "coverage"]
+    assert len(cov) == 1 and cov[0].severity == "info" and "thủ công" in cov[0].message
