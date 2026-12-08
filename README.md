@@ -22,3 +22,5 @@ Lưu ý: bộ tệp Docker chưa được chạy thử (máy phát triển khôn
 
 ## Quy trình thành viên
 Nạp văn bản (ghi rõ nguồn) → nạp danh mục/quan hệ hiệu lực (CSV mẫu ở `data/samples/`) → Re-index → đánh giá bằng golden set → admin promote.
+
+**TLS:** cổng web (80) chỉ phục vụ HTTP — bắt buộc đặt sau lớp TLS (Caddy/Cloudflare/nginx-ssl) trước khi người dùng thật đăng nhập; không mở cổng 80 trực tiếp ra Internet.

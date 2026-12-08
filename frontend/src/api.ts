@@ -24,7 +24,14 @@ export async function login(username: string, password: string): Promise<void> {
   save(t.access_token, t.refresh_token);
 }
 
-async function tryRefresh(): Promise<boolean> {
+// Một yêu cầu refresh dùng chung: nhiều request cùng gặp 401 không được đổi cùng một refresh token (server coi là bị đánh cắp và thu hồi mọi phiên).
+let inflight: Promise<boolean> | null = null;
+function tryRefresh(): Promise<boolean> {
+  inflight ??= doRefresh().finally(() => { inflight = null; });
+  return inflight;
+}
+
+async function doRefresh(): Promise<boolean> {
   if (!refresh) return false;
   const r = await fetch(`${BASE}/auth/refresh`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refresh_token: refresh }) });
   if (!r.ok) { save("", ""); return false; }
