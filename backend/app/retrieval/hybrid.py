@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.ingest.models import Chunk, SourceDocument
 from app.retrieval.embed import Embedder, tokens
-from app.retrieval.index import load_index
+from app.retrieval.index import load_index, public_corpus_chunks
 from app.retrieval.models import IndexVersion
 from app.retrieval.rerank import NoopReranker, Reranker
 from app.validity.service import resolve
@@ -32,12 +32,15 @@ class Retriever:
         if version.embedder != embedder.name:
             raise ValueError(f"Chỉ mục dùng embedder {version.embedder}, không khớp {embedder.name}")
         self.db, self.embedder, self.reranker = db, embedder, reranker or NoopReranker()
-        self.matrix, self.ids = load_index(version)
-        rows = {r.id: r.text for r in db.execute(select(Chunk.id, Chunk.text).where(Chunk.id.in_(self.ids)))}
-        self.texts = [rows.get(i, "") for i in self.ids]
+        matrix, ids = load_index(version)
+        rows = {r.id: r for r in db.execute(public_corpus_chunks().where(Chunk.id.in_(ids)))}
+        # Chỉ mục cũ có thể còn chứa các đoạn đã bị loại khỏi kho tham chiếu.
+        positions = [i for i, chunk_id in enumerate(ids) if chunk_id in rows]
+        self.matrix = matrix if len(positions) == len(ids) else matrix[positions]
+        self.ids = [ids[i] for i in positions]
+        self.texts = [rows[i].text for i in self.ids]
         self.bm25 = BM25Okapi([tokens(t) or ["_"] for t in self.texts]) if self.ids else None
-        self._doc_of = {r.id: r.source_document_id for r in db.execute(
-            select(Chunk.id, Chunk.source_document_id).where(Chunk.id.in_(self.ids)))}
+        self._doc_of = {r.id: r.source_document_id for r in rows.values()}
         self._docs = {d.id: d for d in db.scalars(select(SourceDocument).where(SourceDocument.id.in_(set(self._doc_of.values()))))}
 
     def _expired(self, doc_id: int, at: date, cache: dict[int, bool]) -> bool:

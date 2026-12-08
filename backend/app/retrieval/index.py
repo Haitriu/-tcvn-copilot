@@ -4,11 +4,12 @@ import json
 from pathlib import Path
 
 import numpy as np
-from sqlalchemy import select, update
+from sqlalchemy import Select, and_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.ingest.models import Chunk
+from app.documents.models import Dataset, DatasetFile, DatasetVersion
+from app.ingest.models import Chunk, SourceDocument
 from app.jobs.registry import job_handler
 from app.retrieval.embed import Embedder, get_embedder
 from app.retrieval.models import IndexVersion
@@ -16,8 +17,20 @@ from app.retrieval.models import IndexVersion
 BATCH = 64
 
 
+def public_corpus_chunks() -> Select[tuple[int, str, int]]:
+    return (
+        select(Chunk.id, Chunk.text, Chunk.source_document_id)
+        .join(SourceDocument, SourceDocument.id == Chunk.source_document_id)
+        .join(DatasetVersion, DatasetVersion.id == SourceDocument.dataset_version_id)
+        .join(Dataset, Dataset.id == DatasetVersion.dataset_id)
+        .join(DatasetFile, and_(DatasetFile.dataset_version_id == SourceDocument.dataset_version_id,
+                                DatasetFile.stored_file_id == SourceDocument.stored_file_id))
+        .where(Dataset.kind == "legal_corpus", DatasetFile.confidential.is_(False))
+    )
+
+
 def build_index(db: Session, embedder: Embedder, *, root: Path | None = None) -> IndexVersion:
-    chunks = db.execute(select(Chunk.id, Chunk.text).order_by(Chunk.id)).all()
+    chunks = db.execute(public_corpus_chunks().order_by(Chunk.id)).all()
     ids = [c.id for c in chunks]
     parts = [embedder.embed([c.text for c in chunks[i:i + BATCH]]) for i in range(0, len(chunks), BATCH)]
     matrix = np.vstack(parts) if parts else np.zeros((0, embedder.dim), dtype=np.float32)

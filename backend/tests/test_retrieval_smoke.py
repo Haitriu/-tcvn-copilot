@@ -13,6 +13,8 @@ from app.retrieval.rerank import OverlapReranker
 from app.validity.models import LegalDoc, Relation
 from sqlalchemy.orm import Session
 
+from .conftest import corpus_version_id
+
 CORPUS = {
     "TCVN 4054:2005": [
         "Bề rộng một làn xe tối thiểu bằng 3,5 m đối với đường cấp III trở lên",
@@ -44,7 +46,7 @@ def corpus(db: Session) -> dict[str, list[int]]:
         stored = StoredFile(sha256=number.replace(" ", "x"), original_name=number, size=1, path="-")
         db.add(stored)
         db.flush()
-        source = SourceDocument(stored_file_id=stored.id, dataset_version_id=None, doc_type="TCVN", doc_number=number)
+        source = SourceDocument(stored_file_id=stored.id, dataset_version_id=corpus_version_id(db, stored.id), doc_type="TCVN", doc_number=number)
         db.add(source)
         db.flush()
         ids[number] = []

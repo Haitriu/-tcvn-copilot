@@ -48,3 +48,27 @@ def login_headers(client: object, username: str, password: str = "mat-khau-an-to
     response = client.post("/auth/login", json={"username": username, "password": password})  # type: ignore[attr-defined]
     assert response.status_code == 200, response.text
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
+def corpus_version_id(db: Session, stored_file_id: int, *, confidential: bool = False) -> int:
+    """Gắn một tệp vào kho văn bản chuẩn (dataset legal_corpus) như khi nạp qua API; trả dataset_version_id."""
+    from app.auth.models import User
+    from app.auth.security import hash_password
+    from app.documents.models import Dataset, DatasetFile
+    from app.documents.service import new_version
+    from sqlalchemy import select
+
+    user = db.scalar(select(User).where(User.username == "corpus-seed"))
+    if user is None:
+        user = User(username="corpus-seed", password_hash=hash_password("mat-khau-an-toan-123"), role="contributor")
+        db.add(user)
+        db.flush()
+    dataset = db.scalar(select(Dataset).where(Dataset.name == "Kho văn bản"))
+    if dataset is None:
+        dataset = Dataset(name="Kho văn bản", kind="legal_corpus", created_by=user.id)
+        db.add(dataset)
+        db.flush()
+    version = new_version(db, dataset.id, user.id, None)
+    db.add(DatasetFile(dataset_version_id=version.id, stored_file_id=stored_file_id, source="test", confidential=confidential))
+    db.flush()
+    return version.id

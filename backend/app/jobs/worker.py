@@ -1,6 +1,5 @@
 import logging
 import signal
-import traceback
 from threading import Event
 from types import FrameType
 from uuid import uuid4
@@ -14,6 +13,7 @@ from app.jobs import (
     handlers,  # noqa: F401  (đăng ký handler)
     queue,
 )
+from app.jobs.errors import format_job_error
 from app.jobs.registry import get_handler
 
 logger = logging.getLogger(__name__)
@@ -31,8 +31,8 @@ def run_once(db: Session, worker_id: str) -> bool:
             db.commit()
         else:
             db.rollback()
-    except Exception:  # noqa: BLE001 — lỗi của handler được ghi vào trạng thái job
-        error = traceback.format_exc(limit=-8)[-4000:]
+    except Exception as exc:  # noqa: BLE001 — lỗi của handler được ghi vào trạng thái job
+        error = format_job_error(exc)
         db.rollback()
         queue.fail(db, job_id, error, attempt=attempt)
         db.commit()

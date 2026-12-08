@@ -93,6 +93,9 @@ async def login(request: Request, db: Database, settings: AppSettings) -> TokenO
         db.commit()
         raise unauthorized()
 
+    db.refresh(user, with_for_update=True)
+    if not user.is_active:
+        raise unauthorized()
     pair = issue_tokens(db, user, settings)
     audit(db, user.id, "auth.login", "user", user.id, ip=ip_address)
     db.commit()

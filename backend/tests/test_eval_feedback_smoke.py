@@ -11,9 +11,11 @@ from app.jobs import queue
 from app.jobs.worker import run_once
 from app.retrieval.embed import FakeEmbedder
 from app.retrieval.hybrid import Retriever
-from app.retrieval.index import active_index, build_index
+from app.retrieval.index import active_index, build_index, promote_index
 from app.retrieval.rerank import OverlapReranker
 from sqlalchemy.orm import Session
+
+from .conftest import corpus_version_id
 
 TEXTS = {
     ("TCVN 1:2000", "Mục 1"): "Bề rộng một làn xe tối thiểu bằng 3,5 m đối với đường cấp III",
@@ -32,7 +34,7 @@ def corpus(db: Session) -> dict[tuple[str, str], int]:
             f = StoredFile(sha256=number, original_name=number, size=1, path="-")
             db.add(f)
             db.flush()
-            s = SourceDocument(stored_file_id=f.id, dataset_version_id=None, doc_type="TCVN", doc_number=number)
+            s = SourceDocument(stored_file_id=f.id, dataset_version_id=corpus_version_id(db, f.id), doc_type="TCVN", doc_number=number)
             db.add(s)
             db.flush()
             sources[number] = s.id
@@ -79,19 +81,20 @@ class AntiReranker:
 def test_champion_challenger_gate(db: Session, corpus, tmp_path) -> None:
     emb = FakeEmbedder()
     first = build_index(db, emb, root=tmp_path)
-    ok, _, old = challenge(db, first, emb, CASES, k=3)
-    assert ok and old is None and active_index(db).id == first.id
+    would_promote, _, old = challenge(db, first, emb, CASES, k=3)
+    assert would_promote and old is None and active_index(db) is None
+    promote_index(db, first.id)
 
     worse = build_index(db, emb, root=tmp_path)
-    ok, new, old = challenge(db, worse, emb, CASES, k=3, reranker=AntiReranker())
-    assert not ok and new.metrics["hit@3"] < old.metrics["hit@3"] and active_index(db).id == first.id
+    would_promote, new, old = challenge(db, worse, emb, CASES, k=3, reranker=AntiReranker())
+    assert not would_promote and new.metrics["hit@3"] < old.metrics["hit@3"] and active_index(db).id == first.id
 
     better = build_index(db, emb, root=tmp_path)
-    ok, new, old = challenge(db, better, emb, CASES, k=3, reranker=OverlapReranker())
-    assert ok and active_index(db).id == better.id and new.metrics["hit@3"] >= old.metrics["hit@3"]
+    would_promote, new, old = challenge(db, better, emb, CASES, k=3, reranker=OverlapReranker())
+    assert would_promote and active_index(db).id == first.id and new.metrics["hit@3"] >= old.metrics["hit@3"]
 
 
-def test_eval_job_promotes_and_reports(db: Session, corpus, tmp_path) -> None:
+def test_eval_job_reports_would_promote(db: Session, corpus, tmp_path) -> None:
     golden = tmp_path / "golden.jsonl"
     golden.write_text("\n".join(json.dumps({"question": c.question, "expected": [
         {"doc_number": d, "label": label} for d, label in c.expected], "at_date": "2024-01-01"}) for c in CASES))
@@ -101,7 +104,7 @@ def test_eval_job_promotes_and_reports(db: Session, corpus, tmp_path) -> None:
     assert run_once(db, "w")
     db.refresh(job)
     assert job.status == "succeeded", job.error
-    assert job.result["promoted"] and job.result["metrics"]["hit@3"] == pytest.approx(1.0)
+    assert job.result["would_promote"] and job.result["metrics"]["hit@3"] == pytest.approx(1.0)
 
 
 def test_learned_reranker_trains_from_feedback_and_improves_ranking(db: Session, corpus) -> None:

@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.deps import forbidden, require_role, unauthorized
 from app.auth.models import User, lock_auth_state
-from app.auth.security import hash_password, validate_password
+from app.auth.security import hash_password, revoke_all, validate_password
 from app.core.db import get_db
 from app.documents.service import audit
 
@@ -114,6 +114,8 @@ def change_user(id: int, data: UserPatch, actor: Admin, db: Database) -> UserInf
         user.role = data.role
     if data.is_active is not None:
         user.is_active = data.is_active
+    if (old_active and not user.is_active) or old_role != user.role:
+        revoke_all(db, user.id)
     audit(
         db, actor.id, "user.update", "user", user.id,
         previous_role=old_role, previous_is_active=old_active, role=user.role, is_active=user.is_active,

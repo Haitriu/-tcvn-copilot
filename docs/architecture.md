@@ -34,6 +34,10 @@ DB: SQLite (dev) / Postgres+pgvector (prod). File: data/uploads/<sha256>.
 | feedback | Phản hồi người dùng → dữ liệu train |
 | api | Router FastAPI, `main.py` |
 
+## Phạm vi chỉ mục luật
+
+Chỉ lập chỉ mục các đoạn thuộc dataset `legal_corpus` có bản ghi `DatasetFile` không mật, khớp cả phiên bản dataset và tệp lưu trữ của `SourceDocument`. Khi truy xuất, hệ thống kiểm tra lại điều kiện này cho cả chỉ mục đã tạo. Hồ sơ dự án, tài liệu mật và tài liệu thiếu liên kết nguồn đều bị loại.
+
 ## Quy tắc chống ảo giác
 1. Hiệu lực văn bản: chỉ từ DB `validity`.
 2. Ngưỡng số: chỉ từ rule YAML đã duyệt.

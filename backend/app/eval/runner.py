@@ -73,8 +73,9 @@ def run_eval(db: Session, version: IndexVersion, embedder: Embedder, cases: list
 
 
 def challenge(db: Session, challenger: IndexVersion, embedder: Embedder, cases: list[GoldenCase], k: int = 5,
-              tolerance: float = 0.0, reranker: Reranker | None = None) -> tuple[bool, EvalRun, EvalRun | None]:
-    """Đánh giá challenger; promote nếu hit@k và MRR không tụt quá `tolerance` so với champion (chưa có champion ⇒ promote)."""
+              tolerance: float = 0.0, reranker: Reranker | None = None, *,
+              apply: bool = False) -> tuple[bool, EvalRun, EvalRun | None]:
+    """Đề xuất promote khi cả hai metric đạt ngưỡng. Chỉ áp dụng khi được yêu cầu."""
     new = run_eval(db, challenger, embedder, cases, k, reranker)
     champion = active_index(db)
     old = None
@@ -83,7 +84,8 @@ def challenge(db: Session, challenger: IndexVersion, embedder: Embedder, cases: 
                        cases, k)
         if any(new.metrics[m] < old.metrics[m] - tolerance for m in (f"hit@{k}", "mrr")):
             return False, new, old
-    promote_index(db, challenger.id)
+    if apply:
+        promote_index(db, challenger.id)
     return True, new, old
 
 
@@ -96,6 +98,6 @@ def _eval_job(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
     version = db.get(IndexVersion, payload["index_version_id"])
     cases = load_golden(Path(payload["golden_path"]).read_text(encoding="utf-8"))
     embedder = get_embedder(version.embedder if version else get_settings().embedder)
-    promoted, new, old = challenge(db, version, embedder, cases, payload.get("k", 5), payload.get("tolerance", 0.0))
+    would_promote, new, old = challenge(db, version, embedder, cases, payload.get("k", 5))
     db.commit()
-    return {"promoted": promoted, "metrics": new.metrics, "champion_metrics": old.metrics if old else None}
+    return {"would_promote": would_promote, "metrics": new.metrics, "champion_metrics": old.metrics if old else None}
