@@ -1,0 +1,190 @@
+"""Trích văn bản thô từ PDF/DOCX theo thứ tự đọc: dòng chữ + bảng. Không OCR (chỉ đánh dấu trang cần OCR)."""
+
+import re
+import unicodedata
+from contextlib import ExitStack
+from dataclasses import dataclass, field
+from itertools import islice
+from pathlib import Path
+from zipfile import BadZipFile, ZipFile
+
+MAX_DOCX_UNCOMPRESSED_BYTES = 200 * 1024 * 1024
+MAX_DOCX_ENTRIES = 5_000
+MAX_DOCX_COMPRESSION_RATIO = 200
+MAX_PDF_PAGES = 2_000
+
+
+@dataclass
+class Line:
+    text: str
+    page: int
+
+
+@dataclass
+class Table:
+    rows: list[list[str]]
+    page: int
+    page_to: int = 0
+
+    def markdown(self) -> str:
+        if not self.rows:
+            return ""
+        width = max(len(r) for r in self.rows)
+        rows = [[(c or "").replace("\n", " ").replace("|", "\\|").strip() for c in r] + [""] * (width - len(r))
+                for r in self.rows]
+        out = ["| " + " | ".join(rows[0]) + " |", "|" + "---|" * width]
+        out += ["| " + " | ".join(r) + " |" for r in rows[1:]]
+        return "\n".join(out)
+
+
+Element = Line | Table
+
+
+@dataclass
+class RawDocument:
+    elements: list[Element] = field(default_factory=list)
+    page_count: int = 0
+    ocr_pages: list[int] = field(default_factory=list)
+
+    @property
+    def needs_ocr(self) -> bool:
+        return self.page_count > 0 and len(self.ocr_pages) / self.page_count > 0.5
+
+
+def clean(text: str) -> str:
+    text = unicodedata.normalize("NFC", text).replace(" ", " ").replace("\u200b", "")
+    return re.sub(r"[ \t]+", " ", text).strip()
+
+
+def extract(path: Path, content_type: str | None = None) -> RawDocument:
+    suffix = path.suffix.lower()
+    kind = (content_type or "").lower()
+    if suffix == ".docx" or "wordprocessingml" in kind:
+        return _extract_docx(path)
+    if suffix == ".pdf" or "pdf" in kind:
+        return _extract_pdf(path)
+    # Tệp lưu theo sha256 không có đuôi: nhận diện bằng chữ ký.
+    with path.open("rb", buffering=0) as stream:
+        head = stream.read(4)
+    if head.startswith(b"%PDF"):
+        return _extract_pdf(path)
+    if head.startswith(b"PK"):
+        return _extract_docx(path)
+    raise ValueError("Chỉ hỗ trợ tệp PDF hoặc DOCX")
+
+
+def _inside(obj: dict, bboxes: list[tuple[float, float, float, float]]) -> bool:
+    cx, cy = (obj["x0"] + obj["x1"]) / 2, (obj["top"] + obj["bottom"]) / 2
+    return any(x0 <= cx <= x1 and top <= cy <= bottom for x0, top, x1, bottom in bboxes)
+
+
+def _extract_pdf(path: Path) -> RawDocument:
+    import pdfplumber
+    from pdfminer.pdfpage import PDFPage
+
+    doc = RawDocument()
+    pages: list[list[tuple[float, Element]]] = []
+    with path.open("rb") as stream, ExitStack() as stack:
+        pdf = pdfplumber.open(stream)
+        # Chỉ duyệt đến trang đầu tiên vượt giới hạn trước khi tạo danh sách pdf.pages.
+        doc.page_count = sum(1 for _ in islice(PDFPage.create_pages(pdf.doc), MAX_PDF_PAGES + 1))
+        if doc.page_count > MAX_PDF_PAGES:
+            raise ValueError(f"Tệp PDF vượt quá giới hạn {MAX_PDF_PAGES} trang")
+        stack.enter_context(pdf)
+        for number, page in enumerate(pdf.pages, start=1):
+            items: list[tuple[float, Element]] = []
+            tables = page.find_tables()
+            bboxes = [t.bbox for t in tables]
+            body = page.filter(lambda o, b=bboxes: not (o.get("object_type") == "char" and _inside(o, b)))
+            letters = 0
+            for ln in body.extract_text_lines():
+                text = clean(ln["text"])
+                if text:
+                    letters += sum(c.isalpha() for c in text)
+                    items.append((ln["top"], Line(text, number)))
+            for t in tables:
+                rows = [[clean(c or "") for c in row] for row in t.extract() if any((c or "").strip() for c in row)]
+                if rows:
+                    items.append((t.bbox[1], Table(rows, number, number)))
+            if letters < 20 and page.images:
+                doc.ocr_pages.append(number)
+            pages.append(sorted(items, key=lambda it: it[0]))
+    doc.elements = _drop_running_headers(pages)
+    return doc
+
+
+def _signature(text: str) -> str:
+    return re.sub(r"\d+", "#", text.casefold())
+
+
+def _drop_running_headers(pages: list[list[tuple[float, Element]]]) -> list[Element]:
+    """Bỏ dòng đầu/cuối trang lặp ở ≥60% số trang và số trang đứng riêng; nối bảng tràn trang."""
+    n = len(pages)
+    counts: dict[str, int] = {}
+    for items in pages:
+        lines = [e for _, e in items if isinstance(e, Line)]
+        edges = {_signature(e.text) for e in lines[:2] + lines[-2:]}
+        for sig in edges:
+            counts[sig] = counts.get(sig, 0) + 1
+    repeated = {s for s, c in counts.items() if n >= 2 and c / n >= 0.6}
+    page_no = re.compile(r"^(trang\s*)?\d{1,4}(\s*/\s*\d{1,4})?$", re.IGNORECASE)
+    out: list[Element] = []
+    for items in pages:
+        lines = [e for _, e in items if isinstance(e, Line)]
+        edge_ids = {id(e) for e in lines[:2] + lines[-2:]}
+        for _, e in items:
+            if isinstance(e, Line) and id(e) in edge_ids and (_signature(e.text) in repeated or page_no.match(e.text)):
+                continue
+            if isinstance(e, Table) and out and isinstance(out[-1], Table) and out[-1].page_to == e.page - 1:
+                prev = out[-1]
+                if prev.rows and e.rows and len(prev.rows[0]) == len(e.rows[0]):
+                    rows = e.rows[1:] if e.rows[0] == prev.rows[0] else e.rows  # bỏ hàng tiêu đề lặp
+                    prev.rows += rows
+                    prev.page_to = e.page
+                    continue
+            out.append(e)
+    return out
+
+
+def _check_docx_archive(path: Path) -> None:
+    try:
+        with ZipFile(path) as archive:
+            entries = archive.infolist()
+            if len(entries) > MAX_DOCX_ENTRIES:
+                raise ValueError(f"Tệp DOCX vượt quá giới hạn số mục: {MAX_DOCX_ENTRIES}")
+            if sum(entry.file_size for entry in entries) > MAX_DOCX_UNCOMPRESSED_BYTES:
+                raise ValueError(f"Tệp DOCX vượt quá giới hạn kích thước giải nén: {MAX_DOCX_UNCOMPRESSED_BYTES} byte")
+            if any(entry.file_size > MAX_DOCX_COMPRESSION_RATIO * entry.compress_size for entry in entries):
+                raise ValueError(f"Tệp DOCX có mục vượt quá giới hạn tỉ lệ nén: {MAX_DOCX_COMPRESSION_RATIO}")
+    except BadZipFile as exc:
+        raise ValueError("Tệp DOCX không phải là tệp ZIP hợp lệ") from exc
+
+
+def _extract_docx(path: Path) -> RawDocument:
+    import docx
+    from docx.table import Table as DocxTable
+    from docx.text.paragraph import Paragraph
+
+    _check_docx_archive(path)
+    document = docx.Document(str(path))
+    doc = RawDocument(page_count=1)
+    for child in document.element.body.iterchildren():
+        tag = child.tag.rsplit("}", 1)[-1]
+        if tag == "p":
+            text = clean(Paragraph(child, document).text)
+            if text:
+                doc.elements.append(Line(text, 1))
+        elif tag == "tbl":
+            table = DocxTable(child, document)
+            rows = []
+            for row in table.rows:
+                cells, seen = [], set()
+                for cell in row.cells:  # ô gộp lặp cùng một đối tượng: lấy một lần
+                    if id(cell._tc) not in seen:
+                        seen.add(id(cell._tc))
+                        cells.append(clean(cell.text))
+                if any(cells):
+                    rows.append(cells)
+            if rows:
+                doc.elements.append(Table(rows, 1, 1))
+    return doc

@@ -1,0 +1,20 @@
+# MẪU — các ngưỡng minh hoạ, cần chuyên gia đối chiếu với tiêu chuẩn gốc và duyệt trước khi dùng thật.
+rules:
+  - id: lane-width-min-class3
+    param: lane_width
+    description: Bề rộng một làn xe
+    op: ">="
+    threshold: 3.5
+    unit: m
+    applies_if: { road_class: III }
+    source_clause: "TCVN 4054:2005 Mục 5.2.3"
+    quote: "Bề rộng một làn xe tối thiểu bằng 3.5 m đối với đường cấp III"
+    severity: error
+  - id: design-speed-range
+    param: design_speed
+    description: Tốc độ thiết kế
+    op: between
+    threshold: [20, 120]
+    unit: km/h
+    source_clause: "TCVN 4054:2005 Bảng 3"
+    severity: warning
