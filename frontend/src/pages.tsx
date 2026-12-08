@@ -6,7 +6,7 @@ type Job = { id: number; kind: string; status: string; attempts: number; error: 
 const fail = (e: unknown) => (e as Error).message;
 export const Badge = ({ v, text }: { v: string; text?: string }) => <span className={`badge ${v}`}>{text ?? v}</span>;
 const SEV: Record<string, string> = { error: "Lỗi", warning: "Cảnh báo", info: "Ghi chú" };
-const CAT: Record<string, string> = { validity: "Hiệu lực", rule: "Thông số", judge: "Định tính" };
+const CAT: Record<string, string> = { validity: "Hiệu lực", rule: "Thông số", judge: "Định tính", coverage: "Phạm vi rà soát" };
 
 function usePoll<T>(path: string, ms = 0) {
   const [data, setData] = useState<T | null>(null); const [err, setErr] = useState("");
