@@ -1,10 +1,21 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, Enum, ForeignKey, Index, Text
+from sqlalchemy import JSON, Connection, DateTime, Enum, ForeignKey, Index, Table, Text, event
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, utcnow
+
+
+class JobEnqueueLock(Base):
+    __tablename__ = "job_enqueue_locks"
+
+    kind: Mapped[str] = mapped_column(primary_key=True)
+
+
+@event.listens_for(JobEnqueueLock.__table__, "after_create")
+def _seed_enqueue_locks(table: Table, connection: Connection, **_kwargs: object) -> None:
+    connection.execute(table.insert().values(kind="reindex"))
 
 
 class Job(Base):

@@ -2,8 +2,16 @@
 
 import re
 import unicodedata
+from contextlib import ExitStack
 from dataclasses import dataclass, field
+from itertools import islice
 from pathlib import Path
+from zipfile import BadZipFile, ZipFile
+
+MAX_DOCX_UNCOMPRESSED_BYTES = 200 * 1024 * 1024
+MAX_DOCX_ENTRIES = 5_000
+MAX_DOCX_COMPRESSION_RATIO = 200
+MAX_PDF_PAGES = 2_000
 
 
 @dataclass
@@ -56,7 +64,8 @@ def extract(path: Path, content_type: str | None = None) -> RawDocument:
     if suffix == ".pdf" or "pdf" in kind:
         return _extract_pdf(path)
     # Tệp lưu theo sha256 không có đuôi: nhận diện bằng chữ ký.
-    head = path.read_bytes()[:4]
+    with path.open("rb", buffering=0) as stream:
+        head = stream.read(4)
     if head.startswith(b"%PDF"):
         return _extract_pdf(path)
     if head.startswith(b"PK"):
@@ -71,11 +80,17 @@ def _inside(obj: dict, bboxes: list[tuple[float, float, float, float]]) -> bool:
 
 def _extract_pdf(path: Path) -> RawDocument:
     import pdfplumber
+    from pdfminer.pdfpage import PDFPage
 
     doc = RawDocument()
     pages: list[list[tuple[float, Element]]] = []
-    with pdfplumber.open(path) as pdf:
-        doc.page_count = len(pdf.pages)
+    with path.open("rb") as stream, ExitStack() as stack:
+        pdf = pdfplumber.open(stream)
+        # Chỉ duyệt đến trang đầu tiên vượt giới hạn trước khi tạo danh sách pdf.pages.
+        doc.page_count = sum(1 for _ in islice(PDFPage.create_pages(pdf.doc), MAX_PDF_PAGES + 1))
+        if doc.page_count > MAX_PDF_PAGES:
+            raise ValueError(f"Tệp PDF vượt quá giới hạn {MAX_PDF_PAGES} trang")
+        stack.enter_context(pdf)
         for number, page in enumerate(pdf.pages, start=1):
             items: list[tuple[float, Element]] = []
             tables = page.find_tables()
@@ -131,11 +146,26 @@ def _drop_running_headers(pages: list[list[tuple[float, Element]]]) -> list[Elem
     return out
 
 
+def _check_docx_archive(path: Path) -> None:
+    try:
+        with ZipFile(path) as archive:
+            entries = archive.infolist()
+            if len(entries) > MAX_DOCX_ENTRIES:
+                raise ValueError(f"Tệp DOCX vượt quá giới hạn số mục: {MAX_DOCX_ENTRIES}")
+            if sum(entry.file_size for entry in entries) > MAX_DOCX_UNCOMPRESSED_BYTES:
+                raise ValueError(f"Tệp DOCX vượt quá giới hạn kích thước giải nén: {MAX_DOCX_UNCOMPRESSED_BYTES} byte")
+            if any(entry.file_size > MAX_DOCX_COMPRESSION_RATIO * entry.compress_size for entry in entries):
+                raise ValueError(f"Tệp DOCX có mục vượt quá giới hạn tỉ lệ nén: {MAX_DOCX_COMPRESSION_RATIO}")
+    except BadZipFile as exc:
+        raise ValueError("Tệp DOCX không phải là tệp ZIP hợp lệ") from exc
+
+
 def _extract_docx(path: Path) -> RawDocument:
     import docx
     from docx.table import Table as DocxTable
     from docx.text.paragraph import Paragraph
 
+    _check_docx_archive(path)
     document = docx.Document(str(path))
     doc = RawDocument(page_count=1)
     for child in document.element.body.iterchildren():

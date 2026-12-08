@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.db import utcnow
-from app.jobs.models import Job
+from app.jobs.models import Job, JobEnqueueLock
 
 
 def enqueue(db: Session, kind: str, payload: dict[str, Any], user_id: int | None = None) -> Job:
@@ -14,6 +14,23 @@ def enqueue(db: Session, kind: str, payload: dict[str, Any], user_id: int | None
     db.add(job)
     db.flush()
     return job
+
+
+def enqueue_reindex(db: Session, user_id: int) -> tuple[Job, bool]:
+    """Tái sử dụng job đang chờ hoặc chạy, giữ khoá đến hết giao dịch."""
+    # UPDATE tuần tự hoá các yêu cầu trước khi kiểm tra hàng đợi.
+    lock = db.execute(update(JobEnqueueLock).where(JobEnqueueLock.kind == "reindex")
+                      .values(kind=JobEnqueueLock.kind))
+    if lock.rowcount != 1:
+        raise RuntimeError("Thiếu hàng khoá xếp lịch lập chỉ mục")
+
+    existing = db.scalar(
+        select(Job).where(Job.kind == "reindex", Job.status.in_(("queued", "running")))
+        .order_by(Job.created_at, Job.id).limit(1)
+    )
+    if existing is not None:
+        return existing, True
+    return enqueue(db, "reindex", {}, user_id), False
 
 
 def claim_next(db: Session, worker_id: str) -> Job | None:
