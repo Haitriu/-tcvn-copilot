@@ -93,12 +93,12 @@ def _decode(token: str, kind: TokenType, settings: Settings) -> dict[str, Any]:
     return claims
 
 
-def _active_user(db: Session, claims: dict[str, Any]) -> User:
+def _active_user(db: Session, claims: dict[str, Any], *, lock: bool = False) -> User:
     try:
         user_id = int(claims["sub"])
     except (TypeError, ValueError):
         raise InvalidToken("bad subject") from None
-    user = db.get(User, user_id)
+    user = db.get(User, user_id, with_for_update=lock, populate_existing=lock)
     if user is None or not user.is_active:
         raise InvalidToken("inactive user")
     return user
@@ -134,6 +134,8 @@ def rotate_refresh(db: Session, token: str, settings: Settings) -> tuple[User, T
     (bên gọi phải commit việc thu hồi trước khi trả lỗi).
     """
     claims = _decode(token, "refresh", settings)
+    # Giữ khoá user trước hàng token, cùng thứ tự với giao dịch đổi vai trò/khoá tài khoản.
+    user = _active_user(db, claims, lock=True)
     record = db.get(RefreshToken, claims["jti"])
     if record is None or str(record.user_id) != str(claims["sub"]):
         raise InvalidToken("unknown refresh token")
@@ -146,7 +148,6 @@ def rotate_refresh(db: Session, token: str, settings: Settings) -> tuple[User, T
     if claimed.rowcount != 1:
         revoke_all(db, record.user_id)
         raise RefreshTokenReused(record.user_id)
-    user = _active_user(db, claims)
     return user, issue_tokens(db, user, settings)
 
 

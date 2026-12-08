@@ -5,7 +5,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 
 from app.auth.deps import require_role
@@ -18,6 +18,7 @@ from app.eval.models import EvalRun
 from app.feedback.models import Feedback
 from app.ingest.models import Chunk, SourceDocument
 from app.jobs import queue
+from app.jobs.errors import visible_job_error
 from app.jobs.models import Job
 from app.qa import service as qa_service
 from app.retrieval.index import active_index, promote_index
@@ -73,18 +74,21 @@ async def upload_document(user: Contributor, db: Db, file: Annotated[UploadFile,
     return {"job_id": job.id, "stored_file_id": stored.id}
 
 
+def _corpus_documents() -> Select[tuple[SourceDocument]]:
+    return (select(SourceDocument).join(DatasetVersion, DatasetVersion.id == SourceDocument.dataset_version_id)
+            .join(Dataset, Dataset.id == DatasetVersion.dataset_id).where(Dataset.name == CORPUS))
+
+
 @router.get("/documents", tags=["corpus"])
 def list_documents(_: Viewer, db: Db) -> list[dict]:
-    rows = db.scalars(select(SourceDocument).join(DatasetVersion, DatasetVersion.id == SourceDocument.dataset_version_id)
-                      .join(Dataset, Dataset.id == DatasetVersion.dataset_id).where(Dataset.name == CORPUS)
-                      .order_by(SourceDocument.id.desc()))
+    rows = db.scalars(_corpus_documents().order_by(SourceDocument.id.desc()))
     return [{"id": d.id, "doc_number": d.doc_number, "doc_type": d.doc_type, "title": d.title, "needs_ocr": d.needs_ocr,
              "page_count": d.page_count} for d in rows]
 
 
 @router.get("/documents/{doc_id}/chunks", tags=["corpus"])
 def document_chunks(doc_id: int, _: Viewer, db: Db) -> list[dict]:
-    if db.get(SourceDocument, doc_id) is None:
+    if db.scalar(_corpus_documents().with_only_columns(SourceDocument.id).where(SourceDocument.id == doc_id)) is None:
         raise HTTPException(404, "Không tìm thấy tài liệu")
     return [{"id": c.id, "label": c.label, "kind": c.kind, "text": c.text, "page_from": c.page_from}
             for c in db.scalars(select(Chunk).where(Chunk.source_document_id == doc_id).order_by(Chunk.seq))]
@@ -158,8 +162,9 @@ def promote(version_id: int, user: Admin, db: Db) -> dict:
 
 
 @router.get("/jobs", tags=["jobs"])
-def list_jobs(_: Viewer, db: Db, limit: Annotated[int, Query(le=200)] = 50) -> list[dict]:
-    return [{"id": j.id, "kind": j.kind, "status": j.status, "attempts": j.attempts, "error": (j.error or "")[-300:],
+def list_jobs(user: Viewer, db: Db, limit: Annotated[int, Query(ge=1, le=200)] = 50) -> list[dict]:
+    return [{"id": j.id, "kind": j.kind, "status": j.status, "attempts": j.attempts,
+             "error": visible_job_error(j.error, admin=user.role == "admin"),
              "result": j.result, "created_at": j.created_at} for j in db.scalars(select(Job).order_by(Job.id.desc()).limit(limit))]
 
 

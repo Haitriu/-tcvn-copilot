@@ -3,7 +3,9 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -12,7 +14,7 @@ from app.auth.admin import router as admin_router
 from app.auth.deps import require_role
 from app.auth.models import User
 from app.auth.router import router as auth_router
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
 from app.core.db import engine, get_db, init_db, make_engine
 from app.jobs.models import Job
 
@@ -65,6 +67,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 yield session
 
         application.dependency_overrides[get_db] = get_app_db
+        application.dependency_overrides[get_settings] = lambda: settings
+
+    @application.exception_handler(RequestValidationError)
+    async def validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+        detail = [{key: error[key] for key in ("loc", "msg", "type")} for error in exc.errors()]
+        return JSONResponse(status_code=422, content={"detail": detail})
 
     @application.get("/health")
     async def health() -> dict[str, str]:

@@ -22,6 +22,8 @@ from openpyxl import load_workbook
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .conftest import corpus_version_id
+
 RULES = load_rules((Path(__file__).resolve().parents[2] / "data" / "samples" / "rules_sample.yaml").read_text())
 STANDARD = "Bề rộng một làn xe tối thiểu bằng 3.5 m đối với đường cấp III trở lên theo quy định."
 DOC_TEXT = (
@@ -44,7 +46,7 @@ def make_seed(db: Session) -> tuple[int, Retriever]:
         db.add(f)
         db.flush()
         files.append(f)
-    std = SourceDocument(stored_file_id=files[0].id, dataset_version_id=None, doc_type="TCVN", doc_number="TCVN 4054:2005")
+    std = SourceDocument(stored_file_id=files[0].id, dataset_version_id=corpus_version_id(db, files[0].id), doc_type="TCVN", doc_number="TCVN 4054:2005")
     proj = SourceDocument(stored_file_id=files[1].id, dataset_version_id=None, doc_type="KHAC", doc_number=None,
                           full_text=DOC_TEXT)
     db.add_all([std, proj])

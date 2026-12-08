@@ -169,10 +169,10 @@ export function Eval({ canWrite, isAdmin }: { canWrite: boolean; isAdmin: boolea
         {vers.data?.map((v) => { const hk = v.eval ? Object.keys(v.eval).find((x) => x.startsWith("hit@")) : undefined;
           return <tr key={v.id}><td>{v.id}</td><td><Badge v={v.status === "active" ? "ok" : "queued"} text={v.status} /></td><td>{v.n_chunks}</td><td>{v.embedder}</td>
             <td>{hk ? `${hk}: ${fmt(v.eval![hk])}` : "—"}</td><td>{fmt(v.eval?.mrr)}</td>
-            <td>{canWrite && <button className="s" disabled={!golden} onClick={() => { const f = new FormData(); f.append("golden", golden!); f.append("k", String(k)); void run(() => postForm(`/index/${v.id}/evaluate`, f), "Đã gửi đánh giá — xem kết quả và việc tự động promote ở cột trạng thái.") }}>Đánh giá</button>}{" "}
+            <td>{canWrite && <button className="s" disabled={!golden} onClick={() => { const f = new FormData(); f.append("golden", golden!); f.append("k", String(k)); void run(() => postForm(`/index/${v.id}/evaluate`, f), "Đã gửi đánh giá — xem kết quả; admin bấm Promote để áp dụng.") }}>Đánh giá</button>}{" "}
               {isAdmin && v.status !== "active" && <button className="s" onClick={() => run(() => request(`/index/${v.id}/promote`, { method: "POST" }), `Đã promote #${v.id}.`)}>Promote</button>}</td></tr>; })}
       </tbody></table>
-      <p className="muted">Đánh giá sẽ so với bản đang dùng; bản mới chỉ tự động promote khi hit@k và MRR không tụt.</p></div>
+      <p className="muted">Hệ thống đề xuất Promote khi chưa có bản đang dùng hoặc khi cả hit@k và MRR đều không giảm.</p></div>
   </>);
 }
 

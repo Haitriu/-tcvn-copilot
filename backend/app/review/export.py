@@ -43,6 +43,8 @@ def to_xlsx(run: ReviewRun, findings: list[Finding]) -> bytes:
     for i, f in enumerate(findings, start=1):
         ws.append([i, SEV_VI[f.severity], CAT_VI.get(f.category, f.category), f.message, f.evidence or "",
                    f.clause or "", f.location or ""])
+        for column in range(2, 8):
+            ws.cell(row=i + 1, column=column).data_type = "s"
         ws.cell(row=i + 1, column=2).fill = PatternFill("solid", fgColor=FILL[f.severity])
     for col, width in zip("ABCDEFG", (6, 11, 20, 60, 40, 50, 24), strict=True):
         ws.column_dimensions[col].width = width
