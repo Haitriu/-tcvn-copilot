@@ -1,0 +1,47 @@
+[project]
+name = "tcvn-copilot"
+version = "0.1.0"
+description = "Trợ lý AI rà soát hồ sơ thiết kế, dự toán và kiểm tra tuân thủ tiêu chuẩn ngành giao thông"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi",
+  "uvicorn[standard]",
+  "sqlalchemy>=2",
+  "alembic",
+  "pydantic>=2",
+  "pydantic-settings",
+  "pyjwt",
+  "argon2-cffi",
+  "python-multipart",
+  "httpx",
+  "pypdf",
+  "pdfplumber",
+  "python-docx",
+  "openpyxl",
+  "rank-bm25",
+  "numpy",
+  "pyyaml",
+  "anthropic",
+  "scikit-learn>=1.9.1",
+  "joblib>=1.6.0",
+  "psycopg[binary]>=3.3.9",
+]
+
+[dependency-groups]
+dev = [
+    "fpdf2>=2.9.0",
+    "pytest",
+    "pytest-cov",
+    "ruff",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["backend"]
+testpaths = ["backend/tests"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
