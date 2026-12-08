@@ -1,6 +1,8 @@
 """REST API nghiệp vụ: nạp văn bản, hiệu lực, chỉ mục, hỏi đáp, rà soát, đánh giá, phản hồi."""
 
+from dataclasses import asdict
 from datetime import date
+from os import SEEK_END
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
@@ -8,6 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 
+from app.api.limits import MEBIBYTE
 from app.auth.deps import require_role
 from app.auth.models import User
 from app.core.config import Settings, get_settings
@@ -25,7 +28,7 @@ from app.retrieval.index import active_index, promote_index
 from app.retrieval.models import IndexVersion
 from app.review import export
 from app.review.models import Finding, ReviewRun
-from app.validity.importer import import_docs_csv, import_relations_csv
+from app.validity.importer import InvalidCSV, import_docs_csv, import_relations_csv
 from app.validity.models import LegalDoc
 from app.validity.service import resolve
 
@@ -96,14 +99,22 @@ def document_chunks(doc_id: int, _: Viewer, db: Db) -> list[dict]:
 
 # --- Hiệu lực văn bản ----------------------------------------------------------------------------
 @router.post("/validity/import", tags=["validity"])
-async def import_validity(user: Contributor, db: Db, docs: Annotated[UploadFile | None, File()] = None,
-                          relations: Annotated[UploadFile | None, File()] = None) -> dict:
+def import_validity(
+    user: Contributor, db: Db, settings: Cfg, docs: Annotated[UploadFile | None, File()] = None,
+    relations: Annotated[UploadFile | None, File()] = None,
+) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for name, upload, importer in (("docs", docs, import_docs_csv), ("relations", relations, import_relations_csv)):
         if upload is not None:
-            report = importer(db, upload.file)
-            out[name] = {"created": report.created, "updated": report.updated, "errors": report.errors}
-    audit(db, user.id, "validity.import", "legal_doc", 0, **{k: {"created": v["created"], "errors": len(v["errors"])} for k, v in out.items()})
+            if upload.file.seek(0, SEEK_END) > settings.max_upload_mb * MEBIBYTE:
+                raise HTTPException(413, f"Tệp CSV vượt quá giới hạn {settings.max_upload_mb} MiB")
+            upload.file.seek(0)
+            try:
+                out[name] = asdict(importer(db, upload.file))
+            except InvalidCSV as exc:
+                raise HTTPException(422, str(exc)) from exc
+    audit(db, user.id, "validity.import", "legal_doc", 0,
+          **{name: {"created": report["created"], "errors": report["error_count"]} for name, report in out.items()})
     db.commit()
     return out
 
@@ -123,11 +134,15 @@ def list_legal_docs(_: Viewer, db: Db) -> list[dict]:
 
 # --- Chỉ mục và đánh giá -------------------------------------------------------------------------
 @router.post("/index/reindex", status_code=202, tags=["index"])
-def reindex(user: Contributor, db: Db) -> dict:
-    job = queue.enqueue(db, "reindex", {}, user.id)
-    audit(db, user.id, "index.reindex", "job", job.id)
+def reindex(user: Contributor, db: Db) -> dict[str, int | bool]:
+    job, deduplicated = queue.enqueue_reindex(db, user.id)
+    result: dict[str, int | bool] = {"job_id": job.id}
+    if deduplicated:
+        result["deduplicated"] = True
+    else:
+        audit(db, user.id, "index.reindex", "job", job.id)
     db.commit()
-    return {"job_id": job.id}
+    return result
 
 
 @router.get("/index/versions", tags=["index"])

@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.api.limits import RequestBodyLimitMiddleware
 from app.api.routes import router as api_router
 from app.auth.admin import router as admin_router
 from app.auth.deps import require_role
@@ -59,6 +60,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 app_engine.dispose()
 
     application = FastAPI(title="TCVN Copilot", lifespan=lifespan)
+    application.add_middleware(RequestBodyLimitMiddleware, settings=settings)
     if settings is not None:
         sessions = sessionmaker(bind=app_engine, expire_on_commit=False)
 

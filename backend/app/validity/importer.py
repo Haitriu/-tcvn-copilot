@@ -2,9 +2,10 @@
 
 import csv
 import io
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import BinaryIO, TextIO
+from typing import BinaryIO, TextIO, cast
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -13,7 +14,13 @@ from app.validity.models import RELATIONS, STATUSES, Alias, LegalDoc, Relation
 from app.validity.refs import doc_type_of, normalize_ref
 from app.validity.service import _alias_key
 
+MAX_CSV_ROWS = 50_000
+MAX_CSV_ERRORS = 100
 _REL_VI = {"thay_the": "replaces", "sua_doi": "amends", "bai_bo": "repeals", "huong_dan": "guides"}
+
+
+class InvalidCSV(ValueError):
+    pass
 
 
 @dataclass
@@ -21,6 +28,12 @@ class ImportReport:
     created: int = 0
     updated: int = 0
     errors: list[tuple[int, str]] = field(default_factory=list)
+    error_count: int = 0
+
+    def add_error(self, line: int, error: Exception) -> None:
+        self.error_count += 1
+        if len(self.errors) < MAX_CSV_ERRORS:
+            self.errors.append((line, str(error)))
 
 
 def parse_date(value: str | None) -> date | None:
@@ -35,10 +48,24 @@ def parse_date(value: str | None) -> date | None:
     raise ValueError(f"Ngày không hợp lệ: '{value}' (dùng YYYY-MM-DD hoặc DD/MM/YYYY)")
 
 
-def _reader(fileobj: BinaryIO | TextIO) -> csv.DictReader:
-    data = fileobj.read()
-    text = data.decode("utf-8-sig") if isinstance(data, bytes) else data
-    return csv.DictReader(io.StringIO(text))
+def _rows(fileobj: BinaryIO | TextIO) -> Iterator[tuple[int, dict[str, str | None]]]:
+    text = (
+        io.TextIOWrapper(cast(BinaryIO, fileobj), encoding="utf-8-sig", newline="")
+        if isinstance(fileobj.read(0), bytes) else None
+    )
+    try:
+        reader = csv.DictReader(text if text is not None else cast(TextIO, fileobj))
+        for line, row in enumerate(reader, start=2):
+            if line > MAX_CSV_ROWS + 1:
+                raise InvalidCSV(f"Tệp CSV vượt quá giới hạn {MAX_CSV_ROWS} dòng dữ liệu")
+            yield line, row
+    except UnicodeDecodeError as exc:
+        raise InvalidCSV("Tệp CSV phải dùng mã hóa UTF-8") from exc
+    except csv.Error as exc:
+        raise InvalidCSV("Tệp CSV không hợp lệ hoặc có trường quá dài") from exc
+    finally:
+        if text is not None:
+            text.detach()
 
 
 def _get_or_create(db: Session, key: str) -> tuple[LegalDoc, bool]:
@@ -53,7 +80,7 @@ def _get_or_create(db: Session, key: str) -> tuple[LegalDoc, bool]:
 
 def import_docs_csv(db: Session, fileobj: BinaryIO | TextIO) -> ImportReport:
     report = ImportReport()
-    for line, row in enumerate(_reader(fileobj), start=2):
+    for line, row in _rows(fileobj):
         try:
             with db.begin_nested():
                 key = normalize_ref(row.get("key") or "")
@@ -84,13 +111,13 @@ def import_docs_csv(db: Session, fileobj: BinaryIO | TextIO) -> ImportReport:
             report.created += created
             report.updated += not created
         except Exception as exc:  # noqa: BLE001 — lỗi từng dòng không làm hỏng dòng khác
-            report.errors.append((line, str(exc)))
+            report.add_error(line, exc)
     return report
 
 
 def import_relations_csv(db: Session, fileobj: BinaryIO | TextIO) -> ImportReport:
     report = ImportReport()
-    for line, row in enumerate(_reader(fileobj), start=2):
+    for line, row in _rows(fileobj):
         try:
             with db.begin_nested():
                 relation = (row.get("relation") or "").strip().lower()
@@ -113,12 +140,12 @@ def import_relations_csv(db: Session, fileobj: BinaryIO | TextIO) -> ImportRepor
                 if existing is None:
                     db.add(Relation(from_doc_id=src.id, relation=relation, to_doc_id=dst.id,
                                     effective_date=effective, note=(row.get("note") or "").strip() or None))
-                    report.created += 1
                 else:
                     existing.effective_date = effective or existing.effective_date
                     existing.note = (row.get("note") or "").strip() or existing.note
-                    report.updated += 1
                 db.flush()
+            report.created += existing is None
+            report.updated += existing is not None
         except Exception as exc:  # noqa: BLE001
-            report.errors.append((line, str(exc)))
+            report.add_error(line, exc)
     return report
