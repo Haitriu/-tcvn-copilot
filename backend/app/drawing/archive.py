@@ -51,7 +51,7 @@ def check_jsonl(path: Path) -> int:
             except ValueError as exc:
                 raise ValueError(f"{where}: JSON hỏng hoặc có số không hữu hạn") from exc
             if not isinstance(item, dict):
-                raise ValueError(f"{where}: bản ghi phải là đối tượng JSON")
+                raise ValueError(f"{where}: bản ghi phải là đối tượng JSON")  # noqa: TRY004 — verify chỉ ném ValueError
             ident = item.get("osm_id", item.get("line"))
             if ident is None:
                 raise ValueError(f"{where}: thiếu định danh osm_id hoặc line")
