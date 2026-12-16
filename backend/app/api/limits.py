@@ -11,6 +11,7 @@ MAX_STANDARD_BODY_BYTES = 64 * 1024
 UPLOAD_BODY_OVERHEAD_BYTES = MEBIBYTE
 _STANDARD_BODY_PREFIXES = ("/auth/", "/admin/", "/qa/")
 _UPLOAD_PATHS = {"/corpus/upload", "/validity/import", "/reviews"}
+_DRAWING_UPLOAD_PATH = re.compile(r"/drawing/projects/[^/]+/(?:files|layers)")
 _EVALUATE_PATH = re.compile(r"/index/[^/]+/evaluate")
 
 
@@ -25,9 +26,15 @@ class RequestBodyLimitMiddleware:
         if root_path and path.startswith(root_path + "/"):
             path = path[len(root_path):]
         endpoint = path.removesuffix("/")
-        if path.startswith(_STANDARD_BODY_PREFIXES) or endpoint == "/feedback":
+        if re.fullmatch(r"/drawing/projects/[^/]+/sketch", endpoint):
             return MAX_STANDARD_BODY_BYTES
-        if endpoint in _UPLOAD_PATHS or _EVALUATE_PATH.fullmatch(endpoint):
+        if path.startswith(_STANDARD_BODY_PREFIXES) or endpoint in {"/feedback", "/drawing/projects"}:
+            return MAX_STANDARD_BODY_BYTES
+        if (
+            endpoint in _UPLOAD_PATHS
+            or _EVALUATE_PATH.fullmatch(endpoint)
+            or _DRAWING_UPLOAD_PATH.fullmatch(endpoint)
+        ):
             settings = self.settings if self.settings is not None else get_settings()
             return settings.max_upload_mb * MEBIBYTE + UPLOAD_BODY_OVERHEAD_BYTES
         return None

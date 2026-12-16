@@ -1,0 +1,197 @@
+/// <reference types="vite/client" />
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Axis, BoundingSphere, Cartesian2, Cartesian3, Color, createWorldImageryAsync, createWorldTerrainAsync,
+  DistanceDisplayCondition, EllipsoidTerrainProvider, HeadingPitchRange, Ion, IonWorldImageryStyle,
+  OpenStreetMapImageryProvider, SceneMode, Transforms, type Matrix4,
+} from "cesium";
+import { Entity, Model, useCesium, Viewer } from "resium";
+import { fetchCorridor, type Drawing, type Position, type Violation } from "./api";
+import type { XY } from "./trace";
+import { comparison } from "./ViolationPanel";
+
+export function Boundary({area}:{area:XY[]}){
+  const pts=area.map(([x,y])=>Cartesian3.fromDegrees(x,y));
+  return <>
+    {pts.length>=3&&<Entity polygon={{hierarchy:pts,material:Color.ORANGE.withAlpha(.18)}}/>}
+    {pts.length>=2&&<Entity polyline={{positions:pts.length>2?[...pts,pts[0]]:pts,width:3,material:Color.ORANGE,clampToGround:true}}/>}
+    {pts.map((p,i)=><Entity key={i} position={p} point={{pixelSize:7,color:Color.ORANGE,outlineWidth:1,outlineColor:Color.WHITE,disableDepthTestDistance:Infinity}}/>)}
+  </>;
+}
+
+
+const token = import.meta.env.VITE_CESIUM_ION_TOKEN?.trim();
+const ellipsoid = new EllipsoidTerrainProvider();
+const red = Color.fromCssColorString("#f32732");
+const darkRed = Color.fromCssColorString("#990023");
+
+function position([lon, lat, height]: Position): Cartesian3 {
+  return Cartesian3.fromDegrees(lon, lat, height);
+}
+
+export function Background({ onWarning }: { onWarning: (message: string) => void }) {
+  const { viewer } = useCesium();
+  useEffect(() => {
+    if (!viewer) return;
+    const layers = viewer.imageryLayers;
+    const provider = new OpenStreetMapImageryProvider({
+      url: "https://tile.openstreetmap.org/", maximumLevel: 19,
+    });
+    const osm = layers.addImageryProvider(provider);
+    const stopListening = provider.errorEvent.addEventListener(() => {
+      onWarning("Không tải được một số ô bản đồ OpenStreetMap.");
+    });
+    let active = true;
+    if (token) {
+      Ion.defaultAccessToken = token;
+      void Promise.all([
+        createWorldImageryAsync({ style: IonWorldImageryStyle.AERIAL }),
+        createWorldTerrainAsync(),
+      ]).then(([imagery, terrain]) => {
+        if (!active || viewer.isDestroyed()) return;
+        layers.addImageryProvider(imagery);
+        stopListening();
+        layers.remove(osm);
+        viewer.terrainProvider = terrain;
+        onWarning("");
+      }).catch(() => { if (active) onWarning("Không tải được Cesium ion. Đang dùng OpenStreetMap."); });
+    }
+    return () => {
+      active = false;
+      stopListening();
+      if (!viewer.isDestroyed()) layers.removeAll();
+    };
+  }, [viewer, onWarning]);
+  return null;
+}
+
+function Camera({ points, is3D, selection }: { points: Cartesian3[]; is3D: boolean; selection: Props["selection"] }) {
+  const { viewer } = useCesium();
+  useEffect(() => {
+    if (!viewer || !points.length) return;
+    const { scene, camera } = viewer;
+    camera.cancelFlight();
+    if (is3D && scene.mode !== SceneMode.SCENE3D) scene.morphTo3D(0);
+    if (!is3D && scene.mode !== SceneMode.SCENE2D) scene.morphTo2D(0);
+    const bounds = BoundingSphere.fromPoints(points);
+    const aspect = scene.canvas.clientWidth / scene.canvas.clientHeight;
+    // 2D dùng bề rộng khung nhìn, 3D dùng khoảng cách từ camera đến tâm.
+    const scale = is3D ? 3.3 * Math.max(aspect, 1 / aspect) : 2.6 * Math.max(1, aspect);
+    const range = Math.max(180, bounds.radius * scale);
+    camera.flyToBoundingSphere(bounds, {
+      duration: selection.id ? 1 : 0,
+      offset: new HeadingPitchRange(0, -0.85, range),
+    });
+  }, [viewer, points, is3D, selection]);
+  return null;
+}
+
+const Route = memo(function Route({ drawing, points }: { drawing: Drawing; points: Cartesian3[] }) {
+  return <>
+    <Entity polyline={{ positions: points, width: 4, clampToGround: true, material: Color.DEEPSKYBLUE }} />
+    {drawing.km_posts.map(post => <Entity key={post.station} position={position(post.coordinates)}
+      label={{
+        text: post.label, font: "13px sans-serif", showBackground: true,
+        pixelOffset: new Cartesian2(0, 20), disableDepthTestDistance: Infinity,
+        distanceDisplayCondition: post.station % 1000 === 0 ? undefined : new DistanceDisplayCondition(0, 650),
+      }} />)}
+  </>;
+});
+
+interface Props {
+  id: string;
+  drawing: Drawing;
+  violations: Violation[];
+  selection: { id?: string };
+  onOverview: () => void;
+  area: XY[];
+  onSelect: (id:string) => void;
+}
+
+export function supportsWebGL(): boolean {
+  const canvas = document.createElement("canvas");
+  const gl = typeof WebGL2RenderingContext === "undefined"
+    ? canvas.getContext("webgl") : canvas.getContext("webgl2");
+  gl?.getExtension("WEBGL_lose_context")?.loseContext();
+  return !!gl;
+}
+
+export function MapViewer(props: Props) {
+  const [available] = useState(supportsWebGL);
+  return <div className="drawing-map" data-testid="drawing-viewer">
+    {available ? <Scene {...props} /> : <p className="msg warning" role="alert">
+      Không khởi tạo được WebGL. Hãy bật tăng tốc đồ họa và tải lại trang để xem bản đồ.
+      Bạn vẫn có thể xem vi phạm và xuất phiếu.
+    </p>}
+  </div>;
+}
+
+function Scene({ id, drawing, violations, selection, onOverview, area, onSelect }: Props) {
+  const [is3D, set3D] = useState(false);
+  const [mapWarning, setMapWarning] = useState("");
+  const [modelWarning, setModelWarning] = useState("");
+  const [modelReady, setModelReady] = useState(false);
+  const [corridor, setCorridor] = useState<{ url: string; matrix: Matrix4 }>();
+  const points = useMemo(() => drawing.centerline.coordinates.map(position), [drawing]);
+  const segments = useMemo(() => violations.map(v => ({ v, line: v.geometry.coordinates.map(position) })), [violations]);
+  const selected = segments.find(({ v }) => v.id === selection.id);
+  const modelFailed = useCallback(() => setModelWarning("Không hiển thị được thân đường 3D."), []);
+  const { model } = drawing;
+
+  useEffect(() => {
+    if (model.alignment.vertical.length < 2 || !model.typical_sections.length) {
+      setModelWarning("Thiếu trắc dọc hoặc mặt cắt ngang để dựng thân đường 3D.");
+      return;
+    }
+    const controller = new AbortController();
+    let url: string | undefined;
+    void fetchCorridor(id, controller.signal).then(({ lon, lat, height, blob }) => {
+      if (controller.signal.aborted) return;
+      url = URL.createObjectURL(blob);
+      setCorridor({ url, matrix: Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(lon, lat, height)) });
+    }).catch(() => {
+      if (!controller.signal.aborted) setModelWarning("Không tải được mô hình thân đường.");
+    });
+    return () => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [id, model]);
+
+  return <>
+    <Viewer full baseLayer={false} terrainProvider={ellipsoid} sceneMode={SceneMode.SCENE2D}
+      baseLayerPicker={false} geocoder={false} animation={false} timeline={false} homeButton={false}
+      navigationHelpButton={false} fullscreenButton={false} sceneModePicker={false}
+      selectionIndicator={false} infoBox={false}>
+      <Background onWarning={setMapWarning} />
+      <Camera points={selected?.line ?? points} is3D={is3D} selection={selection} />
+      <Boundary area={area}/>
+      <Route drawing={drawing} points={points} />
+      {/* GLB của pipeline đã theo Đông, Bắc, cao độ. Giữ nguyên trục trong hệ ENU. */}
+      {corridor && <Model url={corridor.url} modelMatrix={corridor.matrix} show={is3D}
+        upAxis={Axis.Z} forwardAxis={Axis.X} onError={modelFailed}
+        onReady={() => setModelReady(true)} />}
+      {segments.map(({ v, line }) => {
+        const active = v.id === selection.id;
+        const color = active ? darkRed : red;
+        return <Entity key={v.id} onClick={()=>onSelect(v.id)} position={line[Math.floor(line.length / 2)]}
+          polyline={{ positions: line, material: color, width: active ? 10 : 5,
+            clampToGround: !is3D, depthFailMaterial: color, zIndex: is3D ? undefined : active ? 2 : 1 }}
+          ellipse={active?{semiMajorAxis:16,semiMinorAxis:16,material:Color.RED.withAlpha(.15),
+            outline:true,outlineColor:darkRed,height:is3D?(v.geometry.coordinates[Math.floor(line.length/2)][2]??0):0}:undefined}
+          point={{ pixelSize: active ? 22 : 13, color, outlineColor: Color.WHITE, outlineWidth: 2, disableDepthTestDistance: Infinity }}
+          label={{ text: active ? v.rule_id+" · "+v.title+"\n"+(v.rule_id==="G-ROW"?"Ngoài vùng đã khoanh":comparison(v)) : v.id, font: "bold 14px sans-serif", showBackground: true,
+            backgroundColor: darkRed, pixelOffset: new Cartesian2(0, active?-48:-22-(violations.indexOf(v)%3)*21), disableDepthTestDistance: Infinity }} />;
+      })}
+    </Viewer>
+    <div className="drawing-controls">
+      <button className="p" data-testid="mode-toggle" onClick={() => set3D(!is3D)}>{is3D ? "2D" : "3D"}</button>
+      <button className="s" onClick={onOverview}>Toàn tuyến</button>
+    </div>
+    <div className="drawing-map-status" role="status">
+      {mapWarning && <span className="msg warning">{mapWarning}</span>}
+      {is3D && (modelWarning ? <span className="msg warning">{modelWarning}</span>
+        : !modelReady && <span className="msg info">Đang tải thân đường 3D…</span>)}
+    </div>
+  </>;
+}

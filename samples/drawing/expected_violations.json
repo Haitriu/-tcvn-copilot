@@ -1,0 +1,82 @@
+[
+  {
+    "rule_id": "H-RMIN",
+    "sta_from": 800,
+    "sta_to": 890,
+    "measured": {
+      "value": 180,
+      "unit": "m"
+    },
+    "description": "Cung trái bán kính nhỏ"
+  },
+  {
+    "rule_id": "H-SPIRAL",
+    "sta_from": 800,
+    "sta_to": 890,
+    "measured": {
+      "value": 0,
+      "unit": "m"
+    },
+    "description": "Thiếu clothoid ở hai đầu cung trái"
+  },
+  {
+    "rule_id": "H-TANGENT",
+    "sta_from": 890,
+    "sta_to": 905,
+    "measured": {
+      "value": 15,
+      "unit": "m"
+    },
+    "description": "Đoạn chêm ngắn giữa hai cung ngược chiều"
+  },
+  {
+    "rule_id": "V-GMAX",
+    "sta_from": 0,
+    "sta_to": 400,
+    "measured": {
+      "value": 8,
+      "unit": "%"
+    },
+    "description": "Dốc lên giữa hai PVI đầu"
+  },
+  {
+    "rule_id": "V-RCREST",
+    "sta_from": 364,
+    "sta_to": 436,
+    "measured": {
+      "value": 800,
+      "unit": "m"
+    },
+    "description": "Đường cong đứng lồi gắt"
+  },
+  {
+    "rule_id": "X-LANE",
+    "sta_from": 3000,
+    "sta_to": 3300,
+    "measured": {
+      "value": 3,
+      "unit": "m"
+    },
+    "description": "Làn xe hẹp"
+  },
+  {
+    "rule_id": "X-COUNT",
+    "sta_from": 3300,
+    "sta_to": 3500,
+    "measured": {
+      "value": 1,
+      "unit": "làn"
+    },
+    "description": "Chỉ một làn mỗi chiều"
+  },
+  {
+    "rule_id": "X-SHOULDER",
+    "sta_from": 3500,
+    "sta_to": 3800,
+    "measured": {
+      "value": 1,
+      "unit": "m"
+    },
+    "description": "Làn dừng khẩn cấp hẹp"
+  }
+]

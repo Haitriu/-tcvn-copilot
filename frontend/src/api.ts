@@ -40,18 +40,23 @@ async function doRefresh(): Promise<boolean> {
   return true;
 }
 
-export async function request<T>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
+export async function requestResponse(path: string, init: RequestInit = {}, retry = true): Promise<Response> {
   const headers = new Headers(init.headers);
   if (access) headers.set("Authorization", `Bearer ${access}`);
   if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   const r = await fetch(`${BASE}${path}`, { ...init, headers });
-  if (r.status === 401 && retry && (await tryRefresh())) return request<T>(path, init, false);
+  if (r.status === 401 && retry && (await tryRefresh())) return requestResponse(path, init, false);
   if (r.status === 401) { window.dispatchEvent(new Event("session-expired")); throw new Error("Phiên đăng nhập đã hết hạn."); }
   if (!r.ok) {
     let detail = `Lỗi ${r.status}`;
     try { const j = await r.json(); detail = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch { /* giữ mặc định */ }
     throw new Error(detail);
   }
+  return r;
+}
+
+export async function request<T>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
+  const r = await requestResponse(path, init, retry);
   if (r.status === 204) return undefined as T;
   return (r.headers.get("content-type")?.includes("json") ? r.json() : r.blob()) as Promise<T>;
 }

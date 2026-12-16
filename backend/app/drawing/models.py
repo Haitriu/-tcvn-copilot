@@ -1,0 +1,124 @@
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field, FiniteFloat
+
+
+class Project(BaseModel):
+    name: str
+    crs: str
+    design_speed_kmh: int
+    road_class: str
+    terrain: str
+
+
+class HorizontalElement(BaseModel):
+    sta_start: FiniteFloat
+    length: FiniteFloat
+
+
+class Line(HorizontalElement):
+    type: Literal["line"]
+    start: tuple[FiniteFloat, FiniteFloat]
+    bearing_deg: FiniteFloat
+
+
+class Spiral(HorizontalElement):
+    type: Literal["spiral"]
+    A: FiniteFloat
+
+
+class Arc(HorizontalElement):
+    type: Literal["arc"]
+    radius: FiniteFloat
+    dir: Literal["left", "right"]
+
+
+type Horizontal = Annotated[Line | Spiral | Arc, Field(discriminator="type")]
+
+
+class VerticalPoint(BaseModel):
+    sta: FiniteFloat
+    elev: FiniteFloat
+    curve_length: FiniteFloat | None = None
+    curve_type: str | None = None
+
+
+class Superelevation(BaseModel):
+    sta: FiniteFloat
+    left_pct: FiniteFloat
+    right_pct: FiniteFloat
+
+
+class Alignment(BaseModel):
+    start_station: FiniteFloat
+    horizontal: list[Horizontal]
+    vertical: list[VerticalPoint]
+    superelevation: list[Superelevation]
+
+
+class SectionElement(BaseModel):
+    name: str
+    side: Literal["left", "right", "both", "center"]
+    count: int | None = None
+    width: FiniteFloat
+    slope_pct: FiniteFloat | None = None
+
+
+class TypicalSection(BaseModel):
+    sta_from: FiniteFloat
+    sta_to: FiniteFloat
+    elements: list[SectionElement]
+    cut_slope: str
+    fill_slope: str
+
+
+class Source(BaseModel):
+    file: str
+    format: str
+    warnings: list[str]
+
+
+class RoadModel(BaseModel):
+    project: Project
+    alignment: Alignment
+    typical_sections: list[TypicalSection]
+    source: Source
+
+
+type Severity = Literal["high", "medium", "low", "info"]
+type Position = tuple[FiniteFloat, FiniteFloat] | tuple[FiniteFloat, FiniteFloat, FiniteFloat]
+
+
+class Measurement(BaseModel):
+    value: FiniteFloat
+    unit: str
+
+
+class Requirement(Measurement):
+    op: str
+
+
+class Citation(BaseModel):
+    doc: str
+    clause: str
+    table: str
+
+
+class LineString(BaseModel):
+    type: Literal["LineString"]
+    coordinates: list[Position]
+
+
+class Violation(BaseModel):
+    id: str
+    rule_id: str
+    title: str
+    severity: Severity
+    sta_from: FiniteFloat
+    sta_to: FiniteFloat
+    measured: Measurement
+    required: Requirement
+    citation: Citation
+    geometry: LineString
+    explanation: str
+    confidence: Literal["rule", "needs_review"]

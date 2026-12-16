@@ -1,0 +1,102 @@
+import { download, get, postForm, postJson, request, requestResponse } from "../api";
+
+export type Position = [number, number, number?];
+type Line = { type: "LineString"; coordinates: Position[] };
+type Measurement = { value: number; unit: string };
+export interface Violation {
+  id: string;
+  rule_id: string;
+  title: string;
+  severity: "high" | "medium" | "low" | "info";
+  sta_from: number;
+  sta_to: number;
+  measured: Measurement;
+  required: Measurement & { op: string };
+  citation: { doc: string; clause: string; table: string };
+  geometry: Line;
+  explanation: string;
+  confidence: "rule" | "needs_review";
+}
+
+export interface Drawing {
+  model: {
+    source: { warnings: string[] };
+    alignment: { vertical: unknown[] };
+    typical_sections: unknown[];
+  };
+  centerline: Line;
+  km_posts: { station: number; label: string; coordinates: Position }[];
+  advisories: Violation[];
+}
+
+const root = "/drawing/projects";
+export function createProject(name: string, crs: string, speed: number, terrain: string) {
+  return postJson<{ id: string; warning: string }>(root, {
+    name, crs, design_speed_kmh: speed, terrain, road_class: "cao_toc",
+  });
+}
+
+export function uploadFile(id: string, file: File) {
+  const data = new FormData();
+  data.append("file", file);
+  return postForm<{ filename: string; warnings: string[] }>(`${root}/${id}/files`, data);
+}
+
+export async function processProject(id: string, signal: AbortSignal, onStatus: (text: string) => void) {
+  const base = `${root}/${id}`;
+  const result = await request<{ status: "queued" | "completed"; job_id: number | null; warning: string }>(
+    base + "/process", { method: "POST", signal },
+  );
+  if (result.status === "queued") {
+    while (true) {
+      const job = await request<{ status: string }>(`/jobs/${result.job_id}`, { signal });
+      if (job.status === "succeeded") break;
+      if (job.status === "failed" || job.status === "cancelled") {
+        throw new Error(`Tác vụ #${result.job_id} không hoàn thành. Kiểm tra bản vẽ hoặc xem mục Tác vụ.`);
+      }
+      onStatus(job.status === "queued" ? "Đang chờ xử lý…" : "Đang kiểm tra hình học tuyến…");
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+  }
+  onStatus("Đang tải kết quả…");
+  return loadProject(id,signal).catch(error=>{
+    if (result.status === "completed") throw new Error(result.warning);
+    throw error;
+  }).then(data=>({...data,warning:result.warning}));
+}
+
+export async function loadProject(id:string,signal:AbortSignal) {
+  const base=root+"/"+id;
+  const [drawing, violations] = await Promise.all([
+    request<Drawing>(base + "/model", { signal }),
+    request<Violation[]>(base + "/violations", { signal }),
+  ]);
+  return { drawing, violations, warning:"Kết quả đã lưu · Cần kiểm tra hiệu lực và đối chiếu ngưỡng." };
+}
+
+export async function fetchCorridor(id: string, signal: AbortSignal) {
+  const response = await requestResponse(`${root}/${id}/corridor.glb`, { signal });
+  const [lon, lat, height] = ["Lon", "Lat", "Height"].map(key => {
+    const raw = response.headers.get("X-Origin-" + key);
+    if (!raw?.trim() || !Number.isFinite(Number(raw))) throw new Error("Thiếu tọa độ gốc mô hình.");
+    return Number(raw);
+  });
+  return { lon, lat, height, blob: await response.blob() };
+}
+
+export async function exportReport(id: string): Promise<void> {
+  download(await get<Blob>(`${root}/${id}/report.xlsx`), "report.xlsx");
+}
+
+export async function sendArea(id:string,points:Position[]){
+  const data=new FormData();
+  data.append("file",new Blob([JSON.stringify({type:"Feature",properties:{check_centerline:true},geometry:{type:"Polygon",coordinates:[[...points,points[0]]]}})],{type:"application/geo+json"}),"ranh-gioi.geojson");
+  return postForm(root+"/"+id+"/layers",data);
+}
+export function sendSketch(id:string,body:unknown){
+  return postJson<Awaited<ReturnType<typeof uploadFile>>>(root+"/"+id+"/sketch",body);
+}
+export async function saveDrawing(id:string,kind:"plan.dxf"|"corridor.glb"){
+  const response=await requestResponse(root+"/"+id+"/"+kind);
+  download(await response.blob(),kind);
+}

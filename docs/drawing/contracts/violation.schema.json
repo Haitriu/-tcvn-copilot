@@ -1,0 +1,197 @@
+{
+  "$defs": {
+    "Citation": {
+      "properties": {
+        "doc": {
+          "title": "Doc",
+          "type": "string"
+        },
+        "clause": {
+          "title": "Clause",
+          "type": "string"
+        },
+        "table": {
+          "title": "Table",
+          "type": "string"
+        }
+      },
+      "required": [
+        "doc",
+        "clause",
+        "table"
+      ],
+      "title": "Citation",
+      "type": "object"
+    },
+    "LineString": {
+      "properties": {
+        "type": {
+          "const": "LineString",
+          "title": "Type",
+          "type": "string"
+        },
+        "coordinates": {
+          "items": {
+            "$ref": "#/$defs/Position"
+          },
+          "title": "Coordinates",
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "coordinates"
+      ],
+      "title": "LineString",
+      "type": "object"
+    },
+    "Measurement": {
+      "properties": {
+        "value": {
+          "title": "Value",
+          "type": "number"
+        },
+        "unit": {
+          "title": "Unit",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "unit"
+      ],
+      "title": "Measurement",
+      "type": "object"
+    },
+    "Position": {
+      "anyOf": [
+        {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "type": "array"
+        },
+        {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "type": "array"
+        }
+      ]
+    },
+    "Requirement": {
+      "properties": {
+        "value": {
+          "title": "Value",
+          "type": "number"
+        },
+        "unit": {
+          "title": "Unit",
+          "type": "string"
+        },
+        "op": {
+          "title": "Op",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "unit",
+        "op"
+      ],
+      "title": "Requirement",
+      "type": "object"
+    },
+    "Severity": {
+      "enum": [
+        "high",
+        "medium",
+        "low",
+        "info"
+      ],
+      "type": "string"
+    }
+  },
+  "properties": {
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "rule_id": {
+      "title": "Rule Id",
+      "type": "string"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "severity": {
+      "$ref": "#/$defs/Severity"
+    },
+    "sta_from": {
+      "title": "Sta From",
+      "type": "number"
+    },
+    "sta_to": {
+      "title": "Sta To",
+      "type": "number"
+    },
+    "measured": {
+      "$ref": "#/$defs/Measurement"
+    },
+    "required": {
+      "$ref": "#/$defs/Requirement"
+    },
+    "citation": {
+      "$ref": "#/$defs/Citation"
+    },
+    "geometry": {
+      "$ref": "#/$defs/LineString"
+    },
+    "explanation": {
+      "title": "Explanation",
+      "type": "string"
+    },
+    "confidence": {
+      "enum": [
+        "rule",
+        "needs_review"
+      ],
+      "title": "Confidence",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "rule_id",
+    "title",
+    "severity",
+    "sta_from",
+    "sta_to",
+    "measured",
+    "required",
+    "citation",
+    "geometry",
+    "explanation",
+    "confidence"
+  ],
+  "title": "Violation",
+  "type": "object"
+}

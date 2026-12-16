@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Duyệt Đường Drawing
+Exec=/bin/bash /home/trieupdh/projects/tcvn-copilot/bat-drawing.sh
+Terminal=true
+Icon=applications-engineering

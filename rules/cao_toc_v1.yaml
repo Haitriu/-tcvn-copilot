@@ -1,0 +1,295 @@
+# Ngưỡng do Antigravity trích từ nguồn web (docs/drawing/research/thresholds-raw.md), Claude Code đưa vào 15/12/2026.
+# CHƯA dò với bản gốc: verified_by = null nên bộ kiểm tra chỉ chạy với allow_unverified và gắn nhãn "ngưỡng chưa xác minh".
+# Luật G-CRS, G-ROW, G-CROSS không có ngưỡng số (so hình học với ranh giới / dữ liệu OSM).
+- id: H-RMIN
+  title: Bán kính đường cong nằm nhỏ hơn tối thiểu
+  applies_to:
+    road_class: cao_toc
+  check: horizontal_radius_min
+  thresholds:
+    '120': 650
+    '100': 450
+    '80': 240
+  unit: m
+  severity: high
+  citation:
+    doc: QCVN 117:2024/BGTVT
+    clause: Mục 2.5.1
+    table: Bảng 1 (R tối thiểu giới hạn, isc = 8%)
+  verified_by: null
+- id: H-SPIRAL
+  title: Thiếu đường cong chuyển tiếp hoặc chiều dài không đủ
+  applies_to:
+    road_class: cao_toc
+  check: spiral_requirement
+  thresholds:
+    '120':
+      radius_below: 5500
+      length_min: 210
+    '100':
+      radius_below: 4000
+      length_min: 210
+    '80':
+      radius_below: 2500
+      length_min: 170
+  unit: m
+  severity: high
+  citation:
+    doc: QCVN 117:2024/BGTVT
+    clause: Mục 2.5.1
+    table: Bảng 1 (mọi cong có siêu cao; Lct ứng với Rmin)
+  verified_by: null
+- id: H-TANGENT
+  title: Đoạn thẳng chêm giữa hai đường cong quá ngắn
+  applies_to:
+    road_class: cao_toc
+  check: tangent_length_min
+  thresholds:
+    '120':
+      same_direction: 720
+      opposite_direction: 240
+    '100':
+      same_direction: 600
+      opposite_direction: 200
+    '80':
+      same_direction: 480
+      opposite_direction: 160
+  unit: m
+  severity: medium
+  citation:
+    doc: TCVN 5729:2012
+    clause: Mục 7.5–7.6
+    table: 6·V cùng chiều, 2·V ngược chiều; QCVN 117 không quy định
+  verified_by: null
+- id: H-SE
+  title: Siêu cao vượt tối đa hoặc không phù hợp bán kính
+  applies_to:
+    road_class: cao_toc
+  check: superelevation
+  thresholds:
+    '120':
+      max: 8.0
+      for_radius: 5500
+    '100':
+      max: 8.0
+      for_radius: 4000
+    '80':
+      max: 8.0
+      for_radius: 2500
+  unit: '%'
+  severity: medium
+  citation:
+    doc: QCVN 117:2024/BGTVT
+    clause: Mục 2.5.1
+    table: Bảng 1 (isc max 8%; R ≥ for_radius không cần siêu cao)
+  verified_by: null
+- id: V-GMAX
+  title: Độ dốc dọc vượt tối đa
+  applies_to:
+    road_class: cao_toc
+  check: grade_max
+  thresholds:
+    '120': 4.0
+    '100': 5.0
+    '80': 6.0
+  unit: '%'
+  severity: high
+  citation:
+    doc: QCVN 117:2024/BGTVT
+    clause: Mục 2.5.3.1
+    table: Bảng 1 (dốc lên; đường hai chiều nên dốc lên là ràng buộc)
+  verified_by: null
+- id: V-GLEN
+  title: Chiều dài dốc ngoài giới hạn
+  applies_to:
+    road_class: cao_toc
+  check: grade_length
+  thresholds:
+    '120':
+      min: 300
+      max_on_steep_grade:
+        '4': 700
+    '100':
+      min: 250
+      max_on_steep_grade:
+        '4': 800
+        '5': 600
+    '80':
+      min: 200
+      max_on_steep_grade:
+        '4': 900
+        '5': 700
+        '6': 500
+  unit: m
+  severity: medium
+  citation:
+    doc: TCVN 5729:2012
+    clause: Mục 7.11
+    table: Bảng 5; QCVN 117 không quy định
+  verified_by: null
+- id: V-RCREST
+  title: Bán kính đường cong đứng lồi nhỏ hơn tối thiểu
+  applies_to:
+    road_class: cao_toc
+  check: crest_radius_min
+  thresholds:
+    '120': 12000
+    '100': 6000
+    '80': 3000
+  unit: m
+  severity: medium
+  citation:
+    doc: QCVN 117:2024/BGTVT
+    clause: Mục 2.5.1
+    table: Bảng 1 (giới hạn)
+  verified_by: null
+- id: V-RSAG
+  title: Bán kính đường cong đứng lõm nhỏ hơn tối thiểu
+  applies_to:
+    road_class: cao_toc
+  check: sag_radius_min
+  thresholds:
+    '120': 4000
+    '100': 3000
+    '80': 2000
+  unit: m
+  severity: medium
+  citation:
+    doc: QCVN 117:2024/BGTVT
+    clause: Mục 2.5.1
+    table: 'Bảng 1 (giới hạn; TCVN 5729 Bảng 6 ghi 5000 m cho 120: MÂU THUẪN)'
+  verified_by: null
+- id: X-LANE
+  title: Bề rộng làn xe không đủ
+  applies_to:
+    road_class: cao_toc
+  check: lane_width_min
+  thresholds:
+    '120': 3.75
+    '100': 3.75
+    '80': 3.5
+  unit: m
+  severity: high
+  citation:
+    doc: QCVN 117:2024/BGTVT
+    clause: Mục 2.2.1
+    table: null
+  verified_by: null
+- id: X-COUNT
+  title: Số làn xe không đủ
+  applies_to:
+    road_class: cao_toc
+  check: lane_count_min
+  thresholds:
+    '120': 2
+    '100': 2
+    '80': 2
+  unit: làn
+  severity: high
+  citation:
+    doc: QCVN 117:2024/BGTVT
+    clause: Mục 2.2.1
+    table: ≥ 2 làn mỗi chiều
+  verified_by: null
+- id: X-SHOULDER
+  title: Làn dừng khẩn cấp không đủ rộng
+  applies_to:
+    road_class: cao_toc
+  check: shoulder_width_min
+  thresholds:
+    '120': 3.0
+    '100': 3.0
+    '80': 2.5
+  unit: m
+  severity: medium
+  citation:
+    doc: QCVN 117:2024/BGTVT
+    clause: Mục 2.2.2
+    table: Làn dừng khẩn cấp
+  verified_by: null
+- id: X-MEDIAN
+  title: Dải phân cách không đủ rộng
+  applies_to:
+    road_class: cao_toc
+  check: median_width_min
+  thresholds:
+    '120': 0.75
+    '100': 0.75
+    '80': 0.75
+  unit: m
+  severity: medium
+  citation:
+    doc: TCVN 5729:2012
+    clause: Mục 6.5
+    table: Bảng 1 (có lớp phủ, không trụ; 1,5 m nếu có trụ, 3,0 m nếu không phủ)
+  verified_by: null
+- id: G-CRS
+  title: Tim tuyến nằm ngoài tỉnh đã khai báo
+  applies_to:
+    road_class: cao_toc
+  check: alignment_in_province
+  thresholds:
+    '120': null
+    '100': null
+    '80': null
+  unit: null
+  severity: high
+  citation:
+    doc: null
+    clause: null
+    table: null
+  verified_by: null
+- id: G-CUTFILL
+  title: Chiều cao đắp hoặc chiều sâu đào cần xem xét
+  applies_to:
+    road_class: cao_toc
+  check: cut_fill_height
+  thresholds:
+    '120':
+      cut_max: 12.0
+      fill_max: 12.0
+    '100':
+      cut_max: 12.0
+      fill_max: 12.0
+    '80':
+      cut_max: 12.0
+      fill_max: 12.0
+  unit: m
+  severity: info
+  citation:
+    doc: TCVN 5729:2012
+    clause: Mục 9.2.1–9.2.2
+    table: Bảng 22 (> 12 m thiết kế đặc biệt)
+  verified_by: null
+- id: G-ROW
+  title: Thân đường vượt ranh giới mặt bằng
+  applies_to:
+    road_class: cao_toc
+  check: corridor_in_right_of_way
+  thresholds:
+    '120': null
+    '100': null
+    '80': null
+  unit: null
+  severity: high
+  citation:
+    doc: null
+    clause: null
+    table: null
+  verified_by: null
+- id: G-CROSS
+  title: Giao cắt với đối tượng hiện hữu cần xem xét
+  applies_to:
+    road_class: cao_toc
+  check: crossing_without_structure
+  thresholds:
+    '120': null
+    '100': null
+    '80': null
+  unit: null
+  severity: info
+  citation:
+    doc: null
+    clause: null
+    table: null
+  verified_by: null

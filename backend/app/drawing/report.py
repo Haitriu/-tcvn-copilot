@@ -1,0 +1,89 @@
+from collections.abc import Sequence
+from io import BytesIO
+
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
+
+from app.drawing.models import RoadModel, Violation
+
+
+def format_station(station: float) -> str:
+    km, metres = divmod(round(abs(station)), 1000)
+    return f"Km {'-' if station < 0 else ''}{km}+{metres:03d}"
+
+
+def build_report_xlsx(violations: Sequence[Violation], model: RoadModel | None = None) -> bytes:
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Sai phạm"
+    if any(v.confidence == "needs_review" for v in violations):
+        sheet.append(["Cảnh báo ngưỡng chưa xác minh. Cần đối chiếu với văn bản gốc."])
+        sheet.merge_cells("A1:M1")
+        sheet["A1"].font = Font(bold=True, color="A13B00")
+    sheet.append(
+        [
+            "Mã",
+            "Luật",
+            "Mức",
+            "Lý trình từ",
+            "Đến",
+            "Đo được",
+            "Yêu cầu",
+            "Đơn vị",
+            "Văn bản",
+            "Điều/mục",
+            "Bảng",
+            "Độ tin cậy",
+            "Diễn giải",
+        ]
+    )
+    header = sheet.max_row
+    for cell in sheet[header]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="18516B")
+    sheet.freeze_panes = f"D{header + 1}"
+    for i, width in enumerate((12, 16, 14, 17, 17, 14, 14, 10, 26, 20, 42, 20, 62), 1):
+        sheet.column_dimensions[get_column_letter(i)].width = width
+    for v in violations:
+        sheet.append(
+            [
+                v.id,
+                v.rule_id,
+                v.severity,
+                format_station(v.sta_from),
+                format_station(v.sta_to),
+                v.measured.value,
+                f"{v.required.op} {v.required.value:g}",
+                v.required.unit,
+                v.citation.doc,
+                v.citation.clause,
+                v.citation.table,
+                v.confidence,
+                v.explanation,
+            ]
+        )
+        for cell in sheet[sheet.max_row]:
+            cell.alignment = Alignment(wrap_text=True, vertical="top")
+            if cell.data_type == "f":
+                cell.data_type = "s"
+    sheet.auto_filter.ref = f"A{header}:M{sheet.max_row}"
+    if model:
+        scope = workbook.create_sheet("Phạm vi")
+        scope.column_dimensions["A"].width = 24
+        scope.column_dimensions["B"].width = 100
+        scope.append(["Dự án", model.project.name])
+        scope.append(["Tệp", model.source.file])
+        scope.append(["Hệ tọa độ", model.project.crs])
+        scope.append(["Tốc độ (km/h)", model.project.design_speed_kmh])
+        scope.append(["Giới hạn", "Rà soát sơ bộ. Không dùng để kết luận tuân thủ hay làm hồ sơ thi công."])
+        for warning in model.source.warnings:
+            scope.append(["Cảnh báo", warning])
+        for row in scope:
+            for cell in row:
+                cell.alignment = Alignment(wrap_text=True, vertical="top")
+                if cell.data_type == "f":
+                    cell.data_type = "s"
+    output = BytesIO()
+    workbook.save(output)
+    return output.getvalue()

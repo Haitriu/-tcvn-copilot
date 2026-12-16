@@ -1,0 +1,241 @@
+"""Mỗi lần tải lên có thư mục riêng để job cũ không ghi đè kết quả mới."""
+
+import json
+import re
+from pathlib import Path
+from typing import Any, Protocol
+from uuid import uuid4
+
+from pydantic import BaseModel
+from rasterio.errors import RasterioIOError
+from shapely.errors import GEOSException
+from sqlalchemy import Engine, update
+from sqlalchemy.orm import Session
+
+from app.core.db import utcnow
+from app.documents.storage import LocalFileStorage
+from app.drawing.checks import GeoContext, run_checks
+from app.drawing.checks.geographic import row_polygon
+from app.drawing.corridor import XYZ, build_corridor, corridor_origin
+from app.drawing.geo import DEFAULT_DEM, DEM, SAMPLE_DIR, KmPost, alignment_geojson
+from app.drawing.models import LineString, Project, RoadModel, Violation
+from app.drawing.parsers.dxf import parse_dxf
+from app.drawing.parsers.landxml import parse_landxml
+from app.drawing.rules import load_rules
+from app.drawing.sketch import Sketch, build_sketch
+from app.jobs import queue
+from app.jobs.errors import format_job_error
+from app.jobs.models import Job
+from app.jobs.registry import job_handler
+
+JOB_KIND = "drawing_check"
+
+
+class Storage(Protocol):
+    def read(self, key: str) -> bytes: ...
+    def write(self, key: str, data: bytes) -> None: ...
+
+
+class LocalStorage:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.storage = LocalFileStorage(root)
+
+    def read(self, key: str) -> bytes:
+        return (self.root / key).read_bytes()
+
+    def write(self, key: str, data: bytes) -> None:
+        with self.storage.stage() as (stream, publish):
+            stream.write(data)
+            publish(self.root / key)
+
+
+class FakeStorage:
+    def __init__(self) -> None:
+        self.files: dict[str, bytes] = {}
+
+    def read(self, key: str) -> bytes:
+        if key not in self.files:
+            raise FileNotFoundError(key)
+        return self.files[key]
+
+    def write(self, key: str, data: bytes) -> None:
+        self.files[key] = data
+
+
+class Upload(BaseModel):
+    filename: str
+    contains_xml_markup: bool
+
+    sketch: bool = False
+
+    @property
+    def is_dxf(self) -> bool:
+        return self.filename.lower().endswith(".dxf")
+
+    @property
+    def input_name(self) -> str:
+        if self.sketch:
+            return "input.json"
+        return "input.dxf" if self.is_dxf else "input.xml"
+
+
+class Result(BaseModel):
+    model: RoadModel
+    violations: list[Violation]
+    centerline: LineString
+    km_posts: list[KmPost]
+    origin: XYZ | None = None
+
+    def visible(self, include_info: bool) -> list[Violation]:
+        return [v for v in self.violations if include_info or v.severity != "info"]
+
+
+def create(store: Storage, project: Project) -> str:
+    key = uuid4().hex
+    store.write(f"{key}/project.json", project.model_dump_json().encode())
+    return key
+
+
+def project_for(store: Storage, key: str) -> Project:
+    if not re.fullmatch("[0-9a-f]{32}", key):
+        raise FileNotFoundError(key)
+    return Project.model_validate_json(store.read(f"{key}/project.json"))
+
+
+def upload(store: Storage, key: str, name: str, data: bytes, *, sketch: bool = False) -> None:
+    revision = uuid4().hex
+    info = Upload(filename=name, sketch=sketch, contains_xml_markup=b"<" in data)
+    store.write(f"{key}/{revision}/{info.input_name}", data)
+    store.write(f"{key}/{revision}/upload.json", info.model_dump_json().encode())
+    store.write(f"{key}/current", revision.encode())
+
+
+def current(store: Storage, key: str) -> str:
+    return store.read(f"{key}/current").decode()
+
+
+def upload_info(store: Storage, key: str, revision: str) -> Upload:
+    return Upload.model_validate_json(store.read(f"{key}/{revision}/upload.json"))
+
+
+def result_for(store: Storage, key: str) -> Result:
+    revision = current(store, key)
+    return Result.model_validate_json(store.read(f"{key}/{revision}/result.json"))
+
+
+def corridor_for(store: Storage, key: str) -> tuple[bytes, XYZ]:
+    directory = f"{key}/{current(store, key)}"
+    result = Result.model_validate_json(store.read(f"{directory}/result.json"))
+    if result.origin is None:
+        raise FileNotFoundError("Chưa dựng được thân đường.")
+    return store.read(f"{directory}/corridor.glb"), result.origin
+
+
+def _osm(source: Storage, name: str) -> dict | None:
+    try:
+        data = json.loads(source.read(name))
+        if isinstance(data, dict) and data.get("type") == "FeatureCollection":
+            return data
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def process_project(store: Storage, key: str, revision: str, *, dem_path: Path = DEFAULT_DEM) -> Result:
+    project = project_for(store, key)
+    directory = f"{key}/{revision}"
+    info = upload_info(store, key, revision)
+    parse = parse_dxf if info.is_dxf else parse_landxml
+    data = store.read(f"{directory}/{info.input_name}")
+    model = build_sketch(Sketch.model_validate_json(data), project) if info.sketch else parse(data, project)
+    model.source.file = info.filename
+    rules = load_rules(allow_unverified=True)
+    if not any(str(project.design_speed_kmh) in rule.thresholds for rule in rules):
+        model.source.warnings.append(f"Không có ngưỡng cho tốc độ {project.design_speed_kmh} km/h.")
+    length = sum(e.length for e in model.alignment.horizontal)
+    # Giới hạn số mặt cắt trong bộ nhớ với tuyến dài, vẫn giữ cọc mỗi 100 m.
+    step = max(5, length / 50_000)
+    if step > 5:
+        model.source.warnings.append(f"Tuyến dài, tăng bước lấy mẫu đoạn thẳng lên {step:g} m.")
+    centerline, posts = alignment_geojson(model, step)
+    samples = LocalStorage(SAMPLE_DIR)
+    ctx = GeoContext(
+        waterways=_osm(samples, "osm_waterways.geojson"),
+        roads=_osm(samples, "osm_roads.geojson"),
+        step=step,
+    )
+    if any(not (105.86 <= x <= 105.99 and 20.55 <= y <= 20.66) for x, y in centerline.coordinates):
+        model.source.warnings.append("G-CROSS thiếu dữ liệu ngoài vùng phủ OSM mẫu tại Hà Nam.")
+    try:
+        boundary = store.read(f"{key}/row.geojson")
+        ctx.row = row_polygon(boundary)
+        data_info = json.loads(boundary)
+        ctx.check_centerline = data_info.get("type") == "Feature" and data_info.get("properties") == {
+            "check_centerline": True
+        }
+        store.write(f"{directory}/row.geojson", boundary)
+    except FileNotFoundError:
+        pass
+    except (GEOSException, ValueError):
+        model.source.warnings.append("Không đọc được ranh giới mặt bằng GeoJSON.")
+    origin = None
+    if len(model.alignment.vertical) >= 2 and model.typical_sections:
+        try:
+            dem = DEM(dem_path)
+        except (RasterioIOError, OSError, ValueError):
+            model.source.warnings.append("Không đọc được DEM, bỏ qua đối chiếu cao độ.")
+            dem = None
+        glb, ctx.cut_fill = build_corridor(model, dem, step)
+        origin = corridor_origin(model)
+        store.write(f"{directory}/corridor.glb", glb)
+        store.write(f"{directory}/cut_fill.json", json.dumps(ctx.cut_fill, allow_nan=False).encode())
+    else:
+        model.source.warnings.append("Thiếu trắc dọc hoặc mặt cắt, chưa dựng được thân đường.")
+    violations = run_checks(model, rules, allow_unverified=True, geo_context=ctx)
+    result = Result(model=model, violations=violations, centerline=centerline, km_posts=posts, origin=origin)
+    store.write(f"{directory}/result.json", result.model_dump_json().encode())
+    return result
+
+
+@job_handler(JOB_KIND)
+def check_job(_db: Session, payload: dict[str, Any]) -> dict[str, Any]:
+    store = LocalStorage(Path(payload["root"]))
+    result = process_project(
+        store,
+        payload["project_id"],
+        payload["revision"],
+        dem_path=Path(payload.get("dem_path") or DEFAULT_DEM),
+    )
+    return {
+        "violations": len(result.visible(False)),
+        "info": sum(v.severity == "info" for v in result.violations),
+    }
+
+
+def run_pending(engine: Engine, job_id: int) -> None:
+    """Sau khi gửi phản hồi, chỉ nhận đúng job này nếu worker chưa nhận."""
+    with Session(engine, expire_on_commit=False) as db:
+        now = utcnow()
+        claimed = db.execute(
+            update(Job)
+            .where(Job.id == job_id, Job.kind == JOB_KIND, Job.status == "queued")
+            .values(
+                status="running",
+                started_at=now,
+                locked_at=now,
+                locked_by="drawing",
+                attempts=Job.attempts + 1,
+            )
+        )
+        if claimed.rowcount != 1:
+            return
+        job = db.get(Job, job_id)
+        db.commit()
+        try:
+            result = check_job(db, job.payload)
+            queue.complete(db, job, result)
+        except Exception as exc:  # noqa: BLE001 — ghi lỗi handler vào Job như worker
+            db.rollback()
+            queue.fail(db, job, format_job_error(exc))
+        db.commit()

@@ -1,0 +1,250 @@
+"""Kiểm tra số liệu trong hệ tọa độ dự án."""
+
+import logging
+from collections.abc import Iterator, Sequence
+from itertools import pairwise
+from math import ceil
+
+from app.drawing.checks.geographic import Finding as _Finding
+from app.drawing.checks.geographic import GeoContext, geo_findings
+from app.drawing.geo import to_wgs84
+from app.drawing.geometry import elev_at, point_at
+from app.drawing.models import (
+    Arc,
+    Citation,
+    Horizontal,
+    Line,
+    LineString,
+    Measurement,
+    Requirement,
+    RoadModel,
+    Spiral,
+    VerticalPoint,
+    Violation,
+)
+from app.drawing.rules import Rule, RuleError
+
+_log = logging.getLogger(__name__)
+
+
+def _radius(model: RoadModel, limit: float) -> Iterator[_Finding]:
+    for e in model.alignment.horizontal:
+        if isinstance(e, Arc) and e.radius < limit:
+            yield _Finding(e.sta_start, e.sta_start + e.length, e.radius, limit)
+
+
+def _spiral(model: RoadModel, limits: dict[str, float]) -> Iterator[_Finding]:
+    elements = model.alignment.horizontal
+    minimum = limits["length_min"]
+    for i, arc in enumerate(elements):
+        if not isinstance(arc, Arc) or arc.radius >= limits["radius_below"]:
+            continue
+        missing = False
+        for j in (i - 1, i + 1):
+            e = elements[j] if 0 <= j < len(elements) else None
+            if not isinstance(e, Spiral):
+                missing = True
+            elif e.length < minimum:
+                yield _Finding(e.sta_start, e.sta_start + e.length, e.length, minimum)
+        if missing:
+            yield _Finding(arc.sta_start, arc.sta_start + arc.length, 0, minimum)
+
+
+def _neighbor(elements: list[Horizontal], i: int, step: int) -> Arc | None:
+    j = i + step
+    if 0 <= j < len(elements) and isinstance(elements[j], Spiral):
+        j += step
+    if 0 <= j < len(elements) and isinstance(elements[j], Arc):
+        return elements[j]
+    return None
+
+
+def _tangent(model: RoadModel, limits: dict[str, float]) -> Iterator[_Finding]:
+    elements = model.alignment.horizontal
+    for i, e in enumerate(elements):
+        if isinstance(e, Line):
+            a, b = _neighbor(elements, i, -1), _neighbor(elements, i, 1)
+            if a and b:
+                limit = limits["same_direction" if a.dir == b.dir else "opposite_direction"]
+                if e.length < limit:
+                    yield _Finding(e.sta_start, e.sta_start + e.length, e.length, limit)
+
+
+def _superelevation(model: RoadModel, limits: dict[str, float]) -> Iterator[_Finding]:
+    table = model.alignment.superelevation
+    if not table:
+        return
+    for row in table:
+        value = max(abs(row.left_pct), abs(row.right_pct))
+        if value > limits["max"]:
+            yield _Finding(row.sta, row.sta, value, limits["max"], "<=")
+    for arc in model.alignment.horizontal:
+        if not isinstance(arc, Arc) or arc.radius >= limits["for_radius"]:
+            continue
+        end = arc.sta_start + arc.length
+        rows = [r for r in table if arc.sta_start <= r.sta <= end]
+        if not rows or any(r.left_pct == r.right_pct == 0 for r in rows):
+            yield _Finding(arc.sta_start, end, 0, 0, ">")
+
+
+def _grade(a: VerticalPoint, b: VerticalPoint) -> float:
+    return round(100 * (b.elev - a.elev) / (b.sta - a.sta), 12)
+
+
+def _grade_max(model: RoadModel, limit: float) -> Iterator[_Finding]:
+    for a, b in pairwise(model.alignment.vertical):
+        value = abs(_grade(a, b))
+        if value > limit:
+            yield _Finding(a.sta, b.sta, value, limit, "<=")
+
+
+def _grade_length(model: RoadModel, limits: dict) -> Iterator[_Finding]:
+    maxima = {float(k): v for k, v in limits["max_on_steep_grade"].items()}
+    for a, b in pairwise(model.alignment.vertical):
+        length = b.sta - a.sta
+        if length < limits["min"]:
+            yield _Finding(a.sta, b.sta, length, limits["min"])
+        grade = abs(_grade(a, b))
+        if maxima and min(maxima) <= grade <= max(maxima):
+            limit = maxima[max(k for k in maxima if k <= grade)]
+            if length > limit:
+                yield _Finding(a.sta, b.sta, length, limit, "<=")
+
+
+def _vertical(model: RoadModel, limit: float, crest: bool) -> Iterator[_Finding]:
+    points = model.alignment.vertical
+    for i, p in enumerate(points[1:-1], 1):
+        change = _grade(p, points[i + 1]) - _grade(points[i - 1], p)
+        length = p.curve_length
+        if length and change and (change < 0) == crest:
+            radius = round(length * 100 / abs(change), 9)
+            if radius < limit:
+                yield _Finding(p.sta - length / 2, p.sta + length / 2, radius, limit)
+
+
+def _crest(model: RoadModel, limit: float) -> Iterator[_Finding]:
+    return _vertical(model, limit, True)
+
+
+def _sag(model: RoadModel, limit: float) -> Iterator[_Finding]:
+    return _vertical(model, limit, False)
+
+
+def _section(model: RoadModel, limit: float, name: str, count: bool = False) -> Iterator[_Finding]:
+    for section in model.typical_sections:
+        for e in section.elements:
+            value = e.count if count else e.width
+            if e.name == name and value is not None and value < limit:
+                yield _Finding(section.sta_from, section.sta_to, value, limit)
+
+
+def _lane(model: RoadModel, limit: float) -> Iterator[_Finding]:
+    return _section(model, limit, "lan_xe")
+
+
+def _count(model: RoadModel, limit: float) -> Iterator[_Finding]:
+    return _section(model, limit, "lan_xe", count=True)
+
+
+def _shoulder(model: RoadModel, limit: float) -> Iterator[_Finding]:
+    return _section(model, limit, "lan_dung_khan_cap")
+
+
+def _median(model: RoadModel, limit: float) -> Iterator[_Finding]:
+    return _section(model, limit, "dai_phan_cach")
+
+
+_CHECKS = {
+    "horizontal_radius_min": _radius,
+    "spiral_requirement": _spiral,
+    "tangent_length_min": _tangent,
+    "superelevation": _superelevation,
+    "grade_max": _grade_max,
+    "grade_length": _grade_length,
+    "crest_radius_min": _crest,
+    "sag_radius_min": _sag,
+    "lane_width_min": _lane,
+    "lane_count_min": _count,
+    "shoulder_width_min": _shoulder,
+    "median_width_min": _median,
+}
+
+
+def _geometry(model: RoadModel, f: _Finding, wgs84: bool) -> LineString:
+    last = model.alignment.horizontal[-1]
+    start = max(model.alignment.start_station, f.start)
+    end = min(last.sta_start + last.length, f.end)
+    if end < start:
+        raise ValueError("Lý trình sai phạm ngoài phạm vi bình đồ")
+    if start == end:
+        start = max(model.alignment.start_station, start - 0.5)
+        end = min(last.sta_start + last.length, end + 0.5)
+    steps = min(1000, max(1, ceil((end - start) / 5)))
+    stations = [start + (end - start) * i / steps for i in range(steps)] + [end]
+    if wgs84 and start < f.start == f.end < end:
+        stations = sorted({*stations, f.start})
+    coords = [point_at(model, s) for s in stations]
+    if wgs84:
+        coords = [to_wgs84(model.project.crs, xy) for xy in coords]
+        if len(model.alignment.vertical) >= 2:
+            coords = [(*xy, elev_at(model, s)) for xy, s in zip(coords, stations)]
+    return LineString(type="LineString", coordinates=coords)
+
+
+def _violation(model: RoadModel, rule: Rule, f: _Finding, index: int, wgs84: bool) -> Violation:
+    unit = rule.unit or ""
+    review = not rule.verified_by or rule.id.startswith("G-")
+    citation = Citation(**{k: v or "" for k, v in rule.citation.model_dump().items()})
+    title = "Tim tuyến nằm ngoài khung bao Việt Nam" if rule.id == "G-CRS" else rule.title
+    explanation = f"{title}. {f.detail}".strip()
+    if unit:
+        explanation += f" Đo được {f.value:g} {unit}, yêu cầu {f.op} {f.limit:g} {unit}."
+    if not wgs84:
+        explanation += " Hình học theo tọa độ dự án, chưa đổi WGS84."
+    if not rule.verified_by:
+        explanation += " Cảnh báo ngưỡng chưa xác minh."
+    return Violation(
+        id=f"V-{index:03d}",
+        rule_id=rule.id,
+        title=title,
+        severity=rule.severity,
+        sta_from=f.start,
+        sta_to=f.end,
+        measured=Measurement(value=f.value, unit=unit),
+        required=Requirement(value=f.limit, op=f.op, unit=unit),
+        citation=citation,
+        geometry=_geometry(model, f, wgs84),
+        explanation=explanation,
+        confidence="needs_review" if review else "rule",
+    )
+
+
+def run_checks(
+    model: RoadModel,
+    rules: Sequence[Rule],
+    *,
+    allow_unverified: bool = False,
+    geo_context: GeoContext | None = None,
+) -> list[Violation]:
+    if not allow_unverified and any(not r.verified_by for r in rules):
+        raise RuleError("Bộ luật có ngưỡng chưa xác minh")
+    speed = str(model.project.design_speed_kmh)
+    findings = []
+    for rule in rules:
+        if any(getattr(model.project, k, None) != v for k, v in rule.applies_to.items()):
+            continue
+        if speed not in rule.thresholds:
+            _log.warning("Bỏ qua %s vì thiếu ngưỡng cho %s km/h", rule.id, speed)
+            continue
+        if rule.id.startswith("G-"):
+            if geo_context is None:
+                _log.warning("Bỏ qua %s do chưa có dữ liệu địa lý T05/T06", rule.id)
+            else:
+                findings.extend((rule, f) for f in geo_findings(model, rule, geo_context))
+            continue
+        check = _CHECKS.get(rule.check)
+        if not check:
+            raise RuleError(f"Chưa hỗ trợ phép kiểm tra {rule.check}")
+        findings.extend((rule, f) for f in check(model, rule.thresholds[speed]))
+    findings.sort(key=lambda item: (item[1].start, item[0].id, item[1].end))
+    return [_violation(model, r, f, i, geo_context is not None) for i, (r, f) in enumerate(findings, 1)]

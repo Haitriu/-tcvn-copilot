@@ -1,0 +1,220 @@
+import { useEffect, useRef, useState } from "react";
+import { createProject, processProject, uploadFile, sendArea, sendSketch, saveDrawing, loadProject } from "./api";
+import { MapViewer } from "./MapViewer";
+import { ViolationPanel } from "./ViolationPanel";
+import {SiteMap} from "./SiteMap";
+import {ImageTrace} from "./ImageTrace";
+import {Library} from "./Library";
+import {locate, type XY} from "./trace";
+import "./drawing.css";
+
+const provinces: Record<string, string> = {
+  "Hà Nam": "EPSG:5897", "Ninh Bình": "EPSG:5897", "Hà Nội": "EPSG:5897",
+  "Bắc Giang": "EPSG:9214", "Đồng Nai": "EPSG:5899", "Long An": "EPSG:9210",
+  "Bắc Ninh": "EPSG:9209", "Nghệ An": "EPSG:9208",
+};
+
+type Recent={id:string;name:string;province:string;speed:number;terrain:string;area:XY[];filename:string};
+export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;userId:number }) {
+  const cacheKey="drawing.recent."+userId;
+  const [recent,setRecent]=useState<Recent[]>(()=>{
+    try{return JSON.parse(sessionStorage.getItem(cacheKey)??"[]");}catch{return [];}
+  });
+  const [name, setName] = useState("");
+  const [province, setProvince] = useState("Hà Nam");
+  const [speed, setSpeed] = useState(100);
+  const [terrain, setTerrain] = useState("dong_bang");
+  const [id, setId] = useState("");
+  const [filename, setFilename] = useState("");
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [warnings, setWarnings] = useState<string[]>([]);
+  const [result, setResult] = useState<Awaited<ReturnType<typeof processProject>>>();
+  const [selection, setSelection] = useState<{ id?: string }>({});
+  const [mode,setMode]=useState<"file"|"map"|"image">("file");
+  const [area,setArea]=useState<XY[]>([]);
+  const [anchors,setAnchors]=useState<XY[]>([]);
+  const [trace,setTrace]=useState<XY[]>([]);
+  const [tool,setTool]=useState<"pan"|"boundary"|"route">("pan");
+  const [dims,setDims]=useState({lanes:"2",lane_width:"3.5",z_start:"",z_end:""});
+  const [confirmed,setConfirmed]=useState(false);
+  const route=mode==="image"&&trace.length>=2&&anchors.length===2?locate(trace,anchors[0],anchors[1]):anchors;
+  function pick(point:XY){
+    if(busy||tool==="pan")return;
+    setConfirmed(false);
+    if(tool==="boundary")setArea(a=>[...a,point]);
+    else setAnchors(a=>mode==="image"&&a.length>=2?[point]:[...a,point]);
+  }
+  function switchMode(next:typeof mode){
+    if(mode!==next)setFilename("");setMode(next);setAnchors([]);setTrace([]);setConfirmed(false);setTool(next==="file"?"pan":"route");setError("");
+  }
+  const controller = useRef<AbortController>();
+  useEffect(() => () => controller.current?.abort(), []);
+
+  async function run(message: string, action: () => Promise<void>) {
+    setBusy(message);
+    setError("");
+    try { await action(); }
+    catch (e) {
+      setError(e instanceof Error && !(e instanceof TypeError) ? e.message : "Không kết nối được máy chủ. Hãy thử lại.");
+    } finally { setBusy(""); }
+  }
+
+  function create() {
+    return run("Đang tạo dự án…", async () => {
+      const project = await createProject(name.trim(), provinces[province], speed, terrain);
+      setId(project.id);
+      setWarnings([project.warning]);
+    });
+  }
+
+  function upload(file?: File) {
+    if (!file || busy) return;
+    setFilename("");
+    if (!/\.(xml|dxf)$/i.test(file.name)) {
+      setError("Hãy chọn tệp .xml hoặc .dxf.");
+      return;
+    }
+    return run("Đang tải bản vẽ lên…", async () => {
+      const uploaded = await uploadFile(id, file);
+      setFilename(uploaded.filename);
+      setWarnings(uploaded.warnings);
+    });
+  }
+
+  function process() {
+    return run("Đang gửi yêu cầu kiểm tra…", async () => {
+      if(mode!=="file"){
+        const info=await sendSketch(id,{source:mode,points:route,lanes:Number(dims.lanes),lane_width:Number(dims.lane_width),
+          z_start:Number(dims.z_start),z_end:Number(dims.z_end),confirmed});
+        setFilename(info.filename);
+      }
+      if(area.length>=3)await sendArea(id,area);
+      controller.current = new AbortController();
+      const data = await processProject(id, controller.current.signal, setBusy);
+      setWarnings([...new Set([data.warning, ...data.drawing.model.source.warnings,
+        ...data.drawing.advisories.map(v => v.explanation)])]);
+      setResult(data);
+      const next=[{id,name,province,speed,terrain,area,filename:mode==="file"?filename:"phac-thao.json"},...recent.filter(r=>r.id!==id)].slice(0,12);
+      setRecent(next);
+      try{sessionStorage.setItem(cacheKey,JSON.stringify(next));}catch{ /* Con trỏ tạm chỉ tồn tại trong phiên. */ }
+    });
+  }
+
+  function openSaved(r:Recent){
+    return run("Đang mở kết quả…",async()=>{
+      controller.current=new AbortController();
+      const data=await loadProject(r.id,controller.current.signal);
+      setName(r.name);setProvince(r.province);setId(r.id);setFilename(r.filename);
+      setArea(r.area);setSpeed(r.speed);setTerrain(r.terrain);setResult(data);
+      setWarnings([data.warning,...data.drawing.model.source.warnings,...data.drawing.advisories.map(v=>v.explanation)]);
+    });
+  }
+
+  function reset() {
+    setId("");
+    setArea([]);switchMode("file");setDims({lanes:"2",lane_width:"3.5",z_start:"",z_end:""});
+    setName("");
+    setFilename("");
+    setWarnings([]);
+    setError("");
+    setSelection({});
+    setResult(undefined);
+  }
+
+  if (!canWrite) return <p className="card">Cần quyền cộng tác viên hoặc quản trị viên để tạo dự án và xử lý bản vẽ.</p>;
+
+  return <section className="drawing">
+    <Library/>
+    {!id&&recent.length>0&&<div className="row tools"><strong>Mở lại trong phiên</strong>{recent.map(r=><button key={r.id} className="s" disabled={!!busy} onClick={()=>openSaved(r)}>{r.name} · {r.province}</button>)}</div>}
+    {!id ? <form className="card" onSubmit={e => { e.preventDefault(); void create(); }}>
+      <h2>1. Dự án mới</h2>
+      <fieldset className="row" disabled={!!busy}>
+        <label className="grow">Tên dự án
+          <input required value={name} onChange={e => setName(e.target.value)} placeholder="Tên tuyến đường" />
+        </label>
+        <label>Khu vực và hệ tọa độ dự án
+          <select value={province} onChange={e => setProvince(e.target.value)}>
+            {Object.entries(provinces).map(([p, crs]) => <option key={p} value={p}>{p} · {crs}</option>)}
+          </select>
+        </label>
+        <label>Tốc độ thiết kế
+          <select value={speed} onChange={e => setSpeed(Number(e.target.value))}>
+            {[120, 100, 80].map(n => <option key={n} value={n}>{n} km/h</option>)}
+          </select>
+        </label>
+        <label>Địa hình
+          <select value={terrain} onChange={e => setTerrain(e.target.value)}>
+            <option value="dong_bang">Đồng bằng</option><option value="doi">Đồi</option><option value="nui">Núi</option>
+          </select>
+        </label>
+        <button className="p" data-testid="drawing-new-project" disabled={!!busy || !name.trim()}>Tạo dự án</button>
+      </fieldset>
+    </form> : <>
+      <div className="drawing-heading">
+        <div><strong>{name}</strong> · {province} · {provinces[province]} · {speed} km/h
+          {filename && <div className="muted">{filename} · {result ? "Đã xử lý" : "Đã tải lên"}</div>}
+        </div>
+        <button className="s" disabled={!!busy} onClick={reset}>Dự án mới</button>
+      </div>
+    </>}
+    {!result && <div className="site-work">
+      <div>
+        {id&&<div className="row tools">
+          <button className={tool==="pan"?"p":"s"} onClick={()=>setTool("pan")}>Di chuyển</button>
+          <button className={tool==="boundary"?"p":"s"} onClick={()=>setTool("boundary")}>Khoanh vùng · {area.length}</button>
+          {mode!=="file"&&<button className={tool==="route"?"p":"s"} onClick={()=>setTool("route")}>{mode==="image"?"Đặt hai mốc":"Vẽ tuyến"} · {anchors.length}</button>}
+          {tool!=="pan"&&<><button className="s" onClick={()=>{setConfirmed(false);(tool==="route"?setAnchors:setArea)(a=>a.slice(0,-1));}}>Hoàn tác</button>
+          <button className="s" onClick={()=>{setConfirmed(false);(tool==="route"?setAnchors:setArea)([]);}}>Xóa {tool==="route"?"tuyến":"vùng"}</button></>}
+        </div>}
+        <SiteMap province={province} area={area} points={route} onPoint={pick}/>
+        <p className="muted">{id?"Kéo để di chuyển, cuộn để phóng to. Vùng cam tự khép từ 3 điểm. Tim tuyến màu xanh.":"Chọn khu vực để xem bản đồ. Kiểm tra lại mã EPSG của hồ sơ trước khi tạo dự án."}</p>
+      </div>
+      {id&&<fieldset disabled={!!busy} className="site-form"><h2>2. Phương án tuyến</h2>
+        <div className="row tools">{(["file","map","image"] as const).map((k,i)=><button key={k} className={mode===k?"p":"s"} onClick={()=>switchMode(k)}>{["Tệp CAD","Tự vẽ","Dò ảnh"][i]}</button>)}</div>
+        {mode==="file"?<>
+        <label className="drawing-drop" onDragOver={e => e.preventDefault()}
+          onDrop={e => { e.preventDefault(); void upload(e.dataTransfer.files[0]); }}>
+          <strong>Kéo thả hoặc chọn tệp .xml, .dxf</strong>
+          <input type="file" accept=".xml,.dxf" data-testid="drawing-upload" disabled={!!busy}
+            onChange={e => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
+          LandXML hoặc DXF bình đồ lớp TIM_TUYEN.
+        </label>
+        </>:<>
+        {mode==="image"?<ImageTrace onTrace={p=>{setTrace(p);setConfirmed(false);}}/>:<p>Bấm các điểm theo thứ tự từ đầu đến cuối tuyến. Tối đa 120 điểm, chiều dài 50 km.</p>}
+        <div className="site-dims">
+          {(["lanes","lane_width","z_start","z_end"] as const).map((key,i)=>
+            <label key={key}>{["Số làn mỗi chiều","Bề rộng làn (m)","Cao độ đầu (m)","Cao độ cuối (m)"][i]}
+              <input type="number" step={i===0?1:0.01} value={dims[key]} onChange={e=>{setDims({...dims,[key]:e.target.value});setConfirmed(false);}}/>
+            </label>)}
+        </div>
+        <p className="msg warning">Mô hình sơ bộ, trắc dọc nối thẳng hai cao độ, mặt đường phẳng. Chưa thiết kế cong, lề hoặc kết cấu cầu.</p>
+        <label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Tôi đã kiểm tra vị trí, nét tuyến và thông số.</label>
+        </>}
+        {area.length>0&&area.length<3&&<p>Chọn thêm điểm để khép vùng hoặc xóa vùng.</p>}
+        <button className="p" data-testid="drawing-process" disabled={!!busy||(area.length>0&&area.length<3)||
+          (mode==="file"?!filename:(!confirmed||route.length<2||Object.values(dims).some(v=>!v.trim())||
+          (mode==="image"&&(trace.length<2||anchors.length!==2))))} onClick={process}>{mode==="file"?"Xử lý bản vẽ":"Dựng 2D, 3D và rà soát"}</button>
+      </fieldset>}
+    </div>}
+    <div role="status">{busy}</div>
+    {error && <div className="msg bad" role="alert">{error}</div>}
+    {!!warnings.length && <div className="msg warning">
+      {warnings[0]}
+      {warnings.length > 1 && <details><summary>Cảnh báo khác ({warnings.length - 1})</summary>
+        <ul>{warnings.slice(1).map(w => <li key={w}>{w}</li>)}</ul>
+      </details>}
+    </div>}
+    {result&&<div className="row tools">
+      <button className="s" disabled={!!busy} onClick={()=>void run("Đang tải DXF…",()=>saveDrawing(id,"plan.dxf"))}>Tải bình đồ DXF</button>
+      {result.drawing.model.typical_sections.length>0&&result.drawing.model.alignment.vertical.length>1&&
+        <button className="s" disabled={!!busy} onClick={()=>void run("Đang tải GLB…",()=>saveDrawing(id,"corridor.glb"))}>Tải mô hình 3D GLB</button>}
+      <span className="muted">Rà soát sơ bộ theo bộ luật cao tốc. Chưa kết luận tuân thủ pháp luật.</span>
+    </div>}
+    {result && <div className="drawing-results">
+      <MapViewer area={area} onSelect={id=>setSelection({id})} id={id} drawing={result.drawing} violations={result.violations} selection={selection}
+        onOverview={() => setSelection({})} />
+      <ViolationPanel id={id} violations={result.violations} selected={selection.id} onSelect={id => setSelection({ id })} />
+    </div>}
+  </section>;
+}

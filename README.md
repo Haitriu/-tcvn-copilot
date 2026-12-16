@@ -162,6 +162,15 @@ uv run ruff check backend
 | `EMBEDDER` | `fake` | `bge-m3` (≈2,3 GB, cần `sentence-transformers`) |
 | `RULES_PATH` | — | tệp luật YAML |
 | `MAX_UPLOAD_MB` | 200 | trần upload |
+| `DRAWING_DEM_PATH` | — | GeoTIFF độ cao cho tab Duyệt bản vẽ (mẫu: `samples/drawing/dem_demo.tif`) |
+| `VITE_CESIUM_ION_TOKEN` | — | (frontend, tuỳ chọn) ảnh vệ tinh/địa hình Cesium ion; không có thì dùng bản đồ OSM |
+
+### Duyệt bản vẽ (tuyến cao tốc)
+Chạy như trên, thêm `export DRAWING_DEM_PATH=samples/drawing/dem_demo.tif`, rồi mở tab **Duyệt bản vẽ**:
+1. Tạo dự án (tên, tỉnh → hệ VN-2000, tốc độ 120/100/80). 2. Chọn `samples/drawing/tuyen_mau.xml` (hoặc `.dxf`, chỉ bình đồ). 3. **Xử lý bản vẽ**.
+4. Panel phải liệt kê vi phạm (lý trình, đo được/yêu cầu, điều khoản). 5. Bấm một dòng: bản đồ bay tới đoạn đó, tô đỏ. 6. Nút **3D/2D** đổi chế độ, xem thân đường `corridor.glb`. 7. **Xuất phiếu** tải `report.xlsx`.
+
+Tuyến mẫu có 8 lỗi gài (`samples/drawing/expected_violations.json`). Ngưỡng trong `rules/cao_toc_v1.yaml` **chưa xác minh** (`verified_by: null`): phải dò bản gốc QCVN 117:2024 / TCVN 5729:2012 trước khi dùng thật. E2E tự động: `docs/drawing/e2e/e2e.cjs` (Playwright). Tiến độ: `docs/drawing/STATUS.md`.
 
 ### Triển khai VPS
 `cp deploy/.env.example .env`, điền giá trị, rồi `docker compose up -d --build` (dịch vụ: `db` postgres, `api`, `worker`, `web` nginx). Tạo admin đầu tiên:

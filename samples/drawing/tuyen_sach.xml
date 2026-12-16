@@ -1,0 +1,74 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2" date="2025-01-01" time="00:00:00" language="Vietnamese">
+  <Units>
+    <Metric linearUnit="meter" areaUnit="squareMeter" volumeUnit="cubicMeter" temperatureUnit="celsius" pressureUnit="milliBars" angularUnit="decimal degrees" directionUnit="decimal degrees"/>
+  </Units>
+  <CoordinateSystem name="EPSG:5897" epsgCode="5897"/>
+  <Project name="Tuyến sạch" desc="Cao tốc 100 km/h"/>
+  <Alignments>
+    <Alignment name="Tuyến sạch" staStart="0" length="5000">
+      <CoordGeom>
+        <Line length="800.0" staStart="0.0">
+          <Start>2278933.693000000 594138.857000000</Start>
+          <End>2278933.693000000 594938.857000000</End>
+        </Line>
+        <Spiral spiType="clothoid" radiusStart="INF" radiusEnd="2000.0" length="220.0" staStart="800.0" rot="ccw">
+          <Start>2278933.693000000 594938.857000000</Start>
+          <PI>2278933.693000000 595085.546913081</PI>
+          <End>2278937.725461929 595158.790459319</End>
+        </Spiral>
+        <Curve radius="2000.0" length="400.0" staStart="1020.0" rot="ccw">
+          <Start>2278937.725461929 595158.790459319</Start>
+          <Center>2280934.701224404 595048.845909265</Center>
+          <End>2278999.374633027 595553.336726534</End>
+        </Curve>
+        <Spiral spiType="clothoid" radiusStart="2000.0" radiusEnd="INF" length="220.0" staStart="1420.0" rot="ccw">
+          <Start>2278999.374633027 595553.336726534</Start>
+          <PI>2279017.877960507 595624.319151732</PI>
+          <End>2279062.626985371 595764.016880323</End>
+        </Spiral>
+        <Line length="960.0" staStart="1640.0">
+          <Start>2279062.626985371 595764.016880323</Start>
+          <End>2279355.483276357 596678.257107413</End>
+        </Line>
+        <Spiral spiType="clothoid" radiusStart="INF" radiusEnd="2000.0" length="220.0" staStart="2600.0" rot="cw">
+          <Start>2279355.483276357 596678.257107413</Start>
+          <PI>2279400.232301221 596817.954836003</PI>
+          <End>2279418.735628701 596888.937261202</End>
+        </Spiral>
+        <Curve radius="2000.0" length="400.0" staStart="2820.0" rot="cw">
+          <Start>2279418.735628701 596888.937261202</Start>
+          <Center>2277483.409037324 597393.428078470</Center>
+          <End>2279480.384799799 597283.483528416</End>
+        </Curve>
+        <Spiral spiType="clothoid" radiusStart="2000.0" radiusEnd="INF" length="220.0" staStart="3220.0" rot="cw">
+          <Start>2279480.384799799 597283.483528416</Start>
+          <PI>2279484.417261728 597356.727074655</PI>
+          <End>2279484.417261728 597503.416987736</End>
+        </Spiral>
+        <Line length="1560.0" staStart="3440.0">
+          <Start>2279484.417261728 597503.416987736</Start>
+          <End>2279484.417261728 599063.416987736</End>
+        </Line>
+      </CoordGeom>
+      <Profile name="Trắc dọc">
+        <ProfAlign name="Thiết kế">
+          <PVI>0.0 12.0</PVI>
+          <ParaCurve length="600.0">2000.0 32.0</ParaCurve>
+          <PVI>5000.0 2.0</PVI>
+        </ProfAlign>
+      </Profile>
+      <Feature code="TypicalSection">
+        <Property label="staFrom" value="0.0"/>
+        <Property label="staTo" value="5000.0"/>
+        <Property label="laneWidth" value="3.75"/>
+        <Property label="laneCount" value="2"/>
+        <Property label="shoulderWidth" value="3.0"/>
+        <Property label="medianWidth" value="5.0"/>
+        <Property label="laneSlope" value="-2.0"/>
+        <Property label="cutSlope" value="1:1"/>
+        <Property label="fillSlope" value="1:1.5"/>
+      </Feature>
+    </Alignment>
+  </Alignments>
+</LandXML>

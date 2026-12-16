@@ -17,6 +17,7 @@ from app.auth.models import User
 from app.auth.router import router as auth_router
 from app.core.config import Settings, get_settings
 from app.core.db import engine, get_db, init_db, make_engine
+from app.drawing.router import router as drawing_router
 from app.jobs.models import Job
 
 jobs_router = APIRouter(prefix="/jobs", tags=["jobs"])
@@ -84,6 +85,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(admin_router)
     application.include_router(jobs_router)
     application.include_router(api_router)
+    application.include_router(drawing_router)
     return application
 
 

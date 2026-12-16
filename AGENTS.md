@@ -1,4 +1,6 @@
-# AGENTS.md — quy ước cho mọi agent (Codex, Antigravity, Claude)
+# AGENTS.md — quy ước làm việc
+
+Riêng Duyệt Đường Drawing, Codex điều phối chính, viết mã, kiểm thử và nghiệm thu. Antigravity thu thập và chuẩn hóa theo docs/drawing/ANTI.md. Phân công này thay thế phân công cũ trong tài liệu lịch sử.
 
 Dự án: **tcvn-copilot**. Đọc `docs/architecture.md` trước khi code.
 

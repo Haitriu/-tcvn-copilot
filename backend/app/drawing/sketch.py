@@ -1,0 +1,140 @@
+"""Dựng phương án sơ bộ từ tim tuyến WGS84 đã được người dùng kiểm tra."""
+
+import itertools
+from io import StringIO
+from math import atan2, degrees, dist
+from typing import Literal
+
+import ezdxf
+from pydantic import BaseModel, Field, FiniteFloat
+from pyproj import CRS
+from shapely.geometry import LineString
+
+from app.drawing.geo import from_wgs84, in_vietnam
+from app.drawing.geometry import point_at, sample_stations
+from app.drawing.models import (
+    Alignment,
+    Line,
+    Project,
+    RoadModel,
+    SectionElement,
+    Source,
+    TypicalSection,
+    VerticalPoint,
+    Violation,
+)
+
+
+class Sketch(BaseModel):
+    points: list[tuple[FiniteFloat, FiniteFloat]] = Field(min_length=2, max_length=120)
+    source: Literal["map", "image"]
+    lane_width: FiniteFloat = Field(gt=0, le=12)
+    lanes: int = Field(ge=1, le=10)
+    z_start: FiniteFloat = Field(ge=-100, le=5000)
+    z_end: FiniteFloat = Field(ge=-100, le=5000)
+    confirmed: Literal[True]
+
+
+def build_sketch(sketch: Sketch, project: Project) -> RoadModel:
+    if not project.crs.startswith("EPSG:") or not project.crs[5:].isdigit():
+        raise ValueError("Cần mã EPSG hợp lệ.")
+    crs = CRS.from_epsg(int(project.crs[5:]))
+    if not crs.is_projected or crs.axis_info[0].unit_name != "metre":
+        raise ValueError("Hệ tọa độ phẳng phải dùng mét.")
+    if not all(in_vietnam(*p) for p in sketch.points):
+        raise ValueError("Tuyến nằm ngoài vùng hỗ trợ, hãy kiểm tra hai điểm định vị.")
+    xy = [from_wgs84(project.crs, p) for p in sketch.points]
+    if not LineString(xy).is_simple:
+        raise ValueError("Tim tuyến tự cắt. Hãy tách các nhánh và kiểm tra lại.")
+    elements = []
+    length = 0.0
+    for a, b in itertools.pairwise(xy):
+        size = dist(a, b)
+        if size < 0.5 or length + size > 50000:
+            raise ValueError("Mỗi đoạn phải dài ít nhất 0,5 m và toàn tuyến tối đa 50 km.")
+        elements.append(
+            Line(
+                type="line",
+                sta_start=length,
+                length=size,
+                start=a,
+                bearing_deg=degrees(atan2(b[0] - a[0], b[1] - a[1])) % 360,
+            )
+        )
+        length += size
+    return RoadModel(
+        project=project,
+        alignment=Alignment(
+            start_station=0,
+            horizontal=elements,
+            vertical=[
+                VerticalPoint(sta=0, elev=sketch.z_start),
+                VerticalPoint(sta=length, elev=sketch.z_end),
+            ],
+            superelevation=[],
+        ),
+        typical_sections=[
+            TypicalSection(
+                sta_from=0,
+                sta_to=length,
+                elements=[
+                    SectionElement(name="lan_xe", side="both", count=sketch.lanes, width=sketch.lane_width)
+                ],
+                cut_slope="1:1",
+                fill_slope="1:1.5",
+            )
+        ],
+        source=Source(
+            file="phac-thao.json",
+            format="sketch",
+            warnings=[
+                "Phác thảo từ "
+                + ("ảnh" if sketch.source == "image" else "bản đồ")
+                + ". Cao độ nội suy thẳng, mặt đường phẳng, mái đào 1:1 và đắp 1:1,5 giả định. Chỉ dùng minh họa.",
+                "Chưa xác định bán kính, chuyển tiếp, siêu cao, lề, dải phân cách hoặc kết cấu cầu. Không dùng để thi công.",
+            ],
+        ),
+    )
+
+
+def plan_dxf(model: RoadModel, issues: list[Violation]) -> bytes:
+    doc = ezdxf.new("R2010")
+    doc.units = ezdxf.units.M
+    space = doc.modelspace()
+    last = model.alignment.horizontal[-1]
+    stations = sample_stations(
+        model, max(2, (last.sta_start + last.length - model.alignment.start_station) / 10000)
+    )
+    coords = [point_at(model, s) for s in stations]
+    doc.layers.add("TIM_TUYEN", color=4)
+    doc.layers.add("MEP_LAN", color=7)
+    doc.layers.add("CANH_BAO", color=1)
+    doc.layers.add("LY_TRINH", color=3)
+    for i, issue in enumerate(issues):
+        start, end = issue.sta_from, issue.sta_to
+        pos = point_at(model, (start + end) / 2)
+        label = (pos[0] + 10, pos[1] + 18 + (i % 6) * 4)
+        attrs = {"layer": "CANH_BAO"}
+        space.add_circle(pos, 5, dxfattribs=attrs)
+        space.add_line(pos, label, dxfattribs=attrs)
+        space.add_text(
+            f"{issue.id} {issue.rule_id} [{start:.1f} - {end:.1f} m]", height=2, dxfattribs=attrs
+        ).set_placement(label)
+    for sta in stations[:: max(1, len(stations) // 20)]:
+        x, y = point_at(model, sta)
+        space.add_text(f"{sta:.1f} m", height=1.5, dxfattribs={"layer": "LY_TRINH"}).set_placement((x, y - 9))
+    space.add_lwpolyline(coords, dxfattribs={"layer": "TIM_TUYEN"})
+    if model.source.format == "sketch":
+        lane = model.typical_sections[0].elements[0]
+        for sign in (-1, 1):
+            for i in range(1, (lane.count or 1) + 1):
+                offset = LineString(coords).offset_curve(sign * lane.width * i, join_style="mitre")
+                for part in getattr(offset, "geoms", [offset]):
+                    if not part.is_empty:
+                        space.add_lwpolyline(list(part.coords), dxfattribs={"layer": "MEP_LAN"})
+    space.add_text("BINH DO SO BO - " + model.project.crs + " - m", height=2).set_placement(
+        (coords[0][0], coords[0][1] + 25)
+    )
+    stream = StringIO()
+    doc.write(stream)
+    return stream.getvalue().encode()

@@ -8,6 +8,7 @@ __pycache__/
 data/*
 !data/samples/
 node_modules/
+/frontend/node_modules
 frontend/dist/
 .env
 *.db

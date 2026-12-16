@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { get, loggedIn, login, logout, type Me } from "./api";
 import { Corpus, Eval, Jobs, Ask, Review, Validity } from "./pages";
 
+const DrawingPage = lazy(() => import("./drawing/DrawingPage"));
+
 const TABS = [
-  ["ask", "Hỏi đáp"], ["review", "Rà soát hồ sơ"], ["corpus", "Kho văn bản"], ["validity", "Hiệu lực"], ["eval", "Chỉ mục & Eval"], ["jobs", "Tác vụ"],
+  ["ask", "Hỏi đáp"], ["review", "Rà soát hồ sơ"], ["drawing", "Duyệt bản vẽ"], ["corpus", "Kho văn bản"], ["validity", "Hiệu lực"], ["eval", "Chỉ mục & Eval"], ["jobs", "Tác vụ"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -39,6 +41,7 @@ export default function App() {
       <main>
         {tab === "ask" && <Ask />}
         {tab === "review" && <Review canWrite={canWrite} />}
+        {tab === "drawing" && <Suspense fallback="Đang tải…"><DrawingPage userId={me.id} canWrite={canWrite} /></Suspense>}
         {tab === "corpus" && <Corpus canWrite={canWrite} />}
         {tab === "validity" && <Validity canWrite={canWrite} />}
         {tab === "eval" && <Eval canWrite={canWrite} isAdmin={me.role === "admin"} />}

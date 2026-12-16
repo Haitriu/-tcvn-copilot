@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$(realpath "$0")")"
+umask 077
+export PYTHONPATH="$PWD/backend" ENV=dev LLM_PROVIDER=fake EMBEDDER=fake
+python="$PWD/.venv/bin/python"
+export DATA_DIR="$PWD/data/drawing-demo" UPLOAD_DIR="$PWD/data/drawing-demo/uploads"
+export DATABASE_URL="sqlite:///$DATA_DIR/demo.db" RULES_PATH="$PWD/data/samples/rules_sample.yaml"
+mkdir -p "$DATA_DIR"
+exec 9>"$DATA_DIR/session.lock"
+flock -n 9 || { echo "Demo đang chạy, hãy xem cửa sổ Terminal đã mở."; exit 1; }
+export JWT_SECRET="$("$python" -c 'import secrets; print(secrets.token_hex(32))')"
+if [[ ! -s "$DATA_DIR/password" ]]; then
+    "$python" -c 'import secrets;print(secrets.token_hex(6))' > "$DATA_DIR/password"
+fi
+password="$(cat "$DATA_DIR/password")"
+if [[ ! -e "$DATA_DIR/initialized" ]]; then
+    ADMIN_PASSWORD="$password" "$python" -m app.auth.create_admin --username demo
+    touch "$DATA_DIR/initialized"
+fi
+"$python" - <<'PY'
+import socket
+for port in (8000,5173):
+    try:
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("127.0.0.1",port))
+    except OSError as error:
+        raise SystemExit(f"Không thể mở cổng {port} trên máy này. {error}") from error
+PY
+pids=()
+stop_demo() {
+    for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+    wait || true
+}
+trap stop_demo EXIT
+trap 'exit 0' INT TERM HUP
+"$python" -m uvicorn app.api.main:app --host 127.0.0.1 --port 8000 > "$DATA_DIR/api.log" 2>&1 &
+pids+=("$!")
+"$python" -m app.jobs.worker > "$DATA_DIR/worker.log" 2>&1 &
+pids+=("$!")
+(cd frontend && exec node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5173 --strictPort) > "$DATA_DIR/web.log" 2>&1 &
+pids+=("$!")
+url=http://127.0.0.1:5173
+echo "Đang khởi động Duyệt Đường Drawing…"
+for i in {1..80}; do
+    for pid in "${pids[@]}"; do
+        kill -0 "$pid" 2>/dev/null || { tail -n 10 "$DATA_DIR"/*.log; exit 1; }
+    done
+    if curl -fs --noproxy '*' --max-time 2 "$url/api/health" | grep -q '"ok"' && curl -fs --noproxy '*' --max-time 2 "$url/" >/dev/null; then
+        printf '\n%s\nTài khoản thử     demo\nMật khẩu thử      %s\n\nChọn Duyệt bản vẽ. Tệp mẫu nằm ở\n%s/samples/drawing/tuyen_mau.xml\n\nGiữ cửa sổ này mở. Nhấn Ctrl+C để dừng.\n' "$url" "$password" "$PWD"
+        xdg-open "$url" 9>&- >/dev/null 2>&1 || true
+        wait -n "${pids[@]}" || true
+        echo "Một dịch vụ đã dừng. Xem nhật ký trong $DATA_DIR"
+        exit 1
+    fi
+    sleep 0.5
+done
+echo "Chưa kết nối được. Xem nhật ký trong $DATA_DIR"
+exit 1

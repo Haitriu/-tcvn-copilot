@@ -1,0 +1,412 @@
+{
+  "$defs": {
+    "Alignment": {
+      "properties": {
+        "start_station": {
+          "title": "Start Station",
+          "type": "number"
+        },
+        "horizontal": {
+          "items": {
+            "$ref": "#/$defs/Horizontal"
+          },
+          "title": "Horizontal",
+          "type": "array"
+        },
+        "vertical": {
+          "items": {
+            "$ref": "#/$defs/VerticalPoint"
+          },
+          "title": "Vertical",
+          "type": "array"
+        },
+        "superelevation": {
+          "items": {
+            "$ref": "#/$defs/Superelevation"
+          },
+          "title": "Superelevation",
+          "type": "array"
+        }
+      },
+      "required": [
+        "start_station",
+        "horizontal",
+        "vertical",
+        "superelevation"
+      ],
+      "title": "Alignment",
+      "type": "object"
+    },
+    "Arc": {
+      "properties": {
+        "sta_start": {
+          "title": "Sta Start",
+          "type": "number"
+        },
+        "length": {
+          "title": "Length",
+          "type": "number"
+        },
+        "type": {
+          "const": "arc",
+          "title": "Type",
+          "type": "string"
+        },
+        "radius": {
+          "title": "Radius",
+          "type": "number"
+        },
+        "dir": {
+          "enum": [
+            "left",
+            "right"
+          ],
+          "title": "Dir",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sta_start",
+        "length",
+        "type",
+        "radius",
+        "dir"
+      ],
+      "title": "Arc",
+      "type": "object"
+    },
+    "Horizontal": {
+      "discriminator": {
+        "mapping": {
+          "arc": "#/$defs/Arc",
+          "line": "#/$defs/Line",
+          "spiral": "#/$defs/Spiral"
+        },
+        "propertyName": "type"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Line"
+        },
+        {
+          "$ref": "#/$defs/Spiral"
+        },
+        {
+          "$ref": "#/$defs/Arc"
+        }
+      ]
+    },
+    "Line": {
+      "properties": {
+        "sta_start": {
+          "title": "Sta Start",
+          "type": "number"
+        },
+        "length": {
+          "title": "Length",
+          "type": "number"
+        },
+        "type": {
+          "const": "line",
+          "title": "Type",
+          "type": "string"
+        },
+        "start": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Start",
+          "type": "array"
+        },
+        "bearing_deg": {
+          "title": "Bearing Deg",
+          "type": "number"
+        }
+      },
+      "required": [
+        "sta_start",
+        "length",
+        "type",
+        "start",
+        "bearing_deg"
+      ],
+      "title": "Line",
+      "type": "object"
+    },
+    "Project": {
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "crs": {
+          "title": "Crs",
+          "type": "string"
+        },
+        "design_speed_kmh": {
+          "title": "Design Speed Kmh",
+          "type": "integer"
+        },
+        "road_class": {
+          "title": "Road Class",
+          "type": "string"
+        },
+        "terrain": {
+          "title": "Terrain",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "crs",
+        "design_speed_kmh",
+        "road_class",
+        "terrain"
+      ],
+      "title": "Project",
+      "type": "object"
+    },
+    "SectionElement": {
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "side": {
+          "enum": [
+            "left",
+            "right",
+            "both",
+            "center"
+          ],
+          "title": "Side",
+          "type": "string"
+        },
+        "count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Count"
+        },
+        "width": {
+          "title": "Width",
+          "type": "number"
+        },
+        "slope_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Slope Pct"
+        }
+      },
+      "required": [
+        "name",
+        "side",
+        "width"
+      ],
+      "title": "SectionElement",
+      "type": "object"
+    },
+    "Source": {
+      "properties": {
+        "file": {
+          "title": "File",
+          "type": "string"
+        },
+        "format": {
+          "title": "Format",
+          "type": "string"
+        },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "file",
+        "format",
+        "warnings"
+      ],
+      "title": "Source",
+      "type": "object"
+    },
+    "Spiral": {
+      "properties": {
+        "sta_start": {
+          "title": "Sta Start",
+          "type": "number"
+        },
+        "length": {
+          "title": "Length",
+          "type": "number"
+        },
+        "type": {
+          "const": "spiral",
+          "title": "Type",
+          "type": "string"
+        },
+        "A": {
+          "title": "A",
+          "type": "number"
+        }
+      },
+      "required": [
+        "sta_start",
+        "length",
+        "type",
+        "A"
+      ],
+      "title": "Spiral",
+      "type": "object"
+    },
+    "Superelevation": {
+      "properties": {
+        "sta": {
+          "title": "Sta",
+          "type": "number"
+        },
+        "left_pct": {
+          "title": "Left Pct",
+          "type": "number"
+        },
+        "right_pct": {
+          "title": "Right Pct",
+          "type": "number"
+        }
+      },
+      "required": [
+        "sta",
+        "left_pct",
+        "right_pct"
+      ],
+      "title": "Superelevation",
+      "type": "object"
+    },
+    "TypicalSection": {
+      "properties": {
+        "sta_from": {
+          "title": "Sta From",
+          "type": "number"
+        },
+        "sta_to": {
+          "title": "Sta To",
+          "type": "number"
+        },
+        "elements": {
+          "items": {
+            "$ref": "#/$defs/SectionElement"
+          },
+          "title": "Elements",
+          "type": "array"
+        },
+        "cut_slope": {
+          "title": "Cut Slope",
+          "type": "string"
+        },
+        "fill_slope": {
+          "title": "Fill Slope",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sta_from",
+        "sta_to",
+        "elements",
+        "cut_slope",
+        "fill_slope"
+      ],
+      "title": "TypicalSection",
+      "type": "object"
+    },
+    "VerticalPoint": {
+      "properties": {
+        "sta": {
+          "title": "Sta",
+          "type": "number"
+        },
+        "elev": {
+          "title": "Elev",
+          "type": "number"
+        },
+        "curve_length": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Curve Length"
+        },
+        "curve_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Curve Type"
+        }
+      },
+      "required": [
+        "sta",
+        "elev"
+      ],
+      "title": "VerticalPoint",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "project": {
+      "$ref": "#/$defs/Project"
+    },
+    "alignment": {
+      "$ref": "#/$defs/Alignment"
+    },
+    "typical_sections": {
+      "items": {
+        "$ref": "#/$defs/TypicalSection"
+      },
+      "title": "Typical Sections",
+      "type": "array"
+    },
+    "source": {
+      "$ref": "#/$defs/Source"
+    }
+  },
+  "required": [
+    "project",
+    "alignment",
+    "typical_sections",
+    "source"
+  ],
+  "title": "RoadModel",
+  "type": "object"
+}

@@ -1,0 +1,418 @@
+import json
+import struct
+from io import BytesIO
+from pathlib import PurePath
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Response, UploadFile
+from openpyxl import Workbook
+from pydantic import BaseModel
+from pyproj.exceptions import ProjError
+from shapely.errors import GEOSException
+from sqlalchemy.orm import Session
+
+from app.auth.deps import get_current_user, require_role
+from app.auth.models import User
+from app.core.config import Settings, get_settings
+from app.core.db import get_db
+from app.drawing import pipeline
+from app.drawing.checks.geographic import row_polygon
+from app.drawing.geo import KmPost
+from app.drawing.models import LineString, Project, RoadModel, Violation
+from app.drawing.parsers.dxf import parse_dxf
+from app.drawing.report import build_report_xlsx
+from app.drawing.sketch import Sketch, build_sketch, plan_dxf
+from app.jobs.queue import enqueue
+
+router = APIRouter(prefix="/drawing", tags=["drawing"])
+
+_VIEW = [Depends(require_role("viewer"))]
+_WRITE = [Depends(require_role("contributor"))]
+_SAMPLE_WARNING = "Dữ liệu minh họa, ngưỡng chưa xác minh."
+_DRAWING_FORMATS = {".xml": "landxml", ".dxf": "dxf", ".pdf": "pdf", ".ifc": "ifc"}
+_LAYER_FORMATS = {".geojson": "geojson", ".kml": "kml"}
+_GLB_TRANSFORM = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+_XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+_SETTINGS = Annotated[Settings, Depends(get_settings)]
+_UPLOAD = Annotated[UploadFile, File()]
+
+
+class ProjectCreate(Project):
+    road_class: str = "cao_toc"
+
+
+class ProjectCreated(BaseModel):
+    id: str
+    project: Project
+    warning: str
+
+
+class UploadResult(BaseModel):
+    project_id: str
+    filename: str
+    format: str
+    warnings: list[str]
+
+
+class ProcessResult(BaseModel):
+    project_id: str
+    status: Literal["completed", "queued"]
+    job_id: int | None = None
+    warning: str
+
+
+class ModelResult(BaseModel):
+    model: RoadModel
+    centerline: LineString
+    km_posts: list[KmPost]
+    advisories: list[Violation] = []
+
+
+@router.post("/projects", status_code=201, dependencies=_WRITE)
+def create_project(project: ProjectCreate, settings: _SETTINGS) -> ProjectCreated:
+    key = pipeline.create(pipeline.LocalStorage(settings.data_dir / "drawing"), project)
+    return ProjectCreated(id=key, project=project, warning="Bộ luật có ngưỡng chưa xác minh.")
+
+
+def _store(settings: Settings, key: str) -> pipeline.LocalStorage:
+    store = pipeline.LocalStorage(settings.data_dir / "drawing")
+    try:
+        pipeline.project_for(store, key)
+    except FileNotFoundError:
+        raise HTTPException(404, "Không tìm thấy dự án.") from None
+    return store
+
+
+def _result(settings: Settings, key: str) -> pipeline.Result:
+    store = _store(settings, key)
+    try:
+        return pipeline.result_for(store, key)
+    except FileNotFoundError:
+        raise HTTPException(409, "Chưa có kết quả xử lý bản vẽ.") from None
+
+
+def _upload_result(id: str, file: UploadFile, settings: Settings, formats: dict[str, str]) -> UploadResult:
+    if file.size is not None and file.size > settings.max_upload_mb * 1024**2:
+        raise HTTPException(413, f"Tệp vượt quá giới hạn {settings.max_upload_mb} MiB.")
+    filename = file.filename or "tệp"
+    warnings = [_SAMPLE_WARNING]
+    file_format = formats.get(PurePath(filename).suffix.lower())
+    if file_format is None:
+        warnings.append("Không nhận diện được định dạng từ phần mở rộng của tệp.")
+    return UploadResult(project_id=id, filename=filename, format=file_format or "unknown", warnings=warnings)
+
+
+@router.post("/projects/{id}/files", dependencies=_WRITE)
+def upload_drawing(id: str, file: _UPLOAD, settings: _SETTINGS) -> UploadResult:
+    info = _upload_result(id, file, settings, _DRAWING_FORMATS)
+    store = _store(settings, id)
+    if info.format not in {"landxml", "dxf"}:
+        raise HTTPException(422, "Hiện chỉ hỗ trợ kiểm tra LandXML và DXF.")
+    data = file.file.read()
+    info.warnings = ["Bộ luật có ngưỡng chưa xác minh."]
+    if info.format == "dxf":
+        try:
+            model = parse_dxf(data, pipeline.project_for(store, id))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        info.warnings.extend(model.source.warnings)
+    pipeline.upload(store, id, PurePath(info.filename).name, data)
+    return info
+
+
+@router.post("/projects/{id}/process", dependencies=_WRITE)
+def process_project(
+    id: str,
+    settings: _SETTINGS,
+    background: BackgroundTasks,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+) -> ProcessResult:
+    store = _store(settings, id)
+    try:
+        revision = pipeline.current(store, id)
+    except FileNotFoundError:
+        raise HTTPException(409, "Chưa tải lên bản vẽ.") from None
+    # Dữ liệu văn bản minh họa của API cũ không có tài liệu XML để kiểm tra.
+    info = pipeline.upload_info(store, id, revision)
+    if not info.sketch and not info.is_dxf and not info.contains_xml_markup:
+        return ProcessResult(
+            project_id=id,
+            status="completed",
+            warning="Tệp minh họa không chứa XML. Không tạo được kết quả kiểm tra.",
+        )
+    job = enqueue(
+        db,
+        pipeline.JOB_KIND,
+        {
+            "root": str(store.root.resolve()),
+            "project_id": id,
+            "revision": revision,
+            "dem_path": str(settings.drawing_dem_path.resolve()) if settings.drawing_dem_path else None,
+        },
+        user.id,
+    )
+    # Dữ liệu hình học không hợp lệ cần được sửa trước khi chạy lại.
+    job.max_attempts = 1
+    db.commit()
+    background.add_task(pipeline.run_pending, db.get_bind(), job.id)
+    return ProcessResult(
+        project_id=id,
+        status="queued",
+        job_id=job.id,
+        warning="Bộ luật có ngưỡng chưa xác minh. Xem cảnh báo địa lý trong kết quả mô hình.",
+    )
+
+
+@router.get("/projects/{id}/model", dependencies=_VIEW)
+def get_model(id: str, settings: _SETTINGS) -> ModelResult:
+    if id != "mau":
+        result = _result(settings, id)
+        return ModelResult(
+            model=result.model,
+            centerline=result.centerline,
+            km_posts=result.km_posts,
+            advisories=[v for v in result.violations if v.severity == "info"],
+        )
+    model = RoadModel.model_validate(
+        {
+            "project": {
+                "name": f"Tuyến minh họa ({id})",
+                "crs": "EPSG:3405",
+                "design_speed_kmh": 100,
+                "road_class": "cao_toc",
+                "terrain": "dong_bang",
+            },
+            "alignment": {
+                "start_station": 0,
+                "horizontal": [
+                    {
+                        "type": "line",
+                        "sta_start": 0,
+                        "length": 1000,
+                        "start": [500000, 2300000],
+                        "bearing_deg": 0,
+                    }
+                ],
+                "vertical": [{"sta": 0, "elev": 12}, {"sta": 1000, "elev": 18}],
+                "superelevation": [],
+            },
+            "typical_sections": [],
+            "source": {"file": "tuyen_mau.xml", "format": "landxml", "warnings": [_SAMPLE_WARNING]},
+        }
+    )
+    start = (105.0, 20.799)
+    end = (105.0, 20.808)
+    return ModelResult(
+        model=model,
+        centerline=LineString(type="LineString", coordinates=[start, end]),
+        km_posts=[
+            KmPost(station=0, label="Km 0+000", coordinates=start),
+            KmPost(station=1000, label="Km 1+000", coordinates=end),
+        ],
+    )
+
+
+@router.get(
+    "/projects/{id}/corridor.glb",
+    dependencies=_VIEW,
+    response_class=Response,
+    responses={
+        200: {
+            "description": "GLB theo trục Đông, Bắc, cao độ của dự án, đơn vị mét.",
+            "content": {"model/gltf-binary": {"schema": {"type": "string", "format": "binary"}}},
+            "headers": {
+                "X-Placement-Matrix": {"schema": {"type": "string"}, "description": "Ma trận mẫu."},
+                "X-Origin-Lon": {"schema": {"type": "number"}, "description": "Kinh độ WGS84."},
+                "X-Origin-Lat": {"schema": {"type": "number"}, "description": "Vĩ độ WGS84."},
+                "X-Origin-Height": {"schema": {"type": "number"}, "description": "Cao độ thiết kế (m)."},
+            },
+        }
+    },
+)
+def get_corridor(id: str, settings: _SETTINGS) -> Response:
+    if id != "mau":
+        store = _store(settings, id)
+        try:
+            data, (lon, lat, height) = pipeline.corridor_for(store, id)
+        except FileNotFoundError:
+            raise HTTPException(409, "Chưa có mô hình thân đường.") from None
+        return Response(
+            data,
+            media_type="model/gltf-binary",
+            headers={
+                "X-Origin-Lon": str(lon),
+                "X-Origin-Lat": str(lat),
+                "X-Origin-Height": str(height),
+                "Access-Control-Expose-Headers": "X-Origin-Lon, X-Origin-Lat, X-Origin-Height",
+            },
+        )
+    scene = b'{"asset":{"version":"2.0"},"scene":0,"scenes":[{}]}'
+    scene += b" " * (-len(scene) % 4)
+    header = struct.pack("<4sII", b"glTF", 2, 20 + len(scene))
+    chunk = struct.pack("<I4s", len(scene), b"JSON") + scene
+    return Response(
+        header + chunk,
+        media_type="model/gltf-binary",
+        headers={"X-Placement-Matrix": json.dumps(_GLB_TRANSFORM), "X-Drawing-Sample": "true"},
+    )
+
+
+@router.get("/projects/{id}/violations", dependencies=_VIEW)
+def get_violations(id: str, settings: _SETTINGS, include_info: bool = False) -> list[Violation]:
+    """Thêm cảnh báo mức info (G-CROSS, G-CUTFILL) khi include_info=true."""
+    if id != "mau":
+        return _result(settings, id).visible(include_info)
+    return [
+        Violation.model_validate(
+            {
+                "id": "V-MAU-001",
+                "rule_id": "H-RMIN",
+                "title": "Ví dụ sai phạm bán kính đường cong nằm",
+                "severity": "high",
+                "sta_from": 200,
+                "sta_to": 400,
+                "measured": {"value": 10, "unit": "m"},
+                "required": {"op": ">=", "value": 20, "unit": "m"},
+                "citation": {"doc": "Dữ liệu minh họa", "clause": "Chưa xác minh", "table": "Chưa xác minh"},
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": [[105.0, 20.8008, 13.2], [105.0, 20.8026, 14.4]],
+                },
+                "explanation": _SAMPLE_WARNING,
+                "confidence": "needs_review",
+            }
+        )
+    ]
+
+
+@router.get(
+    "/projects/{id}/report.xlsx",
+    dependencies=_VIEW,
+    response_class=Response,
+    responses={200: {"content": {_XLSX_TYPE: {"schema": {"type": "string", "format": "binary"}}}}},
+)
+def get_report(id: str, settings: _SETTINGS, include_info: bool = False) -> Response:
+    if id != "mau":
+        result = _result(settings, id)
+        return Response(
+            build_report_xlsx(result.visible(include_info), result.model),
+            media_type=_XLSX_TYPE,
+            headers={"Content-Disposition": 'attachment; filename="bao-cao.xlsx"'},
+        )
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Sai phạm minh họa"
+    sheet.append(
+        [
+            "Mã luật",
+            "Tiêu đề",
+            "Từ lý trình (m)",
+            "Đến lý trình (m)",
+            "Giá trị đo",
+            "Toán tử",
+            "Giá trị yêu cầu",
+            "Đơn vị",
+            "Cảnh báo",
+        ]
+    )
+    for violation in get_violations(id, settings):
+        sheet.append(
+            [
+                violation.rule_id,
+                violation.title,
+                violation.sta_from,
+                violation.sta_to,
+                violation.measured.value,
+                violation.required.op,
+                violation.required.value,
+                violation.required.unit,
+                violation.explanation,
+            ]
+        )
+    with BytesIO() as output:
+        workbook.save(output)
+        content = output.getvalue()
+    return Response(
+        content,
+        media_type=_XLSX_TYPE,
+        headers={
+            "Content-Disposition": 'attachment; filename="bao-cao-mau.xlsx"',
+            "X-Drawing-Sample": "true",
+        },
+    )
+
+
+@router.post("/projects/{id}/layers", dependencies=_WRITE)
+def upload_layer(id: str, file: _UPLOAD, settings: _SETTINGS) -> UploadResult:
+    info = _upload_result(id, file, settings, _LAYER_FORMATS)
+    if info.format == "geojson":
+        store = _store(settings, id)
+        data = file.file.read()
+        try:
+            row_polygon(data)
+        except (GEOSException, ValueError):
+            raise HTTPException(422, "Cần lớp ranh giới GeoJSON đa giác hợp lệ theo WGS84.") from None
+        store.write(f"{id}/row.geojson", data)
+        info.warnings = ["Chạy lại kiểm tra để áp dụng ranh giới mặt bằng mới."]
+    return info
+
+
+@router.post("/projects/{id}/sketch", dependencies=_WRITE)
+def upload_sketch(id: str, sketch: Sketch, settings: _SETTINGS) -> UploadResult:
+    store = _store(settings, id)
+    try:
+        model = build_sketch(sketch, pipeline.project_for(store, id))
+    except (ValueError, ProjError, OverflowError) as exc:
+        raise HTTPException(422, "Không dựng được tuyến. " + str(exc)) from exc
+    pipeline.upload(store, id, model.source.file, sketch.model_dump_json().encode(), sketch=True)
+    return UploadResult(
+        project_id=id, filename=model.source.file, format="sketch", warnings=model.source.warnings
+    )
+
+
+@router.get("/projects/{id}/plan.dxf", dependencies=_VIEW)
+def download_plan(id: str, settings: _SETTINGS) -> Response:
+    result = _result(settings, id)
+    return Response(
+        plan_dxf(result.model, result.visible(False)),
+        media_type="application/dxf",
+        headers={"Content-Disposition": 'attachment; filename="binh-do.dxf"'},
+    )
+
+
+@router.get("/references", dependencies=_VIEW)
+def search_references(settings: _SETTINGS, q: str) -> list[dict]:
+    """Tra cứu giới hạn trong bản trích theo trang từ kho PDF công khai."""
+    query = " ".join(q.casefold().split())
+    if not 3 <= len(query) <= 120:
+        raise HTTPException(422, "Nhập từ 3 đến 120 ký tự.")
+    matches = []
+    root = settings.drawing_library_dir / "normalized"
+    for path in sorted(root.glob("vanban-*/*.jsonl"), reverse=True):
+        if not path.resolve().is_relative_to(root.resolve()):
+            continue
+        with path.open(encoding="utf-8") as stream:
+            for line in stream:
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(record, dict) or not str(record.get("source")).startswith(
+                    "https://datafiles.chinhphu.vn/cpp/files/vbpq/"
+                ):
+                    continue
+                content = " ".join(str(record.get("text", "")).split())
+                pos = content.casefold().find(query)
+                if pos >= 0:
+                    matches.append(
+                        {
+                            "source": record["source"],
+                            "page": record.get("page"),
+                            "excerpt": content[max(0, pos - 85) : pos + len(query) + 105],
+                        }
+                    )
+                if len(matches) >= 20:
+                    return matches
+    return matches
