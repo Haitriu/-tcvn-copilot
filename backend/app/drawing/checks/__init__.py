@@ -4,6 +4,7 @@ import logging
 from collections.abc import Iterator, Sequence
 from itertools import pairwise
 from math import ceil
+from typing import NamedTuple
 
 from app.drawing.checks.geographic import Finding as _Finding
 from app.drawing.checks.geographic import GeoContext, geo_findings
@@ -18,6 +19,8 @@ from app.drawing.models import (
     Measurement,
     Requirement,
     RoadModel,
+    RuleMode,
+    RuleOutcome,
     Spiral,
     VerticalPoint,
     Violation,
@@ -219,6 +222,84 @@ def _violation(model: RoadModel, rule: Rule, f: _Finding, index: int, wgs84: boo
     )
 
 
+class Evaluation(NamedTuple):
+    violations: list[Violation]
+    outcomes: list[RuleOutcome]
+
+
+def _missing_input(model: RoadModel, rule: Rule) -> str | None:
+    if rule.id.startswith("V-") and len(model.alignment.vertical) < 2:
+        return "Thiếu trắc dọc."
+    if rule.id.startswith("X-") and not model.typical_sections:
+        return "Thiếu mặt cắt ngang điển hình."
+    if rule.check == "superelevation" and not model.alignment.superelevation:
+        return "Thiếu bảng siêu cao."
+    return None
+
+
+def evaluate(
+    model: RoadModel,
+    rules: Sequence[Rule],
+    *,
+    mode: RuleMode = "demo",
+    geo_context: GeoContext | None = None,
+) -> Evaluation:
+    """Chạy luật và ghi trạng thái từng luật.
+
+    Chế độ "verified" chỉ chạy luật đã có người xác minh, luật còn lại là thiếu dữ liệu.
+    """
+    speed = str(model.project.design_speed_kmh)
+    findings = []
+    outcomes = []
+    for rule in rules:
+        if any(getattr(model.project, k, None) != v for k, v in rule.applies_to.items()):
+            outcomes.append(RuleOutcome(rule_id=rule.id, status="not_applicable", reason="Không thuộc loại đường."))
+            continue
+        if mode == "verified" and not rule.verified_by:
+            outcomes.append(
+                RuleOutcome(rule_id=rule.id, status="insufficient_data", reason="Luật chưa được xác minh.")
+            )
+            continue
+        if speed not in rule.thresholds:
+            _log.warning("Bỏ qua %s vì thiếu ngưỡng cho %s km/h", rule.id, speed)
+            outcomes.append(
+                RuleOutcome(
+                    rule_id=rule.id, status="insufficient_data", reason=f"Thiếu ngưỡng cho {speed} km/h."
+                )
+            )
+            continue
+        if rule.id.startswith("G-"):
+            if geo_context is None:
+                _log.warning("Bỏ qua %s do chưa có dữ liệu địa lý T05/T06", rule.id)
+                outcomes.append(
+                    RuleOutcome(rule_id=rule.id, status="insufficient_data", reason="Thiếu dữ liệu địa lý.")
+                )
+                continue
+            produce = lambda rule=rule: geo_findings(model, rule, geo_context)
+        else:
+            check = _CHECKS.get(rule.check)
+            if not check:
+                raise RuleError(f"Chưa hỗ trợ phép kiểm tra {rule.check}")
+            if reason := _missing_input(model, rule):
+                outcomes.append(RuleOutcome(rule_id=rule.id, status="insufficient_data", reason=reason))
+                continue
+            produce = lambda rule=rule, check=check: check(model, rule.thresholds[speed])
+        try:
+            found = list(produce())
+        except Exception as exc:  # noqa: BLE001 — một luật lỗi không được làm mất kết quả các luật khác
+            _log.exception("Luật %s lỗi", rule.id)
+            outcomes.append(RuleOutcome(rule_id=rule.id, status="error", reason=f"{type(exc).__name__}: {exc}"))
+            continue
+        findings.extend((rule, f) for f in found)
+        outcomes.append(
+            RuleOutcome(rule_id=rule.id, status="fail" if found else "pass", findings=len(found))
+        )
+    findings.sort(key=lambda item: (item[1].start, item[0].id, item[1].end))
+    wgs84 = geo_context is not None
+    violations = [_violation(model, r, f, i, wgs84) for i, (r, f) in enumerate(findings, 1)]
+    return Evaluation(violations, outcomes)
+
+
 def run_checks(
     model: RoadModel,
     rules: Sequence[Rule],
@@ -228,23 +309,4 @@ def run_checks(
 ) -> list[Violation]:
     if not allow_unverified and any(not r.verified_by for r in rules):
         raise RuleError("Bộ luật có ngưỡng chưa xác minh")
-    speed = str(model.project.design_speed_kmh)
-    findings = []
-    for rule in rules:
-        if any(getattr(model.project, k, None) != v for k, v in rule.applies_to.items()):
-            continue
-        if speed not in rule.thresholds:
-            _log.warning("Bỏ qua %s vì thiếu ngưỡng cho %s km/h", rule.id, speed)
-            continue
-        if rule.id.startswith("G-"):
-            if geo_context is None:
-                _log.warning("Bỏ qua %s do chưa có dữ liệu địa lý T05/T06", rule.id)
-            else:
-                findings.extend((rule, f) for f in geo_findings(model, rule, geo_context))
-            continue
-        check = _CHECKS.get(rule.check)
-        if not check:
-            raise RuleError(f"Chưa hỗ trợ phép kiểm tra {rule.check}")
-        findings.extend((rule, f) for f in check(model, rule.thresholds[speed]))
-    findings.sort(key=lambda item: (item[1].start, item[0].id, item[1].end))
-    return [_violation(model, r, f, i, geo_context is not None) for i, (r, f) in enumerate(findings, 1)]
+    return evaluate(model, rules, geo_context=geo_context).violations
