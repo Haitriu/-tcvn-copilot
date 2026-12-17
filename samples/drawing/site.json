@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "package_id": "mau-ha-nam",
+  "bbox": [105.86, 20.55, 105.99, 20.66],
+  "osm": {
+    "roads": {
+      "path": "osm_roads.geojson",
+      "sha256": "4da62e2c443284b20ab67deace6ad366b71e4d9a21b5b3eefd234196a8641055",
+      "source": "OpenStreetMap qua Overpass API (samples/drawing/SOURCES.md)",
+      "license": "ODbL 1.0, © OpenStreetMap contributors",
+      "received_at": "2026-12-15T00:00:00Z"
+    },
+    "waterways": {
+      "path": "osm_waterways.geojson",
+      "sha256": "9cd86cb223a26c95757197ca2760bab982015e32a13b24029b1fa23d2302255e",
+      "source": "OpenStreetMap qua Overpass API (samples/drawing/SOURCES.md)",
+      "license": "ODbL 1.0, © OpenStreetMap contributors",
+      "received_at": "2026-12-15T00:00:00Z"
+    }
+  }
+}

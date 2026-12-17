@@ -37,6 +37,8 @@ from app.jobs import queue
 from app.jobs.errors import format_job_error
 from app.jobs.models import Job
 from app.jobs.registry import job_handler
+from app.site import LocalSiteProvider, SiteProvider
+from app.site.package import OsmLayer
 
 JOB_KIND = "drawing_check"
 
@@ -146,18 +148,23 @@ def corridor_for(store: Storage, key: str) -> tuple[bytes, XYZ]:
     return store.read(f"{directory}/corridor.glb"), result.origin
 
 
-def _osm(source: Storage, name: str) -> dict | None:
-    try:
-        data = json.loads(source.read(name))
-        if isinstance(data, dict) and data.get("type") == "FeatureCollection":
-            return data
-    except (OSError, ValueError):
-        return None
-    return None
+DEFAULT_SITE = SAMPLE_DIR / "site.json"
+
+
+def _collection(provider: SiteProvider, layer: OsmLayer) -> dict | None:
+    """Lớp không có trong gói thì None, để G-CROSS báo thiếu lớp thay vì coi như không có đối tượng."""
+    features = provider.read_osm(layer)
+    return None if features is None else {"type": "FeatureCollection", "features": list(features)}
 
 
 def process_project(
-    store: Storage, key: str, revision: str, *, dem_path: Path = DEFAULT_DEM, mode: RuleMode = "demo"
+    store: Storage,
+    key: str,
+    revision: str,
+    *,
+    dem_path: Path = DEFAULT_DEM,
+    mode: RuleMode = "demo",
+    site: SiteProvider | None = None,
 ) -> Result:
     project = project_for(store, key)
     directory = f"{key}/{revision}"
@@ -175,14 +182,15 @@ def process_project(
     if step > 5:
         model.source.warnings.append(f"Tuyến dài, tăng bước lấy mẫu đoạn thẳng lên {step:g} m.")
     centerline, posts = alignment_geojson(model, step)
-    samples = LocalStorage(SAMPLE_DIR)
+    site = site or LocalSiteProvider(DEFAULT_SITE)
     ctx = GeoContext(
-        waterways=_osm(samples, "osm_waterways.geojson"),
-        roads=_osm(samples, "osm_roads.geojson"),
+        waterways=_collection(site, "waterways"),
+        roads=_collection(site, "roads"),
         step=step,
     )
-    if any(not (105.86 <= x <= 105.99 and 20.55 <= y <= 20.66) for x, y in centerline.coordinates):
-        model.source.warnings.append("G-CROSS thiếu dữ liệu ngoài vùng phủ OSM mẫu tại Hà Nam.")
+    # Vùng phủ lấy từ manifest của gói hiện trạng, không ghi cứng trong mã.
+    if any(not site.manifest.contains(x, y) for x, y in centerline.coordinates):
+        model.source.warnings.append(f"G-CROSS thiếu dữ liệu ngoài vùng phủ của gói hiện trạng {site.manifest.package_id}.")
     try:
         boundary = store.read(f"{key}/row.geojson")
         ctx.row = row_polygon(boundary)
@@ -237,6 +245,7 @@ def check_job(_db: Session, payload: dict[str, Any]) -> dict[str, Any]:
         payload["revision"],
         dem_path=Path(payload.get("dem_path") or DEFAULT_DEM),
         mode="verified" if payload.get("mode") == "verified" else "demo",
+        site=LocalSiteProvider(Path(payload["site_manifest"])) if payload.get("site_manifest") else None,
     )
     index.finish_run(_db, payload.get("run_id"), result.conclusion)
     return {
