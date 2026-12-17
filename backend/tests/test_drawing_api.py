@@ -123,6 +123,7 @@ def test_drawing_openapi_describes_stub_endpoints() -> None:
     assert {path for path in paths if path.startswith("/drawing/")} == {
         _ROOT,
         "/drawing/references",
+        "/drawing/placement",
         f"{_ROOT}/{{id}}/sketch",
         f"{_ROOT}/{{id}}/plan.dxf",
         *(f"{_ROOT}/{{id}}/{name}" for name in
