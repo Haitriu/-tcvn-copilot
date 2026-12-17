@@ -2,6 +2,17 @@
   "$defs": {
     "Abutment": {
       "properties": {
+        "length": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PositiveFinite"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "sta": {
           "title": "Sta",
           "type": "number"

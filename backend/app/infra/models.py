@@ -56,6 +56,8 @@ class Pier(BaseModel):
 class Abutment(BaseModel):
     sta: FiniteFloat
     type: str
+    # Chiều dài dọc tuyến, tâm đặt tại `sta`. Thiếu thì bộ dựng cầu bỏ qua mố và báo cảnh báo.
+    length: PositiveFinite | None = None
 
 
 class Approach(BaseModel):
