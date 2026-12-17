@@ -14,11 +14,20 @@ from sqlalchemy.orm import Session
 
 from app.core.db import utcnow
 from app.documents.storage import LocalFileStorage
-from app.drawing.checks import GeoContext, run_checks
+from app.drawing.checks import GeoContext, evaluate
 from app.drawing.checks.geographic import row_polygon
 from app.drawing.corridor import XYZ, build_corridor, corridor_origin
 from app.drawing.geo import DEFAULT_DEM, DEM, SAMPLE_DIR, KmPost, alignment_geojson
-from app.drawing.models import LineString, Project, RoadModel, Violation
+from app.drawing.models import (
+    Conclusion,
+    LineString,
+    Project,
+    RoadModel,
+    RuleMode,
+    RuleOutcome,
+    Violation,
+    conclude,
+)
 from app.drawing.parsers.dxf import parse_dxf
 from app.drawing.parsers.landxml import parse_landxml
 from app.drawing.rules import load_rules
@@ -86,6 +95,9 @@ class Result(BaseModel):
     centerline: LineString
     km_posts: list[KmPost]
     origin: XYZ | None = None
+    mode: RuleMode = "demo"
+    outcomes: list[RuleOutcome] = []
+    conclusion: Conclusion = "no_basis"
 
     def visible(self, include_info: bool) -> list[Violation]:
         return [v for v in self.violations if include_info or v.severity != "info"]
@@ -142,7 +154,9 @@ def _osm(source: Storage, name: str) -> dict | None:
     return None
 
 
-def process_project(store: Storage, key: str, revision: str, *, dem_path: Path = DEFAULT_DEM) -> Result:
+def process_project(
+    store: Storage, key: str, revision: str, *, dem_path: Path = DEFAULT_DEM, mode: RuleMode = "demo"
+) -> Result:
     project = project_for(store, key)
     directory = f"{key}/{revision}"
     info = upload_info(store, key, revision)
@@ -192,8 +206,22 @@ def process_project(store: Storage, key: str, revision: str, *, dem_path: Path =
         store.write(f"{directory}/cut_fill.json", json.dumps(ctx.cut_fill, allow_nan=False).encode())
     else:
         model.source.warnings.append("Thiếu trắc dọc hoặc mặt cắt, chưa dựng được thân đường.")
-    violations = run_checks(model, rules, allow_unverified=True, geo_context=ctx)
-    result = Result(model=model, violations=violations, centerline=centerline, km_posts=posts, origin=origin)
+    violations, outcomes = evaluate(model, rules, mode=mode, geo_context=ctx)
+    skipped = sum(o.status == "insufficient_data" and o.reason == "Luật chưa được xác minh." for o in outcomes)
+    if mode == "verified":
+        model.source.warnings.append(
+            f"Chế độ đã duyệt: bỏ qua {skipped} luật chưa xác minh. Kết quả chỉ gồm luật có căn cứ đã duyệt."
+        )
+    result = Result(
+        model=model,
+        violations=violations,
+        centerline=centerline,
+        km_posts=posts,
+        origin=origin,
+        mode=mode,
+        outcomes=outcomes,
+        conclusion=conclude(outcomes),
+    )
     store.write(f"{directory}/result.json", result.model_dump_json().encode())
     return result
 
@@ -206,8 +234,11 @@ def check_job(_db: Session, payload: dict[str, Any]) -> dict[str, Any]:
         payload["project_id"],
         payload["revision"],
         dem_path=Path(payload.get("dem_path") or DEFAULT_DEM),
+        mode="verified" if payload.get("mode") == "verified" else "demo",
     )
     return {
+        "mode": result.mode,
+        "conclusion": result.conclusion,
         "violations": len(result.visible(False)),
         "info": sum(v.severity == "info" for v in result.violations),
     }

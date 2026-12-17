@@ -18,7 +18,7 @@ from app.core.db import get_db
 from app.drawing import pipeline
 from app.drawing.checks.geographic import row_polygon
 from app.drawing.geo import KmPost
-from app.drawing.models import LineString, Project, RoadModel, Violation
+from app.drawing.models import Conclusion, LineString, Project, RoadModel, RuleMode, RuleOutcome, Violation
 from app.drawing.parsers.dxf import parse_dxf
 from app.drawing.report import build_report_xlsx
 from app.drawing.sketch import Sketch, build_sketch, plan_dxf
@@ -60,6 +60,12 @@ class ProcessResult(BaseModel):
     status: Literal["completed", "queued"]
     job_id: int | None = None
     warning: str
+
+
+class CoverageResult(BaseModel):
+    mode: RuleMode
+    conclusion: Conclusion
+    outcomes: list[RuleOutcome]
 
 
 class ModelResult(BaseModel):
@@ -128,6 +134,7 @@ def process_project(
     background: BackgroundTasks,
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(get_current_user)],
+    mode: RuleMode = "demo",
 ) -> ProcessResult:
     store = _store(settings, id)
     try:
@@ -150,6 +157,7 @@ def process_project(
             "project_id": id,
             "revision": revision,
             "dem_path": str(settings.drawing_dem_path.resolve()) if settings.drawing_dem_path else None,
+            "mode": mode,
         },
         user.id,
     )
@@ -161,8 +169,19 @@ def process_project(
         project_id=id,
         status="queued",
         job_id=job.id,
-        warning="Bộ luật có ngưỡng chưa xác minh. Xem cảnh báo địa lý trong kết quả mô hình.",
+        warning=(
+            "Chế độ đã duyệt: chỉ chạy luật đã xác minh. Luật còn lại ghi là thiếu dữ liệu."
+            if mode == "verified"
+            else "Bộ luật có ngưỡng chưa xác minh. Xem cảnh báo địa lý trong kết quả mô hình."
+        ),
     )
+
+
+@router.get("/projects/{id}/coverage", dependencies=_VIEW)
+def get_coverage(id: str, settings: _SETTINGS) -> CoverageResult:
+    """Trạng thái từng luật của lần chạy hiện tại: đạt, không đạt, không áp dụng, thiếu dữ liệu, lỗi."""
+    result = _result(settings, id)
+    return CoverageResult(mode=result.mode, conclusion=result.conclusion, outcomes=result.outcomes)
 
 
 @router.get("/projects/{id}/model", dependencies=_VIEW)
@@ -297,7 +316,13 @@ def get_report(id: str, settings: _SETTINGS, include_info: bool = False) -> Resp
     if id != "mau":
         result = _result(settings, id)
         return Response(
-            build_report_xlsx(result.visible(include_info), result.model),
+            build_report_xlsx(
+                result.visible(include_info),
+                result.model,
+                outcomes=result.outcomes,
+                mode=result.mode,
+                conclusion=result.conclusion,
+            ),
             media_type=_XLSX_TYPE,
             headers={"Content-Disposition": 'attachment; filename="bao-cao.xlsx"'},
         )
