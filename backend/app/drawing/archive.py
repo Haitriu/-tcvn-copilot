@@ -32,28 +32,73 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+AUXILIARY = {"raw": {"SOURCES.md"}, "normalized": {"manifest.csv", "comparison.xlsx"}}
+
+
+def _reject_constant(name: str) -> None:
+    raise ValueError(name)
+
+
+def check_jsonl(path: Path) -> int:
+    """Đọc tuần tự, trả số bản ghi thực. Lỗi nêu rõ tệp và số dòng."""
+    seen = set()
+    count = 0
+    with path.open(encoding="utf-8") as stream:
+        for n, line in enumerate(stream, 1):
+            where = f"{path.name} dòng {n}"
+            try:
+                item = json.loads(line, parse_constant=_reject_constant)
+            except ValueError as exc:
+                raise ValueError(f"{where}: JSON hỏng hoặc có số không hữu hạn") from exc
+            if not isinstance(item, dict):
+                raise ValueError(f"{where}: bản ghi phải là đối tượng JSON")  # noqa: TRY004 — verify chỉ ném ValueError
+            ident = item.get("osm_id", item.get("line"))
+            if ident is None:
+                raise ValueError(f"{where}: thiếu định danh osm_id hoặc line")
+            if ident in seen:
+                raise ValueError(f"{where}: trùng định danh {ident}")
+            seen.add(ident)
+            count += 1
+    return count
+
+
 def verify(root: Path, batch: str) -> int:
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", batch):
         raise ValueError("Mã lô không hợp lệ")
     root = root.resolve()
     manifest = root / "normalized" / batch / "manifest.csv"
     seen = set()
+    listed = {"raw": set(), "normalized": set()}
     total = 0
     with manifest.open(encoding="utf-8-sig") as stream:
         for row in csv.DictReader(stream):
             if not all((row.get(k) or "").strip() for k in FIELDS):
                 raise ValueError("Thiếu thông tin nguồn")
             for key in ("raw", "normalized"):
-                path = (root / row[key + "_path"]).resolve()
-                if not path.is_relative_to(root / key / batch) or digest(path) != row[key + "_sha256"]:
+                link = root / row[key + "_path"]
+                path = link.resolve()
+                if link.is_symlink() or not path.is_relative_to(root / key / batch):
+                    raise ValueError(f"Đường dẫn {link.name} nằm ngoài lô hoặc là liên kết")
+                if not path.is_file() or digest(path) != row[key + "_sha256"]:
                     raise ValueError(f"Sai đường dẫn hoặc SHA-256 của {path.name}")
-            count = int(row["records"])
-            if path in seen or count < 1:
+                listed[key].add(path)
+            declared = int(row["records"])
+            if path in seen or declared < 1:
                 raise ValueError("Trùng tệp chuẩn hóa hoặc số dòng không hợp lệ")
             seen.add(path)
-            total += count
+            if path.suffix == ".jsonl":
+                actual = check_jsonl(path)
+                if actual != declared:
+                    raise ValueError(f"{path.name}: khai báo {declared} bản ghi, thực tế {actual}")
+            total += declared
     if not total:
         raise ValueError("Lô trống")
+    for key, names in AUXILIARY.items():
+        for found in (root / key / batch).rglob("*"):
+            if found.is_symlink():
+                raise ValueError(f"Liên kết không được phép trong lô: {found.name}")
+            if found.is_file() and found not in listed[key] and found.name not in names:
+                raise ValueError(f"Tệp mồ côi không có trong manifest: {found.name}")
     return total
 
 
