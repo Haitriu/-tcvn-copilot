@@ -1,0 +1,1025 @@
+{
+  "$defs": {
+    "Abutment": {
+      "properties": {
+        "sta": {
+          "title": "Sta",
+          "type": "number"
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sta",
+        "type"
+      ],
+      "title": "Abutment",
+      "type": "object"
+    },
+    "Alignment": {
+      "properties": {
+        "horizontal": {
+          "items": {
+            "$ref": "#/$defs/Horizontal"
+          },
+          "title": "Horizontal",
+          "type": "array"
+        },
+        "start_station": {
+          "title": "Start Station",
+          "type": "number"
+        },
+        "superelevation": {
+          "items": {
+            "$ref": "#/$defs/Superelevation"
+          },
+          "title": "Superelevation",
+          "type": "array"
+        },
+        "vertical": {
+          "items": {
+            "$ref": "#/$defs/VerticalPoint"
+          },
+          "title": "Vertical",
+          "type": "array"
+        }
+      },
+      "required": [
+        "start_station",
+        "horizontal",
+        "vertical",
+        "superelevation"
+      ],
+      "title": "Alignment",
+      "type": "object"
+    },
+    "AlignmentEntry": {
+      "properties": {
+        "alignment": {
+          "$ref": "#/$defs/Alignment"
+        },
+        "design_speed_kmh": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Design Speed Kmh"
+        },
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "road_class": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Road Class"
+        },
+        "role": {
+          "title": "Role",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "role",
+        "alignment"
+      ],
+      "title": "AlignmentEntry",
+      "type": "object"
+    },
+    "Approach": {
+      "properties": {
+        "sta_from": {
+          "title": "Sta From",
+          "type": "number"
+        },
+        "sta_to": {
+          "title": "Sta To",
+          "type": "number"
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sta_from",
+        "sta_to",
+        "type"
+      ],
+      "title": "Approach",
+      "type": "object"
+    },
+    "Arc": {
+      "properties": {
+        "dir": {
+          "enum": [
+            "left",
+            "right"
+          ],
+          "title": "Dir",
+          "type": "string"
+        },
+        "length": {
+          "title": "Length",
+          "type": "number"
+        },
+        "radius": {
+          "title": "Radius",
+          "type": "number"
+        },
+        "sta_start": {
+          "title": "Sta Start",
+          "type": "number"
+        },
+        "type": {
+          "const": "arc",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sta_start",
+        "length",
+        "type",
+        "radius",
+        "dir"
+      ],
+      "title": "Arc",
+      "type": "object"
+    },
+    "Bridge": {
+      "properties": {
+        "abutments": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Abutment"
+          },
+          "title": "Abutments",
+          "type": "array"
+        },
+        "alignment_id": {
+          "title": "Alignment Id",
+          "type": "string"
+        },
+        "approaches": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Approach"
+          },
+          "title": "Approaches",
+          "type": "array"
+        },
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "const": "bridge",
+          "default": "bridge",
+          "title": "Kind",
+          "type": "string"
+        },
+        "piers": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Pier"
+          },
+          "title": "Piers",
+          "type": "array"
+        },
+        "spans": {
+          "items": {
+            "$ref": "#/$defs/Span"
+          },
+          "title": "Spans",
+          "type": "array"
+        },
+        "sta_from": {
+          "title": "Sta From",
+          "type": "number"
+        },
+        "sta_to": {
+          "title": "Sta To",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "alignment_id",
+        "sta_from",
+        "sta_to",
+        "spans"
+      ],
+      "title": "Bridge",
+      "type": "object"
+    },
+    "Constraint": {
+      "properties": {
+        "geometry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LineString"
+            },
+            {
+              "$ref": "#/$defs/Polygon"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Geometry"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        },
+        "source_rule": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Rule"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "Constraint",
+      "type": "object"
+    },
+    "CrossSectionEntry": {
+      "properties": {
+        "alignment_id": {
+          "title": "Alignment Id",
+          "type": "string"
+        },
+        "section": {
+          "$ref": "#/$defs/TypicalSection"
+        }
+      },
+      "required": [
+        "alignment_id",
+        "section"
+      ],
+      "title": "CrossSectionEntry",
+      "type": "object"
+    },
+    "Horizontal": {
+      "discriminator": {
+        "mapping": {
+          "arc": "#/$defs/Arc",
+          "line": "#/$defs/Line",
+          "spiral": "#/$defs/Spiral"
+        },
+        "propertyName": "type"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Line"
+        },
+        {
+          "$ref": "#/$defs/Spiral"
+        },
+        {
+          "$ref": "#/$defs/Arc"
+        }
+      ]
+    },
+    "InfraProject": {
+      "properties": {
+        "crs": {
+          "title": "Crs",
+          "type": "string"
+        },
+        "design_speed_kmh": {
+          "title": "Design Speed Kmh",
+          "type": "integer"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "road_class": {
+          "title": "Road Class",
+          "type": "string"
+        },
+        "standard_profile": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Standard Profile"
+        },
+        "terrain": {
+          "title": "Terrain",
+          "type": "string"
+        },
+        "vertical_datum": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vertical Datum"
+        }
+      },
+      "required": [
+        "name",
+        "crs",
+        "design_speed_kmh",
+        "road_class",
+        "terrain"
+      ],
+      "title": "InfraProject",
+      "type": "object"
+    },
+    "Line": {
+      "properties": {
+        "bearing_deg": {
+          "title": "Bearing Deg",
+          "type": "number"
+        },
+        "length": {
+          "title": "Length",
+          "type": "number"
+        },
+        "sta_start": {
+          "title": "Sta Start",
+          "type": "number"
+        },
+        "start": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Start",
+          "type": "array"
+        },
+        "type": {
+          "const": "line",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sta_start",
+        "length",
+        "type",
+        "start",
+        "bearing_deg"
+      ],
+      "title": "Line",
+      "type": "object"
+    },
+    "LineString": {
+      "properties": {
+        "coordinates": {
+          "items": {
+            "$ref": "#/$defs/Position"
+          },
+          "title": "Coordinates",
+          "type": "array"
+        },
+        "type": {
+          "const": "LineString",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "coordinates"
+      ],
+      "title": "LineString",
+      "type": "object"
+    },
+    "Method": {
+      "enum": [
+        "xml",
+        "dxf_entity",
+        "pdf_vector_text",
+        "ocr",
+        "vision_model",
+        "manual",
+        "derived"
+      ],
+      "type": "string"
+    },
+    "Pier": {
+      "properties": {
+        "footprint": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/PositiveFinite"
+                },
+                {
+                  "$ref": "#/$defs/PositiveFinite"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Footprint"
+        },
+        "sta": {
+          "title": "Sta",
+          "type": "number"
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sta",
+        "type"
+      ],
+      "title": "Pier",
+      "type": "object"
+    },
+    "Polygon": {
+      "properties": {
+        "coordinates": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/Position"
+            },
+            "type": "array"
+          },
+          "title": "Coordinates",
+          "type": "array"
+        },
+        "type": {
+          "const": "Polygon",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "coordinates"
+      ],
+      "title": "Polygon",
+      "type": "object"
+    },
+    "Position": {
+      "anyOf": [
+        {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "type": "array"
+        },
+        {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "type": "array"
+        }
+      ]
+    },
+    "PositiveFinite": {
+      "exclusiveMinimum": 0,
+      "type": "number"
+    },
+    "Provenance": {
+      "properties": {
+        "bbox": {
+          "anyOf": [
+            {
+              "maxItems": 4,
+              "minItems": 4,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bbox"
+        },
+        "confidence": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "confirmed_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confirmed At"
+        },
+        "confirmed_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confirmed By"
+        },
+        "file_sha256": {
+          "title": "File Sha256",
+          "type": "string"
+        },
+        "layer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Layer"
+        },
+        "line": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Line"
+        },
+        "method": {
+          "$ref": "#/$defs/Method"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page"
+        },
+        "raw": {
+          "title": "Raw",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file_sha256",
+        "method",
+        "raw",
+        "confidence"
+      ],
+      "title": "Provenance",
+      "type": "object"
+    },
+    "SectionElement": {
+      "properties": {
+        "count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Count"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "side": {
+          "enum": [
+            "left",
+            "right",
+            "both",
+            "center"
+          ],
+          "title": "Side",
+          "type": "string"
+        },
+        "slope_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Slope Pct"
+        },
+        "width": {
+          "title": "Width",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "side",
+        "width"
+      ],
+      "title": "SectionElement",
+      "type": "object"
+    },
+    "SiteRef": {
+      "properties": {
+        "as_of": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "As Of"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "SiteRef",
+      "type": "object"
+    },
+    "Source": {
+      "properties": {
+        "file": {
+          "title": "File",
+          "type": "string"
+        },
+        "format": {
+          "title": "Format",
+          "type": "string"
+        },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "file",
+        "format",
+        "warnings"
+      ],
+      "title": "Source",
+      "type": "object"
+    },
+    "Span": {
+      "properties": {
+        "deck_depth": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PositiveFinite"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "girder_type": {
+          "title": "Girder Type",
+          "type": "string"
+        },
+        "length": {
+          "$ref": "#/$defs/PositiveFinite"
+        }
+      },
+      "required": [
+        "length",
+        "girder_type"
+      ],
+      "title": "Span",
+      "type": "object"
+    },
+    "Spiral": {
+      "properties": {
+        "A": {
+          "title": "A",
+          "type": "number"
+        },
+        "length": {
+          "title": "Length",
+          "type": "number"
+        },
+        "sta_start": {
+          "title": "Sta Start",
+          "type": "number"
+        },
+        "type": {
+          "const": "spiral",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sta_start",
+        "length",
+        "type",
+        "A"
+      ],
+      "title": "Spiral",
+      "type": "object"
+    },
+    "Structure": {
+      "discriminator": {
+        "mapping": {
+          "bridge": "#/$defs/Bridge"
+        },
+        "propertyName": "kind"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Bridge"
+        }
+      ]
+    },
+    "Superelevation": {
+      "properties": {
+        "left_pct": {
+          "title": "Left Pct",
+          "type": "number"
+        },
+        "right_pct": {
+          "title": "Right Pct",
+          "type": "number"
+        },
+        "sta": {
+          "title": "Sta",
+          "type": "number"
+        }
+      },
+      "required": [
+        "sta",
+        "left_pct",
+        "right_pct"
+      ],
+      "title": "Superelevation",
+      "type": "object"
+    },
+    "TypicalSection": {
+      "properties": {
+        "cut_slope": {
+          "title": "Cut Slope",
+          "type": "string"
+        },
+        "elements": {
+          "items": {
+            "$ref": "#/$defs/SectionElement"
+          },
+          "title": "Elements",
+          "type": "array"
+        },
+        "fill_slope": {
+          "title": "Fill Slope",
+          "type": "string"
+        },
+        "sta_from": {
+          "title": "Sta From",
+          "type": "number"
+        },
+        "sta_to": {
+          "title": "Sta To",
+          "type": "number"
+        }
+      },
+      "required": [
+        "sta_from",
+        "sta_to",
+        "elements",
+        "cut_slope",
+        "fill_slope"
+      ],
+      "title": "TypicalSection",
+      "type": "object"
+    },
+    "VerticalPoint": {
+      "properties": {
+        "curve_length": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Curve Length"
+        },
+        "curve_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Curve Type"
+        },
+        "elev": {
+          "title": "Elev",
+          "type": "number"
+        },
+        "sta": {
+          "title": "Sta",
+          "type": "number"
+        }
+      },
+      "required": [
+        "sta",
+        "elev"
+      ],
+      "title": "VerticalPoint",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "alignments": {
+      "items": {
+        "$ref": "#/$defs/AlignmentEntry"
+      },
+      "title": "Alignments",
+      "type": "array"
+    },
+    "constraints": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Constraint"
+      },
+      "title": "Constraints",
+      "type": "array"
+    },
+    "cross_sections": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/CrossSectionEntry"
+      },
+      "title": "Cross Sections",
+      "type": "array"
+    },
+    "project": {
+      "$ref": "#/$defs/InfraProject"
+    },
+    "provenance": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Provenance"
+      },
+      "default": {},
+      "title": "Provenance",
+      "type": "object"
+    },
+    "schema_version": {
+      "const": "2.0",
+      "default": "2.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "site_refs": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/SiteRef"
+      },
+      "title": "Site Refs",
+      "type": "array"
+    },
+    "source": {
+      "$ref": "#/$defs/Source"
+    },
+    "structures": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Structure"
+      },
+      "title": "Structures",
+      "type": "array"
+    }
+  },
+  "required": [
+    "project",
+    "alignments",
+    "source"
+  ],
+  "title": "InfraModel",
+  "type": "object"
+}
