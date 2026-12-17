@@ -8,17 +8,31 @@ const E = process.env.E2E_OUT || require('os').tmpdir(), R = path.resolve(__dirn
 const shots = path.join(E, 'shots'); fs.mkdirSync(shots, { recursive: true });
 const log = [], fail = [];
 const FILE = process.env.E2E_FILE || 'tuyen_mau.xml', DXF = FILE.endsWith('.dxf');
+const expected = { 'tuyen_mau.xml': 8, 'tuyen_mau.dxf': 3 }[FILE];
+if (!Number.isInteger(expected)) throw new Error('Chỉ chạy với fixture XML hoặc DXF đã biết');
+const origin = 'http://127.0.0.1:5173';
+const fakeTile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGO4dOc6AAUJAoY3hQNyAAAAAElFTkSuQmCC', 'base64');
 const step = (n, ok, msg) => { log.push(`${ok ? 'PASS' : 'FAIL'} ${n}: ${msg}`); if (!ok) fail.push(n); };
 
 (async () => {
-  const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+  const browser = await chromium.launch({ executablePath: process.env.E2E_CHROMIUM, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true, serviceWorkers: 'block' });
+  const blocked = new Set();
+  await page.route(/^https?:/, async route => {
+    const url = new URL(route.request().url());
+    if (url.origin === origin) return route.continue();
+    if (url.origin === 'https://tile.openstreetmap.org') {
+      return route.fulfill({ contentType: 'image/png', body: fakeTile, headers: { 'Access-Control-Allow-Origin': '*' } });
+    }
+    blocked.add(url.origin);
+    return route.abort();
+  });
   const errors = [];
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text().slice(0, 300)); });
   page.on('pageerror', e => errors.push('pageerror ' + e.message.slice(0, 300)));
   const shot = n => page.screenshot({ path: path.join(shots, n + '.png') });
   try {
-    await page.goto('http://127.0.0.1:5173/');
+    await page.goto(origin);
     await page.locator('input').first().fill('admin');
     await page.locator('input[type=password]').fill(process.env.E2E_PASSWORD);
     await page.getByRole('button', { name: 'Đăng nhập' }).click();
@@ -35,7 +49,7 @@ const step = (n, ok, msg) => { log.push(`${ok ? 'PASS' : 'FAIL'} ${n}: ${msg}`);
     await page.getByTestId('drawing-process').click();
     await page.getByTestId('violation-row').first().waitFor({ timeout: 180000 });
     const n = await page.getByTestId('violation-row').count();
-    step(3, n > 0, `upload + xử lý ${FILE} → ${n} dòng vi phạm`);
+    step(3, n === expected, `upload + xử lý ${FILE} → ${n}/${expected} dòng vi phạm`);
     await page.getByTestId('drawing-viewer').waitFor();
     await page.waitForTimeout(6000); await shot('3-ket-qua');
 
@@ -63,5 +77,7 @@ const step = (n, ok, msg) => { log.push(`${ok ? 'PASS' : 'FAIL'} ${n}: ${msg}`);
   } catch (e) { step('lỗi', false, e.message.split('\n')[0]); await shot('loi').catch(() => {}); }
   const canvas = await page.locator('[data-testid=drawing-viewer] canvas').count().catch(() => 0);
   log.push(`canvas Cesium: ${canvas}; lỗi console: ${errors.length}`); errors.slice(0, 8).forEach(x => log.push('  ' + x));
+  step('mạng', blocked.size === 0, `ngoài bộ Fake: ${[...blocked].join(', ') || 'không'}`);
+  step('trình xem', canvas === 1 && errors.length === 0, `canvas: ${canvas}, lỗi console: ${errors.length}`);
   console.log(log.join('\n')); await browser.close(); process.exit(fail.length ? 1 : 0);
 })();
