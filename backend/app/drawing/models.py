@@ -122,3 +122,24 @@ class Violation(BaseModel):
     geometry: LineString
     explanation: str
     confidence: Literal["rule", "needs_review"]
+
+
+type RuleMode = Literal["demo", "verified"]
+type RuleStatus = Literal["pass", "fail", "not_applicable", "insufficient_data", "error"]
+type Conclusion = Literal["no_basis", "partial", "complete"]
+
+
+class RuleOutcome(BaseModel):
+    """Kết quả của một luật trong một lần chạy: đạt, không đạt, không áp dụng, thiếu dữ liệu hoặc lỗi."""
+
+    rule_id: str
+    status: RuleStatus
+    reason: str = ""
+    findings: int = 0
+
+
+def conclude(outcomes: list[RuleOutcome]) -> Conclusion:
+    """Chỉ trả "complete" khi có luật đã đánh giá và không còn luật thiếu dữ liệu hay lỗi."""
+    if not any(o.status in ("pass", "fail") for o in outcomes):
+        return "no_basis"
+    return "partial" if any(o.status in ("insufficient_data", "error") for o in outcomes) else "complete"

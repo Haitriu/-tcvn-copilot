@@ -5,7 +5,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from app.drawing.models import RoadModel, Violation
+from app.drawing.models import Conclusion, RoadModel, RuleMode, RuleOutcome, Violation
 
 
 def format_station(station: float) -> str:
@@ -13,7 +13,28 @@ def format_station(station: float) -> str:
     return f"Km {'-' if station < 0 else ''}{km}+{metres:03d}"
 
 
-def build_report_xlsx(violations: Sequence[Violation], model: RoadModel | None = None) -> bytes:
+_STATUS = {
+    "pass": "Đạt",
+    "fail": "Không đạt",
+    "not_applicable": "Không áp dụng",
+    "insufficient_data": "Thiếu dữ liệu",
+    "error": "Lỗi xử lý",
+}
+_CONCLUSION = {
+    "no_basis": "Không đủ căn cứ: chưa có luật nào được đánh giá.",
+    "partial": "Một phần: còn luật thiếu dữ liệu hoặc lỗi, chưa thể kết luận cả tuyến.",
+    "complete": "Mọi luật áp dụng đã được đánh giá.",
+}
+
+
+def build_report_xlsx(
+    violations: Sequence[Violation],
+    model: RoadModel | None = None,
+    *,
+    outcomes: Sequence[RuleOutcome] | None = None,
+    mode: RuleMode | None = None,
+    conclusion: Conclusion | None = None,
+) -> bytes:
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "Sai phạm"
@@ -77,11 +98,29 @@ def build_report_xlsx(violations: Sequence[Violation], model: RoadModel | None =
         scope.append(["Hệ tọa độ", model.project.crs])
         scope.append(["Tốc độ (km/h)", model.project.design_speed_kmh])
         scope.append(["Giới hạn", "Rà soát sơ bộ. Không dùng để kết luận tuân thủ hay làm hồ sơ thi công."])
+        if mode:
+            scope.append(["Chế độ luật", "Đã duyệt (chỉ luật đã xác minh)" if mode == "verified" else "Minh họa"])
+        if conclusion:
+            scope.append(["Kết luận", _CONCLUSION[conclusion]])
         for warning in model.source.warnings:
             scope.append(["Cảnh báo", warning])
         for row in scope:
             for cell in row:
                 cell.alignment = Alignment(wrap_text=True, vertical="top")
+                if cell.data_type == "f":
+                    cell.data_type = "s"
+    if outcomes is not None:
+        coverage = workbook.create_sheet("Độ phủ luật")
+        coverage.append(["Luật", "Trạng thái", "Số phát hiện", "Lý do"])
+        for cell in coverage[1]:
+            cell.font = Font(bold=True, color="FFFFFF")
+            cell.fill = PatternFill("solid", fgColor="18516B")
+        for o in outcomes:
+            coverage.append([o.rule_id, _STATUS[o.status], o.findings, o.reason])
+        for i, width in enumerate((16, 20, 14, 70), 1):
+            coverage.column_dimensions[get_column_letter(i)].width = width
+        for row in coverage:
+            for cell in row:
                 if cell.data_type == "f":
                     cell.data_type = "s"
     output = BytesIO()
