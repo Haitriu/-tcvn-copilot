@@ -1,0 +1,23 @@
+# Chỉ dùng cho smoke test với project và volumes tạm.
+services:
+  api:
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  worker:
+    # API tạo schema xong trước khi worker truy cập DB.
+    depends_on:
+      api:
+        condition: service_healthy
+  web:
+    ports: !reset []
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/api/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+networks:
+  default:
+    internal: true
