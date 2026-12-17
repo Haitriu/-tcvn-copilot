@@ -52,6 +52,7 @@ def get_db() -> Iterator[Session]:
 def init_db(engine: Engine) -> None:
     from app.auth import models as auth_models  # noqa: F401
     from app.documents import models as document_models  # noqa: F401
+    from app.drawing import index as drawing_index  # noqa: F401
     from app.eval import models as eval_models  # noqa: F401
     from app.feedback import models as feedback_models  # noqa: F401
     from app.ingest import models as ingest_models  # noqa: F401

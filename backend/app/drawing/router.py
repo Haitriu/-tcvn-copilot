@@ -4,7 +4,7 @@ from io import BytesIO
 from pathlib import PurePath
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, Response, UploadFile
 from openpyxl import Workbook
 from pydantic import BaseModel
 from pyproj.exceptions import ProjError
@@ -15,7 +15,7 @@ from app.auth.deps import get_current_user, require_role
 from app.auth.models import User
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
-from app.drawing import pipeline
+from app.drawing import index, pipeline
 from app.drawing.checks.geographic import row_polygon
 from app.drawing.geo import KmPost
 from app.drawing.models import Conclusion, LineString, Project, RoadModel, RuleMode, RuleOutcome, Violation
@@ -75,9 +75,40 @@ class ModelResult(BaseModel):
     advisories: list[Violation] = []
 
 
+@router.get("/projects", dependencies=_VIEW)
+def list_projects(
+    db: Annotated[Session, Depends(get_db)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> index.ProjectPage:
+    return index.list_projects(db, limit, offset)
+
+
+@router.get("/projects/{id}/revisions", dependencies=_VIEW)
+def list_revisions(id: str, db: Annotated[Session, Depends(get_db)]) -> list[index.RevisionItem]:
+    items = index.list_revisions(db, id)
+    if items is None:
+        raise HTTPException(404, "Không tìm thấy dự án.")
+    return items
+
+
+@router.get("/projects/{id}/runs", dependencies=_VIEW)
+def list_runs(id: str, db: Annotated[Session, Depends(get_db)]) -> list[index.RunItem]:
+    items = index.list_runs(db, id)
+    if items is None:
+        raise HTTPException(404, "Không tìm thấy dự án.")
+    return items
+
+
 @router.post("/projects", status_code=201, dependencies=_WRITE)
-def create_project(project: ProjectCreate, settings: _SETTINGS) -> ProjectCreated:
+def create_project(
+    project: ProjectCreate,
+    settings: _SETTINGS,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+) -> ProjectCreated:
     key = pipeline.create(pipeline.LocalStorage(settings.data_dir / "drawing"), project)
+    index.record_project(db, key, project.name, project.road_class, user.id)
     return ProjectCreated(id=key, project=project, warning="Bộ luật có ngưỡng chưa xác minh.")
 
 
@@ -98,6 +129,18 @@ def _result(settings: Settings, key: str) -> pipeline.Result:
         raise HTTPException(409, "Chưa có kết quả xử lý bản vẽ.") from None
 
 
+def _record_revision(
+    db: Session, store: pipeline.LocalStorage, key: str, revision: str, name: str, data: bytes, *, sketch: bool = False
+) -> None:
+    """Dự án tạo trước khi có chỉ mục được nhập lười: ghi dự án rồi ghi phiên bản."""
+    if db.get(index.DrawingProject, key) is None:
+        project = pipeline.project_for(store, key)
+        index.record_project(db, key, project.name, getattr(project, "road_class", "cao_toc"), None)
+        db.get(index.DrawingProject, key).imported = True
+        db.commit()
+    index.record_revision(db, key, revision, name, data, sketch=sketch)
+
+
 def _upload_result(id: str, file: UploadFile, settings: Settings, formats: dict[str, str]) -> UploadResult:
     if file.size is not None and file.size > settings.max_upload_mb * 1024**2:
         raise HTTPException(413, f"Tệp vượt quá giới hạn {settings.max_upload_mb} MiB.")
@@ -110,7 +153,9 @@ def _upload_result(id: str, file: UploadFile, settings: Settings, formats: dict[
 
 
 @router.post("/projects/{id}/files", dependencies=_WRITE)
-def upload_drawing(id: str, file: _UPLOAD, settings: _SETTINGS) -> UploadResult:
+def upload_drawing(
+    id: str, file: _UPLOAD, settings: _SETTINGS, db: Annotated[Session, Depends(get_db)]
+) -> UploadResult:
     info = _upload_result(id, file, settings, _DRAWING_FORMATS)
     store = _store(settings, id)
     if info.format not in {"landxml", "dxf"}:
@@ -123,7 +168,8 @@ def upload_drawing(id: str, file: _UPLOAD, settings: _SETTINGS) -> UploadResult:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         info.warnings.extend(model.source.warnings)
-    pipeline.upload(store, id, PurePath(info.filename).name, data)
+    name = PurePath(info.filename).name
+    _record_revision(db, store, id, pipeline.upload(store, id, name, data), name, data)
     return info
 
 
@@ -164,6 +210,12 @@ def process_project(
     # Dữ liệu hình học không hợp lệ cần được sửa trước khi chạy lại.
     job.max_attempts = 1
     db.commit()
+    run_id = index.record_run(
+        db, id, revision, job, mode, str(settings.drawing_dem_path) if settings.drawing_dem_path else None
+    )
+    if run_id is not None:
+        job.payload = {**job.payload, "run_id": run_id}
+        db.commit()
     background.add_task(pipeline.run_pending, db.get_bind(), job.id)
     return ProcessResult(
         project_id=id,
@@ -385,13 +437,17 @@ def upload_layer(id: str, file: _UPLOAD, settings: _SETTINGS) -> UploadResult:
 
 
 @router.post("/projects/{id}/sketch", dependencies=_WRITE)
-def upload_sketch(id: str, sketch: Sketch, settings: _SETTINGS) -> UploadResult:
+def upload_sketch(
+    id: str, sketch: Sketch, settings: _SETTINGS, db: Annotated[Session, Depends(get_db)]
+) -> UploadResult:
     store = _store(settings, id)
     try:
         model = build_sketch(sketch, pipeline.project_for(store, id))
     except (ValueError, ProjError, OverflowError) as exc:
         raise HTTPException(422, "Không dựng được tuyến. " + str(exc)) from exc
-    pipeline.upload(store, id, model.source.file, sketch.model_dump_json().encode(), sketch=True)
+    data = sketch.model_dump_json().encode()
+    revision = pipeline.upload(store, id, model.source.file, data, sketch=True)
+    _record_revision(db, store, id, revision, model.source.file, data, sketch=True)
     return UploadResult(
         project_id=id, filename=model.source.file, format="sketch", warnings=model.source.warnings
     )

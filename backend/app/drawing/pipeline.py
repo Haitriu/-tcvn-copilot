@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.db import utcnow
 from app.documents.storage import LocalFileStorage
+from app.drawing import index
 from app.drawing.checks import GeoContext, evaluate
 from app.drawing.checks.geographic import row_polygon
 from app.drawing.corridor import XYZ, build_corridor, corridor_origin
@@ -115,12 +116,13 @@ def project_for(store: Storage, key: str) -> Project:
     return Project.model_validate_json(store.read(f"{key}/project.json"))
 
 
-def upload(store: Storage, key: str, name: str, data: bytes, *, sketch: bool = False) -> None:
+def upload(store: Storage, key: str, name: str, data: bytes, *, sketch: bool = False) -> str:
     revision = uuid4().hex
     info = Upload(filename=name, sketch=sketch, contains_xml_markup=b"<" in data)
     store.write(f"{key}/{revision}/{info.input_name}", data)
     store.write(f"{key}/{revision}/upload.json", info.model_dump_json().encode())
     store.write(f"{key}/current", revision.encode())
+    return revision
 
 
 def current(store: Storage, key: str) -> str:
@@ -236,6 +238,7 @@ def check_job(_db: Session, payload: dict[str, Any]) -> dict[str, Any]:
         dem_path=Path(payload.get("dem_path") or DEFAULT_DEM),
         mode="verified" if payload.get("mode") == "verified" else "demo",
     )
+    index.finish_run(_db, payload.get("run_id"), result.conclusion)
     return {
         "mode": result.mode,
         "conclusion": result.conclusion,
