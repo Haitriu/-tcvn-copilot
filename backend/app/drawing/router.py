@@ -204,6 +204,7 @@ def process_project(
             "revision": revision,
             "dem_path": str(settings.drawing_dem_path.resolve()) if settings.drawing_dem_path else None,
             "mode": mode,
+            "site_manifest": str(settings.drawing_site_manifest.resolve()) if settings.drawing_site_manifest else None,
         },
         user.id,
     )
