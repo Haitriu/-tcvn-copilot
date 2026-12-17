@@ -1,0 +1,244 @@
+"""Dựng cầu từ `InfraModel` thành GLB, cùng hệ trục với `build_corridor`.
+
+Hệ trục là Đông, Bắc, cao độ (m), gốc tại đầu tuyến. Gốc WGS84 nằm trong `scene.metadata['origin']`,
+bằng gốc của thân đường để hai tệp GLB đặt chồng khít.
+
+Nguyên tắc: không tự đặt kích thước. Mỗi kích thước lấy từ mô hình (nhịp, chiều dày bản,
+chân trụ, chiều dài mố) hoặc từ mặt cắt điển hình (bề rộng). Thiếu kích thước bắt buộc thì báo lỗi,
+thiếu kích thước của một bộ phận phụ thì bỏ bộ phận đó và ghi cảnh báo.
+
+Giản lược đã biết (ghi trong báo cáo):
+- Trụ và mố có đỉnh tại đáy dầm ở tim tuyến, bỏ qua độ chênh do dốc ngang.
+- Mố đặt tâm tại lý trình khai báo. Đoạn cầu dẫn là khối đắp có hai mặt bên thẳng đứng thay cho tường chắn.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from math import cos, radians, sin
+
+import numpy as np
+import trimesh
+
+from app.drawing.corridor import _GROUPS, XYZ, _crossfall, corridor_origin
+from app.drawing.geo import to_wgs84
+from app.drawing.geometry import elev_at, point_at, tangent_at
+from app.drawing.models import RoadModel, TypicalSection
+from app.infra.models import Bridge, InfraModel
+
+type Ground = float | Callable[[float, float], float | None] | None
+type Point = tuple[float, float, float]
+_COLORS = {
+    "deck": (170, 170, 168, 255),
+    "pier": (140, 140, 138, 255),
+    "abutment": (120, 120, 118, 255),
+    "approach": (174, 122, 81, 255),
+}
+_TOLERANCE = 0.01
+
+
+class BridgeBuildError(ValueError):
+    """Thiếu hoặc mâu thuẫn dữ liệu, không dựng được cầu."""
+
+
+@dataclass
+class BridgeBuild:
+    glb: bytes
+    origin: XYZ
+    parts: dict[str, int]
+    warnings: list[str] = field(default_factory=list)
+
+
+def _section_at(road: RoadModel, sta: float) -> TypicalSection:
+    for section in road.typical_sections:
+        if section.sta_from <= sta <= section.sta_to:
+            return section
+    raise BridgeBuildError(f"Thiếu mặt cắt điển hình tại lý trình {sta:g}, không biết bề rộng mặt cầu.")
+
+
+def _half(road: RoadModel, section: TypicalSection, sta: float, side: str) -> tuple[float, float]:
+    """Bề rộng và độ chênh cao tại mép ngoài của một phía, theo đúng cách thân đường cộng dồn phần tử."""
+    pct = _crossfall(road, sta, side)
+    width = drop = 0.0
+    for element in sorted(section.elements, key=lambda e: e.side != "center"):
+        if element.side not in ("center", "both", side) or element.name not in _GROUPS:
+            continue
+        w = element.width * (element.count or 1)
+        if element.side == "center":
+            w /= 2
+        width += w
+        drop += w * (pct if pct is not None else element.slope_pct or 0) / 100
+    return width, drop
+
+
+def _frame(road: RoadModel, sta: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Tâm tuyến (x, y, z), hướng tiến và pháp tuyến bên phải theo mặt bằng."""
+    x, y = point_at(road, sta)
+    b = radians(tangent_at(road, sta))
+    return np.array((x, y, elev_at(road, sta))), np.array((sin(b), cos(b), 0.0)), np.array((cos(b), -sin(b), 0.0))
+
+
+def _prism(rings: list[list[Point]]) -> trimesh.Trimesh:
+    """Khối kín qua các vòng 4 điểm (trên trái, trên phải, dưới phải, dưới trái)."""
+    vertices = np.asarray([p for ring in rings for p in ring], dtype=float)
+    faces: list[tuple[int, int, int]] = []
+    for i in range(len(rings) - 1):
+        for k in range(4):
+            a, b = 4 * i + k, 4 * i + (k + 1) % 4
+            c, d = b + 4, a + 4
+            faces += [(a, b, c), (a, c, d)]
+    last = 4 * (len(rings) - 1)
+    faces += [(0, 2, 1), (0, 3, 2), (last, last + 1, last + 2), (last, last + 2, last + 3)]
+    mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
+    if mesh.volume < 0:
+        mesh.invert()
+    return mesh
+
+
+def _extrude(top: list[Point], bottom: list[Point]) -> trimesh.Trimesh:
+    """Khối kín từ hai vòng 4 điểm cùng thứ tự."""
+    vertices = np.asarray([*top, *bottom], dtype=float)
+    faces = [(0, 1, 2), (0, 2, 3), (4, 6, 5), (4, 7, 6)]
+    for k in range(4):
+        a, b = k, (k + 1) % 4
+        faces += [(a, b, b + 4), (a, b + 4, a + 4)]
+    mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
+    if mesh.volume < 0:
+        mesh.invert()
+    return mesh
+
+
+def _column(
+    road: RoadModel, ground: Ground, sta: float, length: float, depth: float, left: float, right: float
+) -> trimesh.Trimesh:
+    """Trụ hoặc mố: hộp từ đất nền lên đáy dầm tại tim tuyến."""
+    center, forward, side = _frame(road, sta)
+    base = _ground_at(ground, road, center[0], center[1])
+    top = center[2] - depth
+    if base >= top:
+        raise BridgeBuildError(f"Đất nền cao hơn đáy dầm tại lý trình {sta:g}.")
+
+    def ring(z: float) -> list[Point]:
+        corners = ((-1, -left), (-1, right), (1, right), (1, -left))
+        return [
+            (
+                center[0] + forward[0] * a * length / 2 + side[0] * w,
+                center[1] + forward[1] * a * length / 2 + side[1] * w,
+                z,
+            )
+            for a, w in corners
+        ]
+
+    return _extrude(ring(top), ring(base))
+
+
+def _approach(road: RoadModel, ground: Ground, start: float, end: float, step: float) -> trimesh.Trimesh:
+    """Khối đắp dưới mặt đường, hai mặt bên thẳng đứng thay cho tường chắn."""
+    rings: list[list[Point]] = []
+    for sta in _stations(start, end, step):
+        center, _, side = _frame(road, sta)
+        section = _section_at(road, sta)
+        (lw, ld), (rw, rd) = _half(road, section, sta, "left"), _half(road, section, sta, "right")
+        base = _ground_at(ground, road, center[0], center[1])
+        tl, tr = center - side * lw + (0, 0, ld), center + side * rw + (0, 0, rd)
+        if base >= min(tl[2], tr[2]):
+            raise BridgeBuildError(f"Đất nền cao hơn mặt đường tại lý trình {sta:g}, không dựng được cầu dẫn.")
+        rings.append([tuple(tl), tuple(tr), (tr[0], tr[1], base), (tl[0], tl[1], base)])
+    return _prism(rings)
+
+
+def _ground_at(ground: Ground, road: RoadModel, x: float, y: float) -> float:
+    if isinstance(ground, (int, float)):
+        return float(ground)
+    value = ground(*to_wgs84(road.project.crs, (x, y))) if ground is not None else None
+    if value is None:
+        raise BridgeBuildError("Không có cao độ đất nền tại vị trí trụ, mố hoặc cầu dẫn.")
+    return value
+
+
+def _stations(start: float, end: float, step: float) -> list[float]:
+    count = max(1, int(np.ceil((end - start) / step - 1e-9)))
+    return [start + (end - start) * i / count for i in range(count + 1)]
+
+
+def build_bridge(infra: InfraModel, bridge_id: str, *, ground: Ground = None, step: float = 5.0) -> BridgeBuild:
+    bridge = next((s for s in infra.structures if s.id == bridge_id), None)
+    if not isinstance(bridge, Bridge):
+        raise KeyError(bridge_id)
+    if step <= 0:
+        raise BridgeBuildError("Bước lấy mẫu phải dương.")
+    road = infra.road_view(bridge.alignment_id)
+    warnings: list[str] = []
+
+    total = sum(s.length for s in bridge.spans)
+    if not bridge.spans:
+        raise BridgeBuildError("Cầu chưa có nhịp nào.")
+    if abs(total - (bridge.sta_to - bridge.sta_from)) > _TOLERANCE:
+        raise BridgeBuildError(
+            f"Tổng chiều dài nhịp {total:g} m lệch chiều dài cầu {bridge.sta_to - bridge.sta_from:g} m."
+        )
+    if any(s.deck_depth is None for s in bridge.spans):
+        raise BridgeBuildError("Thiếu chiều dày bản mặt cầu (deck_depth) ở một nhịp.")
+
+    meshes: dict[str, list[trimesh.Trimesh]] = {name: [] for name in _COLORS}
+
+    def deck_ring(sta: float, depth: float) -> list[Point]:
+        center, _, right = _frame(road, sta)
+        section = _section_at(road, sta)
+        (lw, ld), (rw, rd) = _half(road, section, sta, "left"), _half(road, section, sta, "right")
+        tl = center - right * lw + (0, 0, ld)
+        tr = center + right * rw + (0, 0, rd)
+        down = np.array((0, 0, depth))
+        return [tuple(tl), tuple(tr), tuple(tr - down), tuple(tl - down)]
+
+    start = bridge.sta_from
+    underside: list[tuple[float, float, float]] = []
+    for span in bridge.spans:
+        end = start + span.length
+        rings = [deck_ring(s, span.deck_depth) for s in _stations(start, end, step)]
+        meshes["deck"].append(_prism(rings))
+        underside.append((start, end, span.deck_depth))
+        start = end
+
+    def depth_at(sta: float) -> float:
+        depths = [d for a, b, d in underside if a - _TOLERANCE <= sta <= b + _TOLERANCE]
+        return max(depths)
+
+    solid_parts = (bridge.piers, bridge.abutments, bridge.approaches)
+    if ground is None and any(solid_parts):
+        warnings.append("Thiếu cao độ đất nền, chưa dựng trụ, mố và đoạn cầu dẫn.")
+    elif ground is not None:
+        for pier in bridge.piers:
+            if pier.footprint is None:
+                warnings.append(f"Trụ tại lý trình {pier.sta:g} thiếu footprint, bỏ qua.")
+                continue
+            half = pier.footprint[1] / 2
+            meshes["pier"].append(
+                _column(road, ground, pier.sta, pier.footprint[0], depth_at(pier.sta), half, half)
+            )
+        for abutment in bridge.abutments:
+            if abutment.length is None:
+                warnings.append(f"Mố tại lý trình {abutment.sta:g} thiếu length, bỏ qua.")
+                continue
+            section = _section_at(road, abutment.sta)
+            left = _half(road, section, abutment.sta, "left")[0]
+            right = _half(road, section, abutment.sta, "right")[0]
+            meshes["abutment"].append(
+                _column(road, ground, abutment.sta, abutment.length, depth_at(abutment.sta), left, right)
+            )
+        for approach in bridge.approaches:
+            meshes["approach"].append(_approach(road, ground, approach.sta_from, approach.sta_to, step))
+
+    origin = corridor_origin(road)
+    offset = np.array((*point_at(road, road.alignment.start_station), origin[2]))
+    scene = trimesh.Scene()
+    scene.metadata["origin"] = origin
+    parts: dict[str, int] = {}
+    for name, items in meshes.items():
+        if not items:
+            continue
+        mesh = trimesh.util.concatenate(items)
+        mesh.vertices = mesh.vertices - offset
+        mesh.visual.vertex_colors = _COLORS[name]
+        scene.add_geometry(mesh, geom_name=name, node_name=name)
+        parts[name] = len(items)
+    return BridgeBuild(glb=scene.export(file_type="glb"), origin=origin, parts=parts, warnings=warnings)
