@@ -30,6 +30,23 @@ export interface Drawing {
 }
 
 const root = "/drawing/projects";
+export type RunStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "unknown";
+export interface RecentProject {
+  id: string;
+  name: string;
+  owner_id: number | null;
+  last_run_status: RunStatus | null;
+}
+export interface RecentProjectPage {
+  items: RecentProject[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+export function listRecentProjects(offset: number, signal: AbortSignal) {
+  return request<RecentProjectPage>(`${root}?limit=20&offset=${offset}`, { signal });
+}
+
 export function createProject(name: string, crs: string, speed: number, terrain: string) {
   return postJson<{ id: string; warning: string }>(root, {
     name, crs, design_speed_kmh: speed, terrain, road_class: "cao_toc",

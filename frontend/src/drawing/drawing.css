@@ -45,3 +45,6 @@
 .drawing-library small {color:var(--muted)}
 .drawing-panel .reference {display:block;padding:8px 12px;color:var(--brand);background:#fff3f1;font-size:14px}
 @media(max-width:650px){.site-map {height:380px}.site-work {padding:8px}.drawing .tools button {font-size:13px}}
+
+.recent-projects { display: grid; gap: .55rem; padding-left: 1.15rem; }
+.recent-projects li > * { margin-inline-end: .8rem; }

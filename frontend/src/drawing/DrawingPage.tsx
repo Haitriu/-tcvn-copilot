@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { createProject, processProject, uploadFile, sendArea, sendSketch, saveDrawing, loadProject } from "./api";
+import { createProject, processProject, uploadFile, sendArea, sendSketch, saveDrawing, loadProject, type RecentProject } from "./api";
+import { RecentProjects } from "./RecentProjects";
 import { MapViewer } from "./MapViewer";
 import { ViolationPanel } from "./ViolationPanel";
 import {SiteMap} from "./SiteMap";
@@ -14,12 +15,8 @@ const provinces: Record<string, string> = {
   "Bắc Ninh": "EPSG:9209", "Nghệ An": "EPSG:9208",
 };
 
-type Recent={id:string;name:string;province:string;speed:number;terrain:string;area:XY[];filename:string};
 export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;userId:number }) {
-  const cacheKey="drawing.recent."+userId;
-  const [recent,setRecent]=useState<Recent[]>(()=>{
-    try{return JSON.parse(sessionStorage.getItem(cacheKey)??"[]");}catch{return [];}
-  });
+  const [restored, setRestored] = useState(false);
   const [name, setName] = useState("");
   const [province, setProvince] = useState("Hà Nam");
   const [speed, setSpeed] = useState(100);
@@ -95,23 +92,26 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
       setWarnings([...new Set([data.warning, ...data.drawing.model.source.warnings,
         ...data.drawing.advisories.map(v => v.explanation)])]);
       setResult(data);
-      const next=[{id,name,province,speed,terrain,area,filename:mode==="file"?filename:"phac-thao.json"},...recent.filter(r=>r.id!==id)].slice(0,12);
-      setRecent(next);
-      try{sessionStorage.setItem(cacheKey,JSON.stringify(next));}catch{ /* Con trỏ tạm chỉ tồn tại trong phiên. */ }
     });
   }
 
-  function openSaved(r:Recent){
+  function openSaved(r: RecentProject){
     return run("Đang mở kết quả…",async()=>{
       controller.current=new AbortController();
       const data=await loadProject(r.id,controller.current.signal);
-      setName(r.name);setProvince(r.province);setId(r.id);setFilename(r.filename);
-      setArea(r.area);setSpeed(r.speed);setTerrain(r.terrain);setResult(data);
+      setName(r.name);
+      setId(r.id);
+      setRestored(true);
+      setFilename("");
+      setArea([]);
+      setSelection({});
+      setResult(data);
       setWarnings([data.warning,...data.drawing.model.source.warnings,...data.drawing.advisories.map(v=>v.explanation)]);
     });
   }
 
   function reset() {
+    setRestored(false);
     setId("");
     setArea([]);switchMode("file");setDims({lanes:"2",lane_width:"3.5",z_start:"",z_end:""});
     setName("");
@@ -126,7 +126,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
 
   return <section className="drawing">
     <Library/>
-    {!id&&recent.length>0&&<div className="row tools"><strong>Mở lại trong phiên</strong>{recent.map(r=><button key={r.id} className="s" disabled={!!busy} onClick={()=>openSaved(r)}>{r.name} · {r.province}</button>)}</div>}
+    {!id && <RecentProjects key={userId} userId={userId} disabled={!!busy} onOpen={openSaved} />}
     {!id ? <form className="card" onSubmit={e => { e.preventDefault(); void create(); }}>
       <h2>1. Dự án mới</h2>
       <fieldset className="row" disabled={!!busy}>
@@ -152,7 +152,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
       </fieldset>
     </form> : <>
       <div className="drawing-heading">
-        <div><strong>{name}</strong> · {province} · {provinces[province]} · {speed} km/h
+        <div><strong>{name}</strong>{restored ? " · Kết quả đã lưu" : ` · ${province} · ${provinces[province]} · ${speed} km/h`}
           {filename && <div className="muted">{filename} · {result ? "Đã xử lý" : "Đã tải lên"}</div>}
         </div>
         <button className="s" disabled={!!busy} onClick={reset}>Dự án mới</button>
