@@ -1,0 +1,16 @@
+# E2E Duyệt bản vẽ
+
+Từ gốc repo, cài phụ thuộc: `uv sync --frozen`, `npm ci --prefix frontend`,
+`npm ci --prefix e2e`, rồi `npm exec --prefix e2e -- playwright install chromium`
+(thêm `--with-deps` khi cần thư viện hệ điều hành).
+
+Chạy `bash e2e/run.sh` khi cổng loopback 8000 và 5173 chưa dùng.
+Runner tạo SQLite, thư mục dữ liệu và tài khoản thử trong thư mục tạm; dọn khi thoát.
+Không dùng khóa thật. Backend dùng Fake; trình duyệt dùng ảnh giả cho tile OSM
+và chặn mọi HTTP(S) ngoài frontend cục bộ. Cài phụ thuộc có thể cần mạng;
+bước chạy test không cần dịch vụ ngoài.
+
+Fixture `tuyen_mau.xml` và `tuyen_mau.dxf` phải hiện đúng 8 và 3 dòng vi phạm.
+Vẫn kiểm các nhóm vi phạm, lý trình, trình xem 2D/3D và tệp Excel.
+Đặt `E2E_OUTPUT_DIR` là đường dẫn tuyệt đối nếu muốn giữ ảnh và báo cáo mẫu;
+mỗi định dạng có thư mục riêng. CI không tải các ảnh lên.

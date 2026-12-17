@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+tmp=$(mktemp -d)
+pids=()
+stop() {
+  status=$?
+  trap - EXIT
+  for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+  for pid in "${pids[@]}"; do wait "$pid" 2>/dev/null || true; done
+  if (( status != 0 )); then
+    for log in "$tmp"/{api,worker,frontend}.log; do
+      if [[ -f "$log" ]]; then printf '\n--- %s ---\n' "$log"; tail -40 "$log"; fi
+    done
+  fi
+  rm -rf "$tmp"
+  exit "$status"
+}
+trap stop EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+export PYTHONPATH="$PWD/backend" UV_OFFLINE=true
+export DATABASE_URL="sqlite:///$tmp/app.db" DATA_DIR="$tmp/data" UPLOAD_DIR="$tmp/uploads"
+export LLM_PROVIDER=fake EMBEDDER=fake VITE_CESIUM_ION_TOKEN=""
+export ADMIN_PASSWORD="$(.venv/bin/python -c 'import secrets; print(secrets.token_urlsafe(24))')"
+export JWT_SECRET="$(.venv/bin/python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+export E2E_PASSWORD="$ADMIN_PASSWORD" PLAYWRIGHT="$PWD/e2e/node_modules/playwright"
+unset DRAWING_DEM_PATH
+
+# Fail before writing anything if another service occupies a fixed test port.
+.venv/bin/python - <<'PY'
+import socket
+for port in (8000, 5173):
+    with socket.socket() as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("127.0.0.1", port))
+PY
+.venv/bin/python -m app.auth.create_admin --username admin
+unset ADMIN_PASSWORD
+.venv/bin/python -m uvicorn app.api.main:app --host 127.0.0.1 --port 8000 > "$tmp/api.log" 2>&1 & pids+=("$!")
+.venv/bin/python -m app.jobs.worker > "$tmp/worker.log" 2>&1 & pids+=("$!")
+(cd frontend && exec node_modules/.bin/vite --host 127.0.0.1 --port 5173 --strictPort) > "$tmp/frontend.log" 2>&1 & pids+=("$!")
+
+await_http() {
+  for _ in {1..60}; do
+    if curl --noproxy '*' -fsS --max-time 1 "$1" >/dev/null 2>&1; then return 0; fi
+    for pid in "${pids[@]}"; do kill -0 "$pid" 2>/dev/null || return 1; done
+    sleep 1
+  done
+  return 1
+}
+await_http http://127.0.0.1:8000/health
+await_http http://127.0.0.1:5173/
+for file in tuyen_mau.xml tuyen_mau.dxf; do
+  E2E_FILE="$file" E2E_OUT="${E2E_OUTPUT_DIR:-$tmp}/${file##*.}" node docs/drawing/e2e/e2e.cjs
+done
