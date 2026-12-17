@@ -11,7 +11,8 @@ Trạng thái: `todo`
 
 ## Lệnh test
 
+Từ gốc repo (Python 3.12+, uv và Node.js 24 kèm npm):
+
 ```bash
-/home/trieupdh/projects/tcvn-copilot/.venv/bin/python -m pytest -q
-npm --prefix frontend run build
+bash scripts/test.sh
 ```
