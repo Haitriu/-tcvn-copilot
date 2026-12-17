@@ -11,8 +11,10 @@ Trạng thái: `done`
 
 ## Lệnh test
 
+Từ gốc repo (Python 3.12+, uv và Node.js 24 kèm npm):
+
 ```bash
-/home/trieupdh/projects/tcvn-copilot/.venv/bin/python -m pytest -q
+bash scripts/test.sh
 ```
 
 ## Kết quả đợt 6
