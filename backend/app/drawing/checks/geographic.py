@@ -11,6 +11,7 @@ from shapely.geometry import LineString, Point, shape
 
 from app.drawing.corridor import DEM_WARNING, CutFill
 from app.drawing.geo import XY, check_in_vietnam, in_vietnam, to_wgs84
+from app.drawing.geo.provinces import ProvinceChecker, central_meridian
 from app.drawing.geometry import point_at, sample_stations
 from app.drawing.models import RoadModel
 from app.drawing.report import format_station
@@ -34,6 +35,7 @@ class GeoContext:
     row: shapely.Geometry | None = None
     step: float = 5
     check_centerline: bool = False
+    provinces: ProvinceChecker | None = None
 
 
 def row_polygon(data: bytes) -> shapely.Geometry:
@@ -110,6 +112,34 @@ def _crossings(
                 yield Finding(sta, sta, 1, 0, "=", detail)
 
 
+def _central_meridian(
+    stations: list[float], coords: list[XY], crs: str, checker: ProvinceChecker, warnings: list[str]
+) -> Iterator[Finding]:
+    if central_meridian(crs) is None:
+        warnings.append("G-CRS không xác định được kinh tuyến trục của hệ tọa độ, bỏ qua so với bảng tỉnh.")
+        return
+    labelled = [(sta, checker.province_at(*xy), checker.mismatch(crs, *xy)) for sta, xy in zip(stations, coords)]
+    outside = sum(province is None for _, province, _ in labelled)
+    if outside:
+        warnings.append(f"G-CRS có {outside} điểm lấy mẫu không thuộc tỉnh nào trong lớp ranh giới.")
+    provinces = {p.name for _, p, _ in labelled if p is not None}
+    if len(provinces) > 1:
+        warnings.append("Tuyến đi qua nhiều tỉnh. Kinh tuyến trục khác nhau giữa các tỉnh không tự động là lỗi.")
+    for found, group in groupby(labelled, lambda item: item[2]):
+        if found is None:
+            continue
+        span = list(group)
+        yield Finding(
+            span[0][0],
+            span[-1][0],
+            found.actual_deg,
+            found.expected_deg,
+            "=",
+            f"Kinh tuyến trục của hệ tọa độ là {found.actual_deg:g}° nhưng bảng QCVN 80:2024/BTNMT (Phụ lục B) "
+            f"ghi {found.expected_deg:g}° cho {found.province}. Cảnh báo sơ bộ, cần xác nhận hệ tọa độ của hồ sơ.",
+        )
+
+
 def _boundary(ctx: GeoContext, warnings: list[str]) -> Iterator[Finding]:
     if ctx.row is None:
         warnings.append("G-ROW thiếu lớp ranh giới mặt bằng GeoJSON.")
@@ -178,7 +208,10 @@ def geo_findings(model: RoadModel, rule: Rule, ctx: GeoContext) -> Iterator[Find
         if rule.id == "G-CROSS":
             yield from _crossings(stations, coords, ctx, warnings)
             return
-        warnings.append("G-CRS chưa có ranh giới tỉnh, chỉ kiểm tra thô theo khung bao Việt Nam.")
+        if ctx.provinces is None:
+            warnings.append("G-CRS chưa có ranh giới tỉnh, chỉ kiểm tra thô theo khung bao Việt Nam.")
+        else:
+            yield from _central_meridian(stations, coords, model.project.crs, ctx.provinces, warnings)
         issues = check_in_vietnam(coords)
         warnings.extend(issues)
         if issues:
