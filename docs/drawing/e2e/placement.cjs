@@ -9,6 +9,20 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
   const page = await browser.newPage({viewport:{width:1440,height:900},serviceWorkers:'block'});
   const unexpected = [], errors = [];
+  // Read the actual browser response stream. DevTools response.body() can
+  // replay a no-store binary request after the browser has consumed it.
+  await page.addInitScript(() => {
+    const fetchOriginal = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const response = await fetchOriginal(...args);
+      if (response.ok && new URL(response.url).pathname.endsWith('/structures/C1/bridge.glb')) {
+        void response.clone().arrayBuffer().then(bytes => {
+          window.placementGlbMagic = new TextDecoder().decode(bytes.slice(0, 4));
+        }).catch(() => { window.placementGlbMagic = 'read-error'; });
+      }
+      return response;
+    };
+  });
   page.on('pageerror', error => errors.push(error.message));
   await page.route(/^https?:/, route => {
     const host = new URL(route.request().url()).origin;
@@ -54,7 +68,10 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     assert.equal(saved.status(),200);
     assert.equal(saved.request().postDataJSON().rotate_deg,10);
     assert.equal(glb.status(),200);
-    assert.equal((await glb.body()).subarray(0,4).toString(),'glTF');
+    assert.ok((await glb.request().headerValue('authorization'))?.startsWith('Bearer '),
+      'Tải GLB qua phiên đăng nhập');
+    await page.waitForFunction(() => typeof window.placementGlbMagic === 'string');
+    assert.equal(await page.evaluate(() => window.placementGlbMagic), 'glTF');
     await page.getByText('Đã hiển thị cầu 3D.',{exact:true}).waitFor();
     assert.ok(Date.now()-started < 120000,'Đặt cầu mẫu vượt 2 phút');
     await page.getByLabel('Phương pháp đặt').selectOption('two_anchors');

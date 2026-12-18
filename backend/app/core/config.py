@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     rules_path: Path | None = None
     drawing_dem_path: Path | None = None
     drawing_site_manifest: Path | None = None
+    drawing_province_boundaries: Path | None = None
+    drawing_province_table: Path | None = None
     drawing_library_dir: Path = Path("data/drawing/anti")
     job_max_attempts: PositiveInt = 3
     job_poll_interval_s: PositiveFloat = 1.0

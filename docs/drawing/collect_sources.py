@@ -1,5 +1,6 @@
 """Chạy thủ công tại máy có mạng. Chỉ nhận PDF từ kho văn bản Chính phủ."""
 
+import argparse
 import csv
 import hashlib
 import json
@@ -62,6 +63,9 @@ def collect(root: Path, sources: list[dict], client: httpx.Client) -> int:
             ):
                 raise ValueError("Nguồn ngoài danh sách cho phép")
             try:
+                rights = item.get("license")
+                if not isinstance(rights, str) or not rights.strip():
+                    raise ValueError("Thiếu căn cứ quyền sử dụng")
                 buf = bytearray()
                 with client.stream("GET", url, follow_redirects=False) as response:
                     response.raise_for_status()
@@ -87,7 +91,7 @@ def collect(root: Path, sources: list[dict], client: httpx.Client) -> int:
                         dest.relative_to(root),
                         hashlib.sha256(dest.read_bytes()).hexdigest(),
                         url,
-                        "Nguồn công khai, kiểm tra quyền trước khi phân phối",
+                        rights,
                         now.isoformat(),
                         "PyMuPDF, NFC, từng trang từ 1",
                         len(rows),
@@ -113,6 +117,9 @@ def collect(root: Path, sources: list[dict], client: httpx.Client) -> int:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=REPO / "data/drawing/anti", help="Thư mục lưu lô")
+    args = parser.parse_args()
     with httpx.Client(timeout=35) as client:
         sources = json.loads(Path(__file__).with_name("official-pdfs.json").read_text())
-        raise SystemExit(int(collect(REPO / "data/drawing/anti", sources, client) > 0))
+        raise SystemExit(int(collect(args.root, sources, client) > 0))
