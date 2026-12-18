@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createProject, processProject, uploadFile, sendArea, sendSketch, saveDrawing, loadProject, type RecentProject } from "./api";
 import { RecentProjects } from "./RecentProjects";
 import { MapViewer } from "./MapViewer";
+import { PlacementPanel, type BridgeFile, type Pair, type Picker } from "./PlacementPanel";
 import { ViolationPanel } from "./ViolationPanel";
 import {SiteMap} from "./SiteMap";
 import {ImageTrace} from "./ImageTrace";
@@ -26,6 +27,11 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [warnings, setWarnings] = useState<string[]>([]);
+  const [bridge,setBridge] = useState<BridgeFile|null>(null);
+  const [anchor,setAnchor] = useState<Pair|null>(null);
+  const [picker,setPicker] = useState<Picker|null>(null);
+  const onPicker = useCallback((next:Picker|null)=>setPicker(()=>next), []);
+  useEffect(()=>{setBridge(null);setAnchor(null);onPicker(null);},[id,onPicker]);
   const [result, setResult] = useState<Awaited<ReturnType<typeof processProject>>>();
   const [selection, setSelection] = useState<{ id?: string }>({});
   const [mode,setMode]=useState<"file"|"map"|"image">("file");
@@ -211,9 +217,10 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
         <button className="s" disabled={!!busy} onClick={()=>void run("Đang tải GLB…",()=>saveDrawing(id,"corridor.glb"))}>Tải mô hình 3D GLB</button>}
       <span className="muted">Rà soát sơ bộ theo bộ luật cao tốc. Chưa kết luận tuân thủ pháp luật.</span>
     </div>}
+    {result && canWrite && <PlacementPanel key={id} id={id} onPicker={onPicker} onBridge={setBridge} onAnchor={setAnchor} />}
     {result && <div className="drawing-results">
       <MapViewer area={area} onSelect={id=>setSelection({id})} id={id} drawing={result.drawing} violations={result.violations} selection={selection}
-        onOverview={() => setSelection({})} />
+        onOverview={() => setSelection({})} picker={picker} anchor={anchor} bridge={bridge} />
       <ViolationPanel id={id} violations={result.violations} selected={selection.id} onSelect={id => setSelection({ id })} />
     </div>}
   </section>;
