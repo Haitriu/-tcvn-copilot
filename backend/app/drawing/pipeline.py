@@ -19,6 +19,7 @@ from app.drawing.checks import GeoContext, evaluate
 from app.drawing.checks.geographic import row_polygon
 from app.drawing.corridor import XYZ, build_corridor, corridor_origin
 from app.drawing.geo import DEFAULT_DEM, DEM, SAMPLE_DIR, KmPost, alignment_geojson
+from app.drawing.geo.provinces import ProvinceChecker
 from app.drawing.models import (
     Conclusion,
     LineString,
@@ -165,6 +166,7 @@ def process_project(
     dem_path: Path = DEFAULT_DEM,
     mode: RuleMode = "demo",
     site: SiteProvider | None = None,
+    provinces: ProvinceChecker | None = None,
 ) -> Result:
     project = project_for(store, key)
     directory = f"{key}/{revision}"
@@ -187,6 +189,7 @@ def process_project(
         waterways=_collection(site, "waterways"),
         roads=_collection(site, "roads"),
         step=step,
+        provinces=provinces,
     )
     # Vùng phủ lấy từ manifest của gói hiện trạng, không ghi cứng trong mã.
     if any(not site.manifest.contains(x, y) for x, y in centerline.coordinates):
@@ -246,6 +249,11 @@ def check_job(_db: Session, payload: dict[str, Any]) -> dict[str, Any]:
         dem_path=Path(payload.get("dem_path") or DEFAULT_DEM),
         mode="verified" if payload.get("mode") == "verified" else "demo",
         site=LocalSiteProvider(Path(payload["site_manifest"])) if payload.get("site_manifest") else None,
+        provinces=(
+            ProvinceChecker.load(Path(payload["province_boundaries"]), Path(payload["province_table"]))
+            if payload.get("province_boundaries") and payload.get("province_table")
+            else None
+        ),
     )
     index.finish_run(_db, payload.get("run_id"), result.conclusion)
     return {

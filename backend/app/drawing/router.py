@@ -205,6 +205,12 @@ def process_project(
             "dem_path": str(settings.drawing_dem_path.resolve()) if settings.drawing_dem_path else None,
             "mode": mode,
             "site_manifest": str(settings.drawing_site_manifest.resolve()) if settings.drawing_site_manifest else None,
+            "province_boundaries": str(settings.drawing_province_boundaries.resolve())
+            if settings.drawing_province_boundaries and settings.drawing_province_table
+            else None,
+            "province_table": str(settings.drawing_province_table.resolve())
+            if settings.drawing_province_boundaries and settings.drawing_province_table
+            else None,
         },
         user.id,
     )
