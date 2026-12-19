@@ -36,6 +36,11 @@ const { chromium } = require("../e2e/node_modules/playwright");
           km_posts: [], advisories: [],
         });
         case "/api/drawing/projects/sample/violations": return reply([]);
+        case "/api/drawing/projects/sample/coverage":
+          return reply({ mode: "verified", conclusion: "partial",
+            outcomes: ["pass","fail","not_applicable","insufficient_data","error"].map((state,i)=>({
+              status:state, rule_id:"TEST-"+i, reason:"Lý do "+i, findings:i===1?1:0,
+            })) });
         default: blocked.push(url.pathname); return route.abort();
       }
     });
@@ -50,6 +55,13 @@ const { chromium } = require("../e2e/node_modules/playwright");
       await page.getByRole("button", { name: "Xem thêm" }).click();
       await page.getByRole("button", { name: "Mở kết quả" }).click();
       await page.getByTestId("drawing-viewer").waitFor();
+      const coverage = page.getByTestId("drawing-coverage");
+      await coverage.getByText("Chỉ luật đã xác minh", {exact:true}).waitFor({timeout:7000});
+      assert.match(await coverage.innerText(),/Kết quả một phần/);
+      assert.doesNotMatch(await coverage.innerText(),/đạt toàn tuyến/i);
+      for (const label of ["Đạt","Không đạt","Không áp dụng","Thiếu dữ liệu","Lỗi"])
+        assert.equal(await coverage.getByRole("row").getByText(label,{exact:true}).count(),1);
+      assert.match(await coverage.innerText(),/Lý do 4/);
       assert.match(await page.locator(".drawing > .drawing-heading").innerText(), /Tuyến mẫu đã lưu/);
       assert.doesNotMatch(await page.locator(".drawing > .drawing-heading").innerText(), /Hà Nam/);
       assert.deepEqual([...new Set(offsets)], [0, 20]);
