@@ -8,6 +8,7 @@ import {
 import { Entity, Model, useCesium, Viewer } from "resium";
 import { fetchCorridor, type Drawing, type Position, type Violation } from "./api";
 import type { XY } from "./trace";
+import { DemoSiteControls, DemoSiteLayers, demoLayerBounds, type SiteLayerState } from "./SiteLayers";
 import { comparison } from "./ViolationPanel";
 
 export function Boundary({area}:{area:XY[]}){
@@ -128,6 +129,8 @@ export function MapViewer(props: Props) {
 
 function Scene({ id, drawing, violations, selection, onOverview, area, onSelect }: Props) {
   const [is3D, set3D] = useState(false);
+  const [siteLayers,setSiteLayers] = useState<SiteLayerState>({buildings:false,metro:false});
+  const [focusSite,setFocusSite] = useState(false);
   const [mapWarning, setMapWarning] = useState("");
   const [modelWarning, setModelWarning] = useState("");
   const [modelReady, setModelReady] = useState(false);
@@ -164,7 +167,8 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect 
       navigationHelpButton={false} fullscreenButton={false} sceneModePicker={false}
       selectionIndicator={false} infoBox={false}>
       <Background onWarning={setMapWarning} />
-      <Camera points={selected?.line ?? points} is3D={is3D} selection={selection} />
+      <DemoSiteLayers {...siteLayers} />
+      <Camera points={focusSite ? demoLayerBounds : selected?.line ?? points} is3D={is3D} selection={selection} />
       <Boundary area={area}/>
       <Route drawing={drawing} points={points} />
       {/* GLB của pipeline đã theo Đông, Bắc, cao độ. Giữ nguyên trục trong hệ ENU. */}
@@ -174,7 +178,7 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect 
       {segments.map(({ v, line }) => {
         const active = v.id === selection.id;
         const color = active ? darkRed : red;
-        return <Entity key={v.id} onClick={()=>onSelect(v.id)} position={line[Math.floor(line.length / 2)]}
+        return <Entity key={v.id} onClick={()=>{setFocusSite(false);onSelect(v.id);}} position={line[Math.floor(line.length / 2)]}
           polyline={{ positions: line, material: color, width: active ? 10 : 5,
             clampToGround: !is3D, depthFailMaterial: color, zIndex: is3D ? undefined : active ? 2 : 1 }}
           ellipse={active?{semiMajorAxis:16,semiMinorAxis:16,material:Color.RED.withAlpha(.15),
@@ -186,7 +190,11 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect 
     </Viewer>
     <div className="drawing-controls">
       <button className="p" data-testid="mode-toggle" onClick={() => set3D(!is3D)}>{is3D ? "2D" : "3D"}</button>
-      <button className="s" onClick={onOverview}>Toàn tuyến</button>
+      <button className="s" onClick={()=>{setFocusSite(false);onOverview();}}>Toàn tuyến</button>
+      <DemoSiteControls state={siteLayers} onChange={next=>{
+        setSiteLayers(next);setFocusSite(next.buildings||next.metro);
+        if(next.buildings&&!siteLayers.buildings)set3D(true);
+      }} />
     </div>
     <div className="drawing-map-status" role="status">
       {mapWarning && <span className="msg warning">{mapWarning}</span>}
