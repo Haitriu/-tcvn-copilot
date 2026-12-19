@@ -1,0 +1,24 @@
+[
+  {
+    "dossier_id": "g201-a",
+    "revision": "r1",
+    "project_id": "synthetic-a",
+    "split": "development",
+    "raw_path": "raw/dossier-a.txt",
+    "source": "Dot / hồ sơ giả tự tạo",
+    "license": "CC0-1.0",
+    "received_at": "2026-12-19T15:05:00+00:00",
+    "sha256": "10e91969d8fffb17473c92832e9edc6038f8fb941737fc4c8ba63e4e62695f82"
+  },
+  {
+    "dossier_id": "g201-b",
+    "revision": "r1",
+    "project_id": "synthetic-b",
+    "split": "acceptance",
+    "raw_path": "raw/dossier-b.txt",
+    "source": "Dot / hồ sơ giả tự tạo",
+    "license": "CC0-1.0",
+    "received_at": "2026-12-19T15:05:00+00:00",
+    "sha256": "a82c2f9520d8ef91215b399cadbf0589cda26bb10cef98f8f64646d7f372831a"
+  }
+]
