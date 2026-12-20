@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<edges>
+  <edge id="arm_a_in" from="arm_a" to="center" numLanes="2" speed="8"/>
+  <edge id="arm_a_out" from="center" to="arm_a" numLanes="2" speed="8"/>
+  <edge id="arm_b_in" from="arm_b" to="center" numLanes="1" speed="8"/>
+  <edge id="arm_b_out" from="center" to="arm_b" numLanes="1" speed="8"/>
+  <edge id="arm_c_in" from="arm_c" to="center" numLanes="1" speed="8"/>
+  <edge id="arm_c_out" from="center" to="arm_c" numLanes="1" speed="8"/>
+</edges>

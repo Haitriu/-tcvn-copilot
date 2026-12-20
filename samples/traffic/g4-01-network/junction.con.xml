@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<connections>
+  <connection from="arm_a_in" to="arm_b_out" fromLane="1" toLane="0"/>
+  <connection from="arm_a_in" to="arm_c_out" fromLane="0" toLane="0"/>
+  <connection from="arm_b_in" to="arm_a_out" fromLane="0" toLane="0"/>
+  <connection from="arm_b_in" to="arm_c_out" fromLane="0" toLane="0"/>
+  <connection from="arm_c_in" to="arm_a_out" fromLane="0" toLane="0"/>
+</connections>
