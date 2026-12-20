@@ -1,6 +1,6 @@
 # G4-02A: Diễn tập đối chiếu số đếm xe
 
-Hai CSV do Dot tự tạo (CC0-1.0). Tên hướng, ngày 2099 và số đếm đều giả.
+Ba CSV do Dot tự tạo (CC0-1.0). Tên hướng, ngày 2099 và số đếm đều giả.
 `simulated.csv` chỉ minh họa định dạng đầu ra, không được tạo bằng SUMO.
 
 Chạy từ gốc repo:
@@ -15,8 +15,11 @@ một loại xe. Ghép đúng phiên bản mạng và khóa hàng; các ngày gi
 trước thành tập hiệu chỉnh và đối chứng. Ô trống hoặc bản ghi thiếu không
 được chuyển thành 0. MAE (sai số tuyệt đối trung bình) chỉ tính trên cặp có
 đủ hai vế; báo riêng số dòng thiếu mỗi vế, và MAE là null khi không có cặp.
-Bảng ghép chỉ biết các khóa có mặt trong ít nhất một CSV. Đợt thật cần danh
-mục đầy đủ của mọi cửa sổ/hướng dự kiến để phát hiện khi cả hai bảng bỏ dòng.
+`expected.csv` khai báo riêng mọi khóa dự kiến (không chứa số đếm). Một khóa
+thiếu ở cả hai bảng vẫn hiện trong độ phủ, không tham gia tính MAE và được tính
+vào cả hai cột thiếu. Nếu một bảng có khóa ngoài danh mục, lệnh từ chối báo
+cáo để người dùng kiểm tra bản mạng hoặc phạm vi. Không suy diễn các hướng
+ngoài phạm vi đo đã khai báo.
 Lệnh không có ngưỡng đạt, không thay đổi tham số và không xác nhận hiện trạng.
 
 Đợt thật cần quyền sử dụng và sơ đồ phiên bản phân làn/pha đèn cùng thời điểm
