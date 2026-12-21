@@ -1,0 +1,44 @@
+{
+  "schema_version": "2.0",
+  "project": {
+    "name": "Cầu mẫu tổng hợp Ngã Tư Sở S2-05",
+    "crs": "EPSG:5897",
+    "design_speed_kmh": 40,
+    "road_class": "do_thi",
+    "terrain": "dong_bang",
+    "vertical_datum": null
+  },
+  "alignments": [{
+    "id": "HN01-DEMO-CENTERLINE",
+    "role": "main",
+    "alignment": {
+      "start_station": 0,
+      "horizontal": [{"type": "line", "sta_start": 0, "length": 20, "start": [585050.8431112224, 2323614.1756580765], "bearing_deg": 90}],
+      "vertical": [{"sta": 0, "elev": 6}, {"sta": 20, "elev": 6}],
+      "superelevation": []
+    }
+  }],
+  "cross_sections": [{
+    "alignment_id": "HN01-DEMO-CENTERLINE",
+    "section": {
+      "sta_from": 0,
+      "sta_to": 20,
+      "elements": [{"name": "lan_xe", "side": "center", "width": 6, "slope_pct": 0}],
+      "cut_slope": "",
+      "fill_slope": ""
+    }
+  }],
+  "structures": [{
+    "kind": "bridge",
+    "id": "HN01-DEMO-BRIDGE",
+    "alignment_id": "HN01-DEMO-CENTERLINE",
+    "sta_from": 0,
+    "sta_to": 20,
+    "spans": [{"length": 20, "girder_type": "dam", "deck_depth": 1}]
+  }],
+  "source": {
+    "file": "bridge.infra.json",
+    "format": "synthetic",
+    "warnings": ["Hình học tổng hợp. Không dùng cao độ mô hình làm cao độ thực địa."]
+  }
+}
