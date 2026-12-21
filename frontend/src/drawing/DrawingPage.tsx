@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createProject, processProject, uploadFile, sendArea, sendSketch, saveDrawing, loadProject, type RecentProject } from "./api";
+import { createProject, processProject, uploadFile, sendArea, sendSketch, saveDrawing, loadProject, type RecentProject, type RuleMode } from "./api";
+import { RuleCoverage, RuleModeSelect } from "./RuleCoverage";
 import { RecentProjects } from "./RecentProjects";
 import { MapViewer } from "./MapViewer";
 import { PlacementPanel, type BridgeFile, type Pair, type Picker } from "./PlacementPanel";
@@ -24,6 +25,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
   const [terrain, setTerrain] = useState("dong_bang");
   const [id, setId] = useState("");
   const [filename, setFilename] = useState("");
+  const [ruleMode,setRuleMode] = useState<RuleMode>("demo");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [warnings, setWarnings] = useState<string[]>([]);
@@ -85,16 +87,16 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
     });
   }
 
-  function process() {
+  function process(prepare = true) {
     return run("Đang gửi yêu cầu kiểm tra…", async () => {
-      if(mode!=="file"){
+      if(prepare && mode!=="file"){
         const info=await sendSketch(id,{source:mode,points:route,lanes:Number(dims.lanes),lane_width:Number(dims.lane_width),
           z_start:Number(dims.z_start),z_end:Number(dims.z_end),confirmed});
         setFilename(info.filename);
       }
-      if(area.length>=3)await sendArea(id,area);
+      if(prepare && area.length>=3)await sendArea(id,area);
       controller.current = new AbortController();
-      const data = await processProject(id, controller.current.signal, setBusy);
+      const data = await processProject(id, controller.current.signal, setBusy, ruleMode);
       setWarnings([...new Set([data.warning, ...data.drawing.model.source.warnings,
         ...data.drawing.advisories.map(v => v.explanation)])]);
       setResult(data);
@@ -108,6 +110,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
       setName(r.name);
       setId(r.id);
       setRestored(true);
+      setRuleMode(data.coverage?.mode ?? "demo");
       setFilename("");
       setArea([]);
       setSelection({});
@@ -118,6 +121,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
 
   function reset() {
     setRestored(false);
+    setRuleMode("demo");
     setId("");
     setArea([]);switchMode("file");setDims({lanes:"2",lane_width:"3.5",z_start:"",z_end:""});
     setName("");
@@ -198,9 +202,10 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
         <label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Tôi đã kiểm tra vị trí, nét tuyến và thông số.</label>
         </>}
         {area.length>0&&area.length<3&&<p>Chọn thêm điểm để khép vùng hoặc xóa vùng.</p>}
+        <RuleModeSelect value={ruleMode} onChange={setRuleMode}/>
         <button className="p" data-testid="drawing-process" disabled={!!busy||(area.length>0&&area.length<3)||
           (mode==="file"?!filename:(!confirmed||route.length<2||Object.values(dims).some(v=>!v.trim())||
-          (mode==="image"&&(trace.length<2||anchors.length!==2))))} onClick={process}>{mode==="file"?"Xử lý bản vẽ":"Dựng 2D, 3D và rà soát"}</button>
+          (mode==="image"&&(trace.length<2||anchors.length!==2))))} onClick={()=>void process()}>{mode==="file"?"Xử lý bản vẽ":"Dựng 2D, 3D và rà soát"}</button>
       </fieldset>}
     </div>}
     <div role="status">{busy}</div>
@@ -211,12 +216,17 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
         <ul>{warnings.slice(1).map(w => <li key={w}>{w}</li>)}</ul>
       </details>}
     </div>}
+    {result&&<fieldset className="row tools" disabled={!!busy}>
+      <RuleModeSelect value={ruleMode} onChange={setRuleMode}/>
+      <button className="s" data-testid="drawing-process" onClick={()=>void process(false)}>Chạy lại kiểm tra</button>
+    </fieldset>}
     {result&&<div className="row tools">
       <button className="s" disabled={!!busy} onClick={()=>void run("Đang tải DXF…",()=>saveDrawing(id,"plan.dxf"))}>Tải bình đồ DXF</button>
       {result.drawing.model.typical_sections.length>0&&result.drawing.model.alignment.vertical.length>1&&
         <button className="s" disabled={!!busy} onClick={()=>void run("Đang tải GLB…",()=>saveDrawing(id,"corridor.glb"))}>Tải mô hình 3D GLB</button>}
-      <span className="muted">Rà soát sơ bộ theo bộ luật cao tốc. Chưa kết luận tuân thủ pháp luật.</span>
+      <span className="muted">Không dùng kết quả riêng lẻ để kết luận tuân thủ pháp luật.</span>
     </div>}
+    {result && <RuleCoverage coverage={result.coverage}/>}
     {result && canWrite && <PlacementPanel key={id} id={id} onPicker={onPicker} onBridge={setBridge} onAnchor={setAnchor} />}
     {result && <div className="drawing-results">
       <MapViewer area={area} onSelect={id=>setSelection({id})} id={id} drawing={result.drawing} violations={result.violations} selection={selection}

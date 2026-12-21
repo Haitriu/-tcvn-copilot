@@ -9,6 +9,7 @@ import { Entity, Model, useCesium, Viewer } from "resium";
 import { fetchCorridor, type Drawing, type Position, type Violation } from "./api";
 import type { XY } from "./trace";
 import type { BridgeFile, Pair, Picker } from "./PlacementPanel";
+import { DemoSiteControls, DemoSiteLayers, demoLayerBounds, type SiteLayerState } from "./SiteLayers";
 import { comparison } from "./ViolationPanel";
 
 export function Boundary({area}:{area:XY[]}){
@@ -160,9 +161,11 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
   useEffect(()=>{
     if (!bridge) {setBridgeUrl("");setBridgeMessage("");setFocusBridge(false);return;}
     const url = URL.createObjectURL(bridge.blob);
-    setBridgeUrl(url);setBridgeMessage("Đang hiển thị cầu 3D…");set3D(true);setFocusBridge(true);
+    setBridgeUrl(url);setBridgeMessage("Đang hiển thị cầu 3D…");set3D(true);setFocusBridge(true);setFocusSite(false);
     return ()=>URL.revokeObjectURL(url);
   },[bridge]);
+  const [siteLayers,setSiteLayers] = useState<SiteLayerState>({buildings:false,metro:false});
+  const [focusSite,setFocusSite] = useState(false);
   const [mapWarning, setMapWarning] = useState("");
   const [modelWarning, setModelWarning] = useState("");
   const [modelReady, setModelReady] = useState(false);
@@ -199,7 +202,8 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
       navigationHelpButton={false} fullscreenButton={false} sceneModePicker={false}
       selectionIndicator={false} infoBox={false}>
       <Background onWarning={setMapWarning} />
-      <Camera points={(focusBridge ? bridgeFocus : null) ?? selected?.line ?? points} is3D={is3D} selection={selection} />
+      <DemoSiteLayers {...siteLayers} />
+      <Camera points={(focusBridge ? bridgeFocus : null) ?? (focusSite ? demoLayerBounds : null) ?? selected?.line ?? points} is3D={is3D} selection={selection} />
       <PickPlacement picker={picker}/>
       <Boundary area={area}/>
       {anchor && <Entity position={Cartesian3.fromDegrees(...anchor)}
@@ -216,7 +220,7 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
       {segments.map(({ v, line }) => {
         const active = v.id === selection.id;
         const color = active ? darkRed : red;
-        return <Entity key={v.id} onClick={()=>{if (!picker) {setFocusBridge(false); onSelect(v.id);}}} position={line[Math.floor(line.length / 2)]}
+        return <Entity key={v.id} onClick={()=>{if (!picker) {setFocusBridge(false); setFocusSite(false); onSelect(v.id);}}} position={line[Math.floor(line.length / 2)]}
           polyline={{ positions: line, material: color, width: active ? 10 : 5,
             clampToGround: !is3D, depthFailMaterial: color, zIndex: is3D ? undefined : active ? 2 : 1 }}
           ellipse={active?{semiMajorAxis:16,semiMinorAxis:16,material:Color.RED.withAlpha(.15),
@@ -228,7 +232,12 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
     </Viewer>
     <div className="drawing-controls">
       <button className="p" data-testid="mode-toggle" onClick={() => set3D(!is3D)}>{is3D ? "2D" : "3D"}</button>
-      <button className="s" onClick={()=>{setFocusBridge(false); onOverview();}}>Toàn tuyến</button>
+      <button className="s" onClick={()=>{setFocusBridge(false); setFocusSite(false); onOverview();}}>Toàn tuyến</button>
+      <DemoSiteControls state={siteLayers} onChange={next=>{
+        setSiteLayers(next);setFocusSite(next.buildings||next.metro);
+        if(next.buildings||next.metro)setFocusBridge(false);
+        if(next.buildings&&!siteLayers.buildings)set3D(true);
+      }} />
     </div>
     <div className="drawing-map-status" role="status">
       {picker && <span className="msg info">Đang chọn điểm đặt trên bản đồ.</span>}
