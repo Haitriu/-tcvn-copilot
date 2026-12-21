@@ -49,6 +49,11 @@
 .recent-projects { display: grid; gap: .55rem; padding-left: 1.15rem; }
 .recent-projects li > * { margin-inline-end: .8rem; }
 
+.placement-panel { margin: 12px 0; border: 1px solid #8b9cab; border-radius: 8px; padding: 12px; }
+.placement-panel summary { cursor: pointer; font-weight: 600; }
+.placement-panel fieldset { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; min-width: 0; }
+.placement-panel label { display: grid; gap: 3px; min-width: 0; max-width: 100%; }
+.placement-panel input, .placement-panel textarea { max-width: 100%; }
 .site-demo-controls { color: white; background: #26394d; border-radius: 6px; padding: 6px 8px; max-width: min(280px, 45vw); }
 .site-demo-controls summary { cursor: pointer; }
 .site-demo-controls label, .site-demo-controls small { display: block; margin: 4px 0; }

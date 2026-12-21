@@ -1,13 +1,14 @@
 /// <reference types="vite/client" />
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Axis, BoundingSphere, Cartesian2, Cartesian3, Color, createWorldImageryAsync, createWorldTerrainAsync,
-  DistanceDisplayCondition, EllipsoidTerrainProvider, HeadingPitchRange, Ion, IonWorldImageryStyle,
-  OpenStreetMapImageryProvider, SceneMode, Transforms, type Matrix4,
+  Axis, BoundingSphere, Cartographic, Cartesian2, Cartesian3, Color, createWorldImageryAsync, createWorldTerrainAsync,
+  DistanceDisplayCondition, EllipsoidTerrainProvider, Math as CesiumMath, HeadingPitchRange, Ion, IonWorldImageryStyle,
+  OpenStreetMapImageryProvider, SceneMode, ScreenSpaceEventHandler, ScreenSpaceEventType, Transforms, type Matrix4,
 } from "cesium";
 import { Entity, Model, useCesium, Viewer } from "resium";
 import { fetchCorridor, type Drawing, type Position, type Violation } from "./api";
 import type { XY } from "./trace";
+import type { BridgeFile, Pair, Picker } from "./PlacementPanel";
 import { DemoSiteControls, DemoSiteLayers, demoLayerBounds, type SiteLayerState } from "./SiteLayers";
 import { comparison } from "./ViolationPanel";
 
@@ -107,6 +108,9 @@ interface Props {
   onOverview: () => void;
   area: XY[];
   onSelect: (id:string) => void;
+  picker: Picker | null;
+  anchor: Pair | null;
+  bridge: BridgeFile | null;
 }
 
 export function supportsWebGL(): boolean {
@@ -127,8 +131,39 @@ export function MapViewer(props: Props) {
   </div>;
 }
 
-function Scene({ id, drawing, violations, selection, onOverview, area, onSelect }: Props) {
+function PickPlacement({picker}:{picker:Picker|null}) {
+  const {viewer} = useCesium();
+  useEffect(()=>{
+    if (!viewer || !picker) return;
+    const {scene,camera} = viewer;
+    const handler = new ScreenSpaceEventHandler(scene.canvas);
+    handler.setInputAction(({position:pixel}:{position:Cartesian2})=>{
+      const ray = camera.getPickRay(pixel);
+      const point = ray && scene.globe.pick(ray,scene);
+      const picked = point ?? camera.pickEllipsoid(pixel,scene.globe.ellipsoid);
+      if (!picked) return;
+      const ll = Cartographic.fromCartesian(picked);
+      picker([CesiumMath.toDegrees(ll.longitude), CesiumMath.toDegrees(ll.latitude)]);
+    },ScreenSpaceEventType.LEFT_CLICK);
+    return ()=>{handler.destroy();};
+  },[viewer,picker]);
+  return null;
+}
+
+function Scene({ id, drawing, violations, selection, onOverview, area, onSelect, picker, anchor, bridge }: Props) {
   const [is3D, set3D] = useState(false);
+  const [bridgeUrl,setBridgeUrl] = useState("");
+  const [bridgeMessage,setBridgeMessage] = useState("");
+  const bridgeOrigin = useMemo(()=>bridge ? Cartesian3.fromDegrees(bridge.lon,bridge.lat,bridge.height) : null,[bridge]);
+  const bridgeMatrix = useMemo(()=>bridgeOrigin ? Transforms.eastNorthUpToFixedFrame(bridgeOrigin) : undefined,[bridgeOrigin]);
+  const bridgeFocus = useMemo(()=>bridgeOrigin?[bridgeOrigin]:null,[bridgeOrigin]);
+  const [focusBridge,setFocusBridge] = useState(false);
+  useEffect(()=>{
+    if (!bridge) {setBridgeUrl("");setBridgeMessage("");setFocusBridge(false);return;}
+    const url = URL.createObjectURL(bridge.blob);
+    setBridgeUrl(url);setBridgeMessage("Đang hiển thị cầu 3D…");set3D(true);setFocusBridge(true);setFocusSite(false);
+    return ()=>URL.revokeObjectURL(url);
+  },[bridge]);
   const [siteLayers,setSiteLayers] = useState<SiteLayerState>({buildings:false,metro:false});
   const [focusSite,setFocusSite] = useState(false);
   const [mapWarning, setMapWarning] = useState("");
@@ -168,8 +203,15 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect 
       selectionIndicator={false} infoBox={false}>
       <Background onWarning={setMapWarning} />
       <DemoSiteLayers {...siteLayers} />
-      <Camera points={focusSite ? demoLayerBounds : selected?.line ?? points} is3D={is3D} selection={selection} />
+      <Camera points={(focusBridge ? bridgeFocus : null) ?? (focusSite ? demoLayerBounds : null) ?? selected?.line ?? points} is3D={is3D} selection={selection} />
+      <PickPlacement picker={picker}/>
       <Boundary area={area}/>
+      {anchor && <Entity position={Cartesian3.fromDegrees(...anchor)}
+        point={{pixelSize:12,color:Color.YELLOW,disableDepthTestDistance:Infinity}} />}
+      {bridge && bridgeUrl && bridgeMatrix && <Model key={bridgeUrl} url={bridgeUrl} modelMatrix={bridgeMatrix}
+        upAxis={Axis.Z} forwardAxis={Axis.X} show={is3D}
+        onReady={()=>setBridgeMessage("Đã hiển thị cầu 3D.")}
+        onError={()=>setBridgeMessage("Không hiển thị được mô hình cầu 3D.")} />}
       <Route drawing={drawing} points={points} />
       {/* GLB của pipeline đã theo Đông, Bắc, cao độ. Giữ nguyên trục trong hệ ENU. */}
       {corridor && <Model url={corridor.url} modelMatrix={corridor.matrix} show={is3D}
@@ -178,7 +220,7 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect 
       {segments.map(({ v, line }) => {
         const active = v.id === selection.id;
         const color = active ? darkRed : red;
-        return <Entity key={v.id} onClick={()=>{setFocusSite(false);onSelect(v.id);}} position={line[Math.floor(line.length / 2)]}
+        return <Entity key={v.id} onClick={()=>{if (!picker) {setFocusBridge(false); setFocusSite(false); onSelect(v.id);}}} position={line[Math.floor(line.length / 2)]}
           polyline={{ positions: line, material: color, width: active ? 10 : 5,
             clampToGround: !is3D, depthFailMaterial: color, zIndex: is3D ? undefined : active ? 2 : 1 }}
           ellipse={active?{semiMajorAxis:16,semiMinorAxis:16,material:Color.RED.withAlpha(.15),
@@ -190,13 +232,17 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect 
     </Viewer>
     <div className="drawing-controls">
       <button className="p" data-testid="mode-toggle" onClick={() => set3D(!is3D)}>{is3D ? "2D" : "3D"}</button>
-      <button className="s" onClick={()=>{setFocusSite(false);onOverview();}}>Toàn tuyến</button>
+      <button className="s" onClick={()=>{setFocusBridge(false); setFocusSite(false); onOverview();}}>Toàn tuyến</button>
       <DemoSiteControls state={siteLayers} onChange={next=>{
         setSiteLayers(next);setFocusSite(next.buildings||next.metro);
+        if(next.buildings||next.metro)setFocusBridge(false);
         if(next.buildings&&!siteLayers.buildings)set3D(true);
       }} />
     </div>
     <div className="drawing-map-status" role="status">
+      {picker && <span className="msg info">Đang chọn điểm đặt trên bản đồ.</span>}
+      {is3D && bridge && bridgeMessage && <span className="msg info">{bridgeMessage}</span>}
+      {is3D && bridge?.warnings && <span className="msg warning">{bridge.warnings}</span>}
       {mapWarning && <span className="msg warning">{mapWarning}</span>}
       {is3D && (modelWarning ? <span className="msg warning">{modelWarning}</span>
         : !modelReady && <span className="msg info">Đang tải thân đường 3D…</span>)}
