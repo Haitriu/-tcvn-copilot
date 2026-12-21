@@ -1,0 +1,19 @@
+{
+  "fixture_version": 1,
+  "frame": {
+    "origin_lonlat": [105.82, 21.004],
+    "origin_east_north_m": [585050.8431112224, 2323614.1756580765],
+    "horizontal_crs": "EPSG:5897",
+    "axis_order": ["east", "north", "up"],
+    "length_unit": "m",
+    "height_reference": "synthetic_datum",
+    "glb_origin_z_m": 6
+  },
+  "bridge_part_id": "HN01-DEMO-BRIDGE/deck",
+  "cases": [
+    {"id": "hn01-01", "obstruction": {"id": "obstruction-01", "min": [8, -1, 4], "max": [10, 1, 5.5]}},
+    {"id": "hn01-02", "obstruction": {"id": "obstruction-02", "min": [8, -1, 2], "max": [10, 1, 3]}},
+    {"id": "hn01-03", "obstruction": {"id": "obstruction-03", "min": [8, 4, 4], "max": [10, 6, 5.5]}},
+    {"id": "hn01-04", "obstruction": {"id": "obstruction-04", "min": [8, -1, null], "max": [10, 1, null]}}
+  ]
+}

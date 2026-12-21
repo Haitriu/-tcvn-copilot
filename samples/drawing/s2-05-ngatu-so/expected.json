@@ -1,0 +1,13 @@
+{
+  "inputs_sha256": {
+    "bridge.infra.json": "1cfd48d3b0117f42118f98d0a755eac69db09d358d798ac0341e1a514cae24f5",
+    "cases.json": "ca676385cfe4b48d0eed9ef4e4fb50e753dffd5b697e073e593095dc49647fd2"
+  },
+  "bridge_bounds_m": {"min": [0, -3, 5], "max": [20, 3, 6]},
+  "expected_by_case": {
+    "hn01-01": {"pair": ["HN01-DEMO-BRIDGE/deck", "obstruction-01"], "geometric_result": "intersects", "plan_overlap_m2": 4, "vertical_overlap_m": 0.5, "overlap_m3": 2, "vertical_gap_m": 0},
+    "hn01-02": {"pair": ["HN01-DEMO-BRIDGE/deck", "obstruction-02"], "geometric_result": "no_intersection", "plan_overlap_m2": 4, "vertical_overlap_m": 0, "overlap_m3": 0, "vertical_gap_m": 2},
+    "hn01-03": {"pair": ["HN01-DEMO-BRIDGE/deck", "obstruction-03"], "geometric_result": "no_intersection", "plan_overlap_m2": 0, "vertical_overlap_m": null, "overlap_m3": 0, "vertical_gap_m": null},
+    "hn01-04": {"pair": ["HN01-DEMO-BRIDGE/deck", "obstruction-04"], "geometric_result": "insufficient_data", "plan_overlap_m2": 4, "vertical_overlap_m": null, "overlap_m3": null, "vertical_gap_m": null}
+  }
+}
