@@ -1,5 +1,17 @@
 import { download, get, postForm, postJson, request, requestResponse } from "../api";
 
+export type RuleMode = "demo" | "verified";
+export interface Coverage {
+  mode: RuleMode;
+  conclusion: "no_basis" | "partial" | "complete";
+  outcomes: {
+    rule_id:string;
+    status:"pass"|"fail"|"not_applicable"|"insufficient_data"|"error";
+    reason:string;
+    findings:number;
+  }[];
+}
+
 export type Position = [number, number, number?];
 type Line = { type: "LineString"; coordinates: Position[] };
 type Measurement = { value: number; unit: string };
@@ -59,10 +71,10 @@ export function uploadFile(id: string, file: File) {
   return postForm<{ filename: string; warnings: string[] }>(`${root}/${id}/files`, data);
 }
 
-export async function processProject(id: string, signal: AbortSignal, onStatus: (text: string) => void) {
+export async function processProject(id: string, signal: AbortSignal, onStatus: (text: string) => void, mode: RuleMode = "demo") {
   const base = `${root}/${id}`;
   const result = await request<{ status: "queued" | "completed"; job_id: number | null; warning: string }>(
-    base + "/process", { method: "POST", signal },
+    base + "/process?mode=" + mode, { method: "POST", signal },
   );
   if (result.status === "queued") {
     while (true) {
@@ -84,11 +96,15 @@ export async function processProject(id: string, signal: AbortSignal, onStatus: 
 
 export async function loadProject(id:string,signal:AbortSignal) {
   const base=root+"/"+id;
-  const [drawing, violations] = await Promise.all([
+  const [drawing, violations, coverage] = await Promise.all([
     request<Drawing>(base + "/model", { signal }),
     request<Violation[]>(base + "/violations", { signal }),
+    request<Coverage>(base + "/coverage", { signal }).catch(error => {
+      if (signal.aborted) throw error;
+      return null;
+    }),
   ]);
-  return { drawing, violations, warning:"Kết quả đã lưu · Cần kiểm tra hiệu lực và đối chiếu ngưỡng." };
+  return { drawing, violations, coverage, warning:"Kết quả đã lưu · Cần kiểm tra hiệu lực và đối chiếu ngưỡng." };
 }
 
 export async function fetchCorridor(id: string, signal: AbortSignal) {

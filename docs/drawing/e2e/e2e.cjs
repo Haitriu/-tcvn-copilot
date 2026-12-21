@@ -74,6 +74,17 @@ const step = (n, ok, msg) => { log.push(`${ok ? 'PASS' : 'FAIL'} ${n}: ${msg}`);
     const out = path.join(E, 'report.xlsx'); await dl.saveAs(out);
     const size = fs.statSync(out).size, magic = fs.readFileSync(out).subarray(0, 2).toString();
     step(7, size > 1000 && magic === 'PK', `Xuất phiếu → ${dl.suggestedFilename()} ${size} byte`);
+    if (!DXF) {
+      await page.getByLabel('Chế độ kiểm tra').selectOption('verified', {timeout:7000});
+      const request = page.waitForRequest(req => req.method() === 'POST' && new URL(req.url()).searchParams.get('mode') === 'verified');
+      await page.getByTestId('drawing-process').click();
+      await request;
+      await page.getByTestId('drawing-coverage').getByText('Chỉ luật đã xác minh', {exact:true}).waitFor();
+      const summary = await page.getByTestId('drawing-coverage').innerText();
+      step(8, summary.includes('Chưa đủ căn cứ kết luận') && !summary.includes('đạt toàn tuyến'),
+        'chạy chế độ đã xác minh: không có luật đủ căn cứ, không kết luận toàn tuyến');
+    }
+
   } catch (e) { step('lỗi', false, e.message.split('\n')[0]); await shot('loi').catch(() => {}); }
   const canvas = await page.locator('[data-testid=drawing-viewer] canvas').count().catch(() => 0);
   log.push(`canvas Cesium: ${canvas}; lỗi console: ${errors.length}`); errors.slice(0, 8).forEach(x => log.push('  ' + x));
