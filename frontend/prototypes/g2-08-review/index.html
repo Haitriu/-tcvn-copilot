@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diễn tập xác nhận trường | TCVN-Copilot</title>
+<style>
+* { box-sizing: border-box }
+body { font: 1rem/1.55 system-ui, sans-serif; color: #14243b; background: #eef3f8; margin: 0 }
+main { max-width: 72rem; margin: auto; padding: clamp(1rem, 4vw, 2.5rem) }
+h1 { line-height: 1.15; margin: .3em 0 }
+h2, h3 { margin-top: 0 }
+.grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem }
+section { background: #fff; border: 1px solid #c0ccda; border-radius: .75rem; padding: 1rem }
+ul { list-style: none; padding: 0 }
+li { display: flex; align-items: center; gap: .6rem; margin: .65rem 0 }
+li button { text-align: left; flex: 1; min-width: 0 }
+button { font: inherit; padding: .45em .65em; border: 1px solid #839ab0; color: #14243b; border-radius: .4rem; background: #f7fafc }
+button[aria-current="true"] { background: #dcecff; border-color: #27588c }
+button:not(:disabled) { cursor: pointer }
+button:disabled { opacity: .65 }
+:focus-visible { outline: 3px solid #965107; outline-offset: 3px }
+.badge { color: #36516e; font-weight: 650 }
+figure { margin: .7rem 0 }
+figure img { display: block; width: 100%; max-width: 32rem; height: auto; border: 1px solid #8194aa }
+figcaption { margin-top: .25rem }
+@media (max-width: 680px) { .grid { grid-template-columns: minmax(0, 1fr) } }
+</style>
+</head>
+<body>
+<main>
+<p class="badge">TCVN-Copilot · Mẫu ngoại tuyến</p>
+<h1>Diễn tập xác nhận trường</h1>
+<p><strong>Chỉ dùng dữ liệu giả.</strong> Thao tác không được lưu và không tạo kết luận kỹ thuật.</p>
+<div class="grid">
+<section aria-labelledby="list-title">
+<h2 id="list-title">Trường cần đối chiếu</h2>
+<p>Mở trường để xem nguồn. Khi đang ở nút tên trường, dùng ↑ hoặc ↓ để chuyển trường. Chỉ chọn các mục đã đối chiếu.</p>
+<ul id="fields"></ul>
+<button type="button" id="bulk" disabled>Xác nhận mô phỏng mục đã chọn</button>
+<p role="status" id="progress">Đã xác nhận mô phỏng: 0/4.</p>
+</section>
+<section aria-labelledby="source-title">
+<h2 id="source-title">Giá trị và ảnh nguồn</h2>
+<div id="details" aria-live="polite"><p>Chọn tên một trường để xem dữ liệu.</p></div>
+</section>
+</div>
+</main>
+<script>
+'use strict';
+const fields = [
+  {name: 'Cao độ điểm A', values: [{page: 1, value: '12,40 m', region: 'Mặt cắt, ô A1'}]},
+  {name: 'Chiều dài đoạn A', values: [{page: 2, value: '24,80 m', region: 'Bình đồ, ô C2'}]},
+  {name: 'Độ dốc đoạn B', values: [
+    {page: 3, value: '1,2 %', region: 'Trắc dọc, ô B3'},
+    {page: 4, value: '0,8 %', region: 'Bảng thống kê, ô B3'}
+  ]},
+  {name: 'Bề rộng đoạn B', values: []}
+];
+const opened = new Set();
+const confirmed = new Set();
+const rows = [];
+const list = document.querySelector('#fields');
+const detail = document.querySelector('#details');
+const bulk = document.querySelector('#bulk');
+const progress = document.querySelector('#progress');
+
+function textElement(tag, text) {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  return element;
+}
+
+function isEligible(index) {
+  return opened.has(index) && fields[index].values.length === 1 && !confirmed.has(index);
+}
+
+function updateControls() {
+  rows.forEach(({checkbox, state}, index) => {
+    checkbox.disabled = !isEligible(index);
+    if (checkbox.disabled) checkbox.checked = false;
+    const count = fields[index].values.length;
+    state.textContent = confirmed.has(index) ? 'Đã xác nhận mô phỏng'
+      : count === 0 ? 'Thiếu nguồn'
+      : count > 1 ? 'Mâu thuẫn'
+      : opened.has(index) ? 'Có thể chọn' : 'Chưa mở';
+  });
+  bulk.disabled = !rows.some(({checkbox}, index) => checkbox.checked && isEligible(index));
+}
+
+function renderExcerpt(source) {
+  // All values are fixed synthetic literals above; no file, URL, or user input enters this image.
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="460" height="120" viewBox="0 0 460 120">'
+    + '<rect width="460" height="120" fill="#eff4f9"/><rect x="12" y="12" width="436" height="96" fill="white" stroke="#57738d"/>'
+    + '<text x="28" y="42" fill="#14243b" font-family="sans-serif" font-size="16">TRANG GIẢ ' + source.page + '</text>'
+    + '<text x="28" y="82" fill="#14243b" font-family="sans-serif" font-size="24">' + source.value + '</text></svg>';
+  const figure = document.createElement('figure');
+  const image = document.createElement('img');
+  image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  image.alt = 'Trích đoạn nguồn giả trang ' + source.page;
+  figure.append(image, textElement('figcaption', 'Trang ' + source.page + ' · ' + source.region + ': ' + source.value));
+  return figure;
+}
+
+function openField(index) {
+  const field = fields[index];
+  opened.add(index);
+  rows.forEach(({button}, i) => button.setAttribute('aria-current', String(i === index)));
+  detail.replaceChildren(textElement('h3', field.name));
+  if (field.values.length === 0) detail.append(textElement('p', 'Không có đoạn nguồn. Giữ nguyên mục này để đối chiếu sau.'));
+  if (field.values.length > 1) detail.append(textElement('p', 'Có hai giá trị khác nhau. Không tự chọn một giá trị.'));
+  for (const source of field.values) detail.append(renderExcerpt(source));
+  updateControls();
+}
+
+fields.forEach(({name}, index) => {
+  const item = document.createElement('li');
+  const button = textElement('button', name);
+  button.type = 'button';
+  button.setAttribute('aria-current', 'false');
+  button.addEventListener('click', () => openField(index));
+  button.addEventListener('keydown', event => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    event.preventDefault();
+    const next = index + (event.key === 'ArrowDown' ? 1 : -1);
+    if (!rows[next]) return;
+    openField(next);
+    rows[next].button.focus();
+  });
+  const checkbox = document.createElement('input');
+  checkbox.type = 'checkbox';
+  checkbox.setAttribute('aria-label', 'Chọn ' + name);
+  checkbox.addEventListener('change', updateControls);
+  const state = textElement('span', '');
+  state.id = 'field-state-' + index;
+  button.setAttribute('aria-describedby', state.id);
+  checkbox.setAttribute('aria-describedby', state.id);
+  rows.push({button, checkbox, state});
+  item.append(checkbox, button, state);
+  list.append(item);
+});
+bulk.addEventListener('click', () => {
+  rows.forEach(({checkbox}, index) => {
+    if (checkbox.checked && isEligible(index)) confirmed.add(index);
+  });
+  updateControls();
+  progress.textContent = 'Đã xác nhận mô phỏng: ' + confirmed.size + '/' + fields.length + '.';
+  progress.tabIndex = -1;
+  progress.focus();
+});
+updateControls();
+</script>
+</body>
+</html>
