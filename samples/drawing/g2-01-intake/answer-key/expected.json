@@ -1,0 +1,43 @@
+[
+  {
+    "dossier_id": "g201-a",
+    "revision": "r1",
+    "field": "lane_width",
+    "scope": {
+      "start_line": 1,
+      "end_line": 3
+    },
+    "state": "absent",
+    "selected_value": null,
+    "evidence": [],
+    "author_role": "Dot / diễn tập, chưa có kỹ sư xác nhận",
+    "authored_on": "2026-12-19"
+  },
+  {
+    "dossier_id": "g201-b",
+    "revision": "r1",
+    "field": "lane_width",
+    "scope": {
+      "start_line": 1,
+      "end_line": 5
+    },
+    "state": "ambiguous",
+    "selected_value": null,
+    "evidence": [
+      {
+        "line": 3,
+        "quote": "Bề rộng làn trong hồ sơ: 3,12 m",
+        "value": "3.12",
+        "unit": "m"
+      },
+      {
+        "line": 5,
+        "quote": "Bề rộng làn trong hồ sơ: 3,37 m",
+        "value": "3.37",
+        "unit": "m"
+      }
+    ],
+    "author_role": "Dot / diễn tập, chưa có kỹ sư xác nhận",
+    "authored_on": "2026-12-19"
+  }
+]
