@@ -1,0 +1,5 @@
+network_revision,interval_start,entry,exit,vehicle_class,count
+synthetic-junction-r1,2099-01-12T16:00:00+07:00,arm_a,arm_b,motorcycle,20
+synthetic-junction-r1,2099-01-05T16:15:00+07:00,arm_a,arm_c,car,3
+synthetic-junction-r1,2099-01-05T16:00:00+07:00,arm_a,arm_b,car,0
+synthetic-junction-r1,2099-01-05T16:00:00+07:00,arm_a,arm_b,motorcycle,12

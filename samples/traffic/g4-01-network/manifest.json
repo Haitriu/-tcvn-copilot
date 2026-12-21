@@ -1,0 +1,14 @@
+{
+  "synthetic": true,
+  "network_revision": "synthetic-junction-r1",
+  "source": "Dot / mô hình nút giả tự tạo",
+  "license": "CC0-1.0",
+  "survey_date": null,
+  "traffic_engineer_review": null,
+  "signals": null,
+  "files_sha256": {
+    "junction.con.xml": "e18b2595163e6f17e4f5d22dae754b6df43fb6cefc95c1470c10100f486a2adf",
+    "junction.edg.xml": "70ce984b3e63c5a4d5da02d80415a114982e841d66b0c364156646b4d5822067",
+    "junction.nod.xml": "472816c2c5c77865bb57e5163b851a036748f612a103b083bdea04b234c87dcb"
+  }
+}
