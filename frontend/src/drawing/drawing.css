@@ -48,3 +48,7 @@
 
 .recent-projects { display: grid; gap: .55rem; padding-left: 1.15rem; }
 .recent-projects li > * { margin-inline-end: .8rem; }
+
+.site-demo-controls { color: white; background: #26394d; border-radius: 6px; padding: 6px 8px; max-width: min(280px, 45vw); }
+.site-demo-controls summary { cursor: pointer; }
+.site-demo-controls label, .site-demo-controls small { display: block; margin: 4px 0; }
