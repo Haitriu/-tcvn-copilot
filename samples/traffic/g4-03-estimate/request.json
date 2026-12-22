@@ -1,0 +1,196 @@
+{
+  "note": "Mẫu G4-03A: mọi trị số (dòng bão hòa, thời gian tổn thất, giới hạn chu kỳ, PHF, năng lực, α, β, lưu lượng) là giả định minh họa, chưa hiệu chỉnh; không phải Láng – Nguyễn Trãi hay Ngã Tư Sở.",
+  "network": {
+    "revision": "synthetic-junction-r1",
+    "nodes": [
+      {
+        "id": "center",
+        "x": 0,
+        "y": 0
+      },
+      {
+        "id": "arm_a",
+        "x": -100,
+        "y": 0
+      },
+      {
+        "id": "arm_b",
+        "x": 100,
+        "y": 0
+      },
+      {
+        "id": "arm_c",
+        "x": 0,
+        "y": -100
+      }
+    ],
+    "edges": [
+      {
+        "id": "arm_a_in",
+        "from": "arm_a",
+        "to": "center",
+        "num_lanes": 2,
+        "length_m": 100.0,
+        "free_flow_speed_mps": 8.0,
+        "capacity_veh_h": 3200
+      },
+      {
+        "id": "arm_a_out",
+        "from": "center",
+        "to": "arm_a",
+        "num_lanes": 2,
+        "length_m": 100.0,
+        "free_flow_speed_mps": 8.0,
+        "capacity_veh_h": 3200
+      },
+      {
+        "id": "arm_b_in",
+        "from": "arm_b",
+        "to": "center",
+        "num_lanes": 1,
+        "length_m": 100.0,
+        "free_flow_speed_mps": 8.0,
+        "capacity_veh_h": 1700
+      },
+      {
+        "id": "arm_b_out",
+        "from": "center",
+        "to": "arm_b",
+        "num_lanes": 1,
+        "length_m": 100.0,
+        "free_flow_speed_mps": 8.0,
+        "capacity_veh_h": 1700
+      },
+      {
+        "id": "arm_c_in",
+        "from": "arm_c",
+        "to": "center",
+        "num_lanes": 1,
+        "length_m": 100.0,
+        "free_flow_speed_mps": 8.0,
+        "capacity_veh_h": 1700
+      },
+      {
+        "id": "arm_c_out",
+        "from": "center",
+        "to": "arm_c",
+        "num_lanes": 1,
+        "length_m": 100.0,
+        "free_flow_speed_mps": 8.0,
+        "capacity_veh_h": 1700
+      }
+    ],
+    "connections": [
+      {
+        "from": "arm_a_in",
+        "to": "arm_b_out",
+        "saturation_flow_veh_h": 3200
+      },
+      {
+        "from": "arm_a_in",
+        "to": "arm_c_out",
+        "saturation_flow_veh_h": 1600
+      },
+      {
+        "from": "arm_b_in",
+        "to": "arm_a_out",
+        "saturation_flow_veh_h": 1700
+      },
+      {
+        "from": "arm_b_in",
+        "to": "arm_c_out",
+        "saturation_flow_veh_h": 1500
+      },
+      {
+        "from": "arm_c_in",
+        "to": "arm_a_out",
+        "saturation_flow_veh_h": 1600
+      }
+    ],
+    "junctions": [
+      {
+        "id": "center",
+        "control": "signal",
+        "signal": {
+          "phases": [
+            {
+              "id": "p1_thang_ab",
+              "connections": [
+                "arm_a_in->arm_b_out",
+                "arm_b_in->arm_a_out",
+                "arm_b_in->arm_c_out"
+              ]
+            },
+            {
+              "id": "p2_re_a_c",
+              "connections": [
+                "arm_a_in->arm_c_out"
+              ]
+            },
+            {
+              "id": "p3_nhanh_c",
+              "connections": [
+                "arm_c_in->arm_a_out"
+              ]
+            }
+          ],
+          "lost_time_per_phase_s": 4,
+          "min_cycle_s": 30,
+          "max_cycle_s": 120
+        }
+      }
+    ]
+  },
+  "demand": {
+    "peak_hour_factor": 0.9,
+    "analysis_period_h": 1,
+    "volumes": [
+      {
+        "entry": "arm_a",
+        "exit": "arm_b",
+        "volume_veh_h": 900
+      },
+      {
+        "entry": "arm_a",
+        "exit": "arm_c",
+        "volume_veh_h": 300
+      },
+      {
+        "entry": "arm_b",
+        "exit": "arm_a",
+        "volume_veh_h": 500
+      },
+      {
+        "entry": "arm_b",
+        "exit": "arm_c",
+        "volume_veh_h": 200
+      },
+      {
+        "entry": "arm_c",
+        "exit": "arm_a",
+        "volume_veh_h": 300
+      }
+    ]
+  },
+  "parameters": {
+    "bpr_alpha": 0.15,
+    "bpr_beta": 4
+  },
+  "assignment": {
+    "method": "fixed"
+  },
+  "project": {
+    "name": "Cầu vượt rẽ A → C (giả)",
+    "operations": [
+      {
+        "op": "grade_separate",
+        "connection": "arm_a_in->arm_c_out",
+        "bridge": {
+          "length_m": 300,
+          "free_flow_speed_mps": 11,
+          "capacity_veh_h": 1800
+        }
+      }
+    ]
+  }
+}
