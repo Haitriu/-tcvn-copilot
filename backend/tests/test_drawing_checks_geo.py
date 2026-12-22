@@ -2,7 +2,7 @@ import json
 
 import pytest
 import shapely
-from app.drawing.checks import GeoContext, run_checks
+from app.drawing.checks import GeoContext, evaluate, run_checks
 from app.drawing.corridor import build_corridor
 from app.drawing.geo import DEM, FakeDEM
 from app.drawing.parsers.landxml import parse_landxml
@@ -40,8 +40,11 @@ def test_geo_samples(name: str) -> None:
 
 def test_missing_layers_and_wrong_zone() -> None:
     model = parse_landxml(DEFAULT_DIR / "tuyen_sach.xml")
-    assert not run_checks(model, GEO, allow_unverified=True, geo_context=GeoContext())
-    assert all(any(r.id in w for w in model.source.warnings) for r in GEO)
+    result = evaluate(model, GEO, geo_context=GeoContext())
+    assert not result.violations
+    assert all(any(r.id in w for w in model.source.warnings) for r in GEO if r.id != "G-ROW")
+    # Không có ranh giới thì chưa kiểm được, không được ghi là không thấy vi phạm.
+    assert {o.rule_id: o.status for o in result.outcomes}["G-ROW"] == "insufficient_data"
     model.project.crs = "EPSG:32650"
     (issue,) = run_checks(model, GEO, allow_unverified=True, geo_context=GeoContext())
     assert issue.rule_id == "G-CRS"

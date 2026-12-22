@@ -15,8 +15,8 @@ def format_station(station: float) -> str:
 
 
 _STATUS = {
-    "pass": "Đạt",
-    "fail": "Không đạt",
+    "pass": "Không thấy vi phạm",
+    "fail": "Có phát hiện",
     "not_applicable": "Không áp dụng",
     "insufficient_data": "Thiếu dữ liệu",
     "error": "Lỗi xử lý",

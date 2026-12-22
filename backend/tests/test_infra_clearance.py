@@ -12,7 +12,7 @@ import trimesh
 from app.infra.bridge import build_bridge
 from app.infra.clearance import Obstruction, bridge_parts, check, check_all
 from app.infra.models import InfraModel
-from shapely.geometry import Polygon
+from shapely.geometry import Polygon, box
 
 FIXTURE = Path(__file__).resolve().parents[2] / "samples/drawing/s2-05-ngatu-so"
 
@@ -148,3 +148,9 @@ def test_height_ranges_overlap_without_contact():
     assert found.vertical_overlap_m > 0
     assert found.geometric_result == "no_intersection" and found.overlap_m3 == 0
     assert any("không giao" in n for n in found.notes)
+
+
+def test_heavy_check_stops_at_the_deadline():
+    mesh = trimesh.creation.box((10, 10, 2))
+    with pytest.raises(ValueError, match="quá nặng"):
+        check("C1/deck", mesh, Obstruction("v", box(-1, -1, 1, 1), 0, 1), deadline=0.0)

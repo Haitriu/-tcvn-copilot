@@ -16,9 +16,17 @@ PLACEMENT = "placement.json"
 DECLARED = "declared.json"
 
 
-def save_design(store: Storage, key: str, infra: InfraModel) -> str:
+def save_design(
+    store: Storage, key: str, infra: InfraModel, *,
+    record: BridgeRecord | None = None, placement: tuple[bytes, InfraModel] | None = None,
+) -> str:
+    """Ghi đủ mọi tệp của bản mới rồi mới đổi bản hiện hành, để hai người lưu cùng lúc không trộn vào nhau."""
     revision = uuid4().hex
     store.write(f"{key}/infra/{revision}/{DESIGN}", infra.model_dump_json().encode())
+    if record is not None:
+        store.write(f"{key}/infra/{revision}/{DECLARED}", record.model_dump_json().encode())
+    if placement is not None:
+        save_placement(store, key, revision, *placement)
     store.write(f"{key}/infra/current", revision.encode())
     return revision
 
@@ -27,9 +35,9 @@ def current(store: Storage, key: str) -> str:
     return store.read(f"{key}/infra/current").decode()
 
 
-def load(store: Storage, key: str, *, placed: bool = False) -> InfraModel:
+def load(store: Storage, key: str, *, placed: bool = False, revision: str | None = None) -> InfraModel:
     """Bản đã đặt nếu `placed` và đã có, ngược lại bản thiết kế. Thiếu bản thiết kế thì FileNotFoundError."""
-    revision = current(store, key)
+    revision = revision or current(store, key)
     if placed:
         try:
             return InfraModel.model_validate_json(store.read(f"{key}/infra/{revision}/{PLACED}"))
@@ -46,15 +54,9 @@ def has_placement(store: Storage, key: str) -> bool:
     return True
 
 
-def save_placement(store: Storage, key: str, placement_json: bytes, placed: InfraModel) -> None:
-    revision = current(store, key)
+def save_placement(store: Storage, key: str, revision: str, placement_json: bytes, placed: InfraModel) -> None:
     store.write(f"{key}/infra/{revision}/{PLACEMENT}", placement_json)
     store.write(f"{key}/infra/{revision}/{PLACED}", placed.model_dump_json().encode())
-
-
-def save_declaration(store: Storage, key: str, record: BridgeRecord) -> None:
-    """Ghi bản khai báo biểu mẫu cạnh bản thiết kế hiện hành."""
-    store.write(f"{key}/infra/{current(store, key)}/{DECLARED}", record.model_dump_json().encode())
 
 
 def declaration(store: Storage, key: str) -> BridgeRecord | None:

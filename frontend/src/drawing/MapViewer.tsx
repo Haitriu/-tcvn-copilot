@@ -262,6 +262,7 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
   const { model } = drawing;
 
   useEffect(() => {
+    setCorridor(undefined); setModelReady(false); setModelWarning("");
     if (model.alignment.vertical.length < 2 || !model.typical_sections.length) {
       setModelWarning("Thiếu trắc dọc hoặc mặt cắt ngang để dựng thân đường 3D.");
       return;

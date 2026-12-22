@@ -5,7 +5,7 @@ const modeLabel: Record<RuleMode,string> = {
   verified: "Chỉ luật đã xác minh",
 };
 const statusLabel = {
-  pass: "Đạt", fail: "Không đạt", not_applicable: "Không áp dụng",
+  pass: "Không thấy vi phạm", fail: "Có phát hiện", not_applicable: "Không áp dụng",
   insufficient_data: "Thiếu dữ liệu", error: "Lỗi",
 };
 const conclusionLabel = {

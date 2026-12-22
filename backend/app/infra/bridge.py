@@ -37,6 +37,10 @@ _COLORS = {
 _TOLERANCE = 0.01
 
 
+#: Chặn mô hình quá lớn làm treo máy chủ, không phải giới hạn kỹ thuật (m).
+MAX_LENGTH = 50_000.0
+
+
 class BridgeBuildError(ValueError):
     """Thiếu hoặc mâu thuẫn dữ liệu, không dựng được cầu."""
 
@@ -117,7 +121,7 @@ def _extrude(top: list[Point], bottom: list[Point]) -> trimesh.Trimesh:
     faces = [(0, 1, 2), (0, 2, 3), (4, 6, 5), (4, 7, 6)]
     for k in range(4):
         a, b = k, (k + 1) % 4
-        faces += [(a, b, b + 4), (a, b + 4, a + 4)]
+        faces += [(b, a, a + 4), (b, a + 4, b + 4)]  # cạnh chung ngược chiều với hai đáy
     mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
     if mesh.volume < 0:
         mesh.invert()
@@ -197,6 +201,8 @@ def bridge_meshes(infra: InfraModel, bridge_id: str, *, ground: Ground = None, s
     warnings: list[str] = []
 
     total = sum(s.length for s in bridge.spans)
+    if total > MAX_LENGTH:
+        raise BridgeBuildError(f"Cầu dài {total:g} m, vượt giới hạn {MAX_LENGTH:g} m của bộ dựng.")
     if not bridge.spans:
         raise BridgeBuildError("Cầu chưa có nhịp nào.")
     if abs(total - (bridge.sta_to - bridge.sta_from)) > _TOLERANCE:
