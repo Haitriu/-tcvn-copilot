@@ -1,26 +1,33 @@
 """Đọc tim tuyến DXF trong mặt phẳng XY, đơn vị mét."""
 
+from cmath import exp
 from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass
 from io import BytesIO
 from itertools import pairwise
-from math import atan, ceil, degrees, floor, isfinite, radians, remainder, sin, sqrt, tau
+from math import atan, ceil, degrees, dist, floor, isfinite, radians, remainder, sin, sqrt, tau
 from pathlib import Path
 from typing import BinaryIO, TextIO
 
 import ezdxf
+import numpy as np
 from app.drawing.geo import in_vietnam, to_wgs84
 from app.drawing.models import Alignment, Arc, Horizontal, Line, Project, RoadModel, Source, Spiral
 from ezdxf import recover
 from ezdxf.entities import Arc as DxfArc
+from ezdxf.entities import DXFEntity, LWPolyline, Polyline
 from ezdxf.entities import Line as DxfLine
-from ezdxf.entities import LWPolyline, Polyline
 from ezdxf.math import Vec2
 from pydantic import BaseModel
 from pyproj.exceptions import ProjError
+from scipy.spatial import cKDTree
 
 _TOL = 0.01
+# Tham số hình học của bộ đọc, giả định minh họa, chưa duyệt. Không phải ngưỡng tiêu chuẩn.
+_SPIRAL_TOL = 0.05  # m, đường cong chuyển tiếp ước tính lệch nét quá mức này thì giữ nguyên dây cung
+_KINK_DEG = 0.1  # góc gãy nhỏ hơn thì không báo, tuyến vẫn bám nét
+_NODES, _WEIGHTS = np.polynomial.legendre.leggauss(24)
 _PLAN_ONLY = "DXF chỉ có bình đồ: chưa kiểm trắc dọc và mặt cắt"
 DEFAULT_LAYER = "TIM_TUYEN"
 _MAX_CANDIDATES = 20
@@ -43,39 +50,42 @@ class _Segment:
         return _Segment(self.end, self.start, self.length, -self.turn)
 
 
+def _entity_segments(entity: DXFEntity) -> Iterator[_Segment]:
+    if isinstance(entity, DxfLine):
+        a, b = Vec2(entity.dxf.start), Vec2(entity.dxf.end)
+        yield _Segment(a, b, a.distance(b))
+    elif isinstance(entity, DxfArc):
+        sweep = radians((entity.dxf.end_angle - entity.dxf.start_angle) % 360)
+        sign = -1 if entity.dxf.extrusion.z < 0 else 1
+        yield _Segment(
+            Vec2(entity.start_point), Vec2(entity.end_point), entity.dxf.radius * sweep, sign * sweep
+        )
+    elif isinstance(entity, (LWPolyline, Polyline)):
+        if isinstance(entity, LWPolyline):
+            points = entity.vertices_in_wcs()
+            bulges = (v[0] for v in entity.get_points("b"))
+        else:
+            if not (entity.is_2d_polyline or entity.is_3d_polyline):
+                return
+            points = entity.points_in_wcs()
+            bulges = (v.dxf.bulge for v in entity.vertices)
+        vertices = [(Vec2(p), bulge) for p, bulge in zip(points, bulges)]
+        if entity.is_closed and vertices:
+            vertices.append(vertices[0])
+        sign = -1 if entity.dxf.extrusion.z < 0 else 1
+        for (a, bulge), (b, _) in pairwise(vertices):
+            chord = a.distance(b)
+            if not chord:
+                continue
+            turn = sign * 4 * atan(bulge)
+            radius = chord * (1 + bulge**2) / (4 * abs(bulge)) if bulge else 0
+            yield _Segment(a, b, radius * abs(turn) if bulge else chord, turn)
+
+
 def _segments(doc: ezdxf.document.Drawing, layer: str) -> Iterator[_Segment]:
     for entity in doc.modelspace():
-        if entity.dxf.layer.casefold() != layer.casefold():
-            continue
-        if isinstance(entity, DxfLine):
-            a, b = Vec2(entity.dxf.start), Vec2(entity.dxf.end)
-            yield _Segment(a, b, a.distance(b))
-        elif isinstance(entity, DxfArc):
-            sweep = radians((entity.dxf.end_angle - entity.dxf.start_angle) % 360)
-            sign = -1 if entity.dxf.extrusion.z < 0 else 1
-            yield _Segment(
-                Vec2(entity.start_point), Vec2(entity.end_point), entity.dxf.radius * sweep, sign * sweep
-            )
-        elif isinstance(entity, (LWPolyline, Polyline)):
-            if isinstance(entity, LWPolyline):
-                points = entity.vertices_in_wcs()
-                bulges = (v[0] for v in entity.get_points("b"))
-            else:
-                if not (entity.is_2d_polyline or entity.is_3d_polyline):
-                    continue
-                points = entity.points_in_wcs()
-                bulges = (v.dxf.bulge for v in entity.vertices)
-            vertices = [(Vec2(p), bulge) for p, bulge in zip(points, bulges)]
-            if entity.is_closed and vertices:
-                vertices.append(vertices[0])
-            sign = -1 if entity.dxf.extrusion.z < 0 else 1
-            for (a, bulge), (b, _) in pairwise(vertices):
-                chord = a.distance(b)
-                if not chord:
-                    continue
-                turn = sign * 4 * atan(bulge)
-                radius = chord * (1 + bulge**2) / (4 * abs(bulge)) if bulge else 0
-                yield _Segment(a, b, radius * abs(turn) if bulge else chord, turn)
+        if entity.dxf.layer.casefold() == layer.casefold():
+            yield from _entity_segments(entity)
 
 
 def _chain(parts: list[_Segment]) -> list[_Segment]:
@@ -113,6 +123,18 @@ def _chain(parts: list[_Segment]) -> list[_Segment]:
     return ordered
 
 
+# Nửa số ô lân cận có thể chứa điểm trong dung sai; nửa kia được xét từ phía ô bên kia.
+_NEAR = [(u, v) for u in range(3) for v in range(-2, 3) if (u, v) > (0, 0)]
+
+
+def _touch(a: set[tuple[float, float]], b: set[tuple[float, float]]) -> bool:
+    """Có hai điểm của a và b cách nhau không quá dung sai. Ô dày dùng cây k-d để không so từng cặp."""
+    if len(a) * len(b) <= 64:
+        return any(dist(p, q) <= _TOL for p in a for q in b)
+    distance, _ = cKDTree(list(a)).query(list(b), distance_upper_bound=_TOL * 1.001)
+    return bool(distance.min() <= _TOL)
+
+
 def _groups(parts: list[_Segment]) -> list[list[_Segment]]:
     """Tách nét trên một lớp thành các cụm nối nhau, cụm dài nhất đứng trước."""
     parent = list(range(len(parts)))
@@ -123,16 +145,19 @@ def _groups(parts: list[_Segment]) -> list[list[_Segment]]:
             i = parent[i]
         return i
 
-    grid = defaultdict(list)
+    # Ô có đường chéo bằng dung sai: hai điểm cùng ô luôn nối nhau, chỉ cần một phép nối mỗi điểm.
+    size = _TOL / sqrt(2)
+    grid: dict[tuple[int, int], tuple[int, set[tuple[float, float]]]] = {}
     for i, part in enumerate(parts):
         for p in (part.start, part.end):
-            x, y = floor(p.x / _TOL), floor(p.y / _TOL)
-            for u in range(x - 1, x + 2):
-                for v in range(y - 1, y + 2):
-                    for other, q in grid.get((u, v), ()):
-                        if p.distance(q) <= _TOL:
-                            parent[root(i)] = root(other)
-            grid[x, y].append((i, p))
+            first, points = grid.setdefault((floor(p.x / size), floor(p.y / size)), (i, set()))
+            points.add((p.x, p.y))
+            parent[root(i)] = root(first)
+    for (x, y), (i, points) in grid.items():
+        for u, v in _NEAR:
+            near = grid.get((x + u, y + v))
+            if near and root(i) != root(near[0]) and _touch(points, near[1]):
+                parent[root(i)] = root(near[0])
     groups = defaultdict(list)
     for i, part in enumerate(parts):
         groups[root(i)].append(part)
@@ -172,6 +197,10 @@ class DxfPlan(BaseModel):
     warnings: list[str]
 
 
+class _TooLarge(Exception):
+    pass
+
+
 def _open(source: bytes) -> ezdxf.document.Drawing:
     doc, auditor = recover.read(BytesIO(source))
     if auditor.has_errors:
@@ -188,25 +217,57 @@ def _unit_warning(doc: ezdxf.document.Drawing) -> list[str]:
     )
 
 
+def _lonlat(project: Project, points: list[Vec2]) -> list[tuple[float, float]] | None:
+    """Kinh, vĩ độ của các điểm; None khi có điểm nằm ngoài vùng hợp lý của hệ tọa độ dự án."""
+    try:
+        line = [to_wgs84(project.crs, (p.x, p.y)) for p in points]
+    except (ValueError, ProjError):
+        return None
+    return line if all(isfinite(x) and isfinite(y) and in_vietnam(x, y) for x, y in line) else None
+
+
+def _place_warning(project: Project, points: list[Vec2]) -> list[str]:
+    """Cảnh báo khi tuyến nằm ngoài vùng hợp lý của hệ dự án, kèm nguyên nhân hay gặp nếu nhận ra. Không tự sửa."""
+    if not project.crs or _lonlat(project, points):
+        return []
+    p = points[0]
+    if _lonlat(project, [q / 1000 for q in points]):
+        hint = (
+            "Tọa độ khớp nếu chia cho 1000: bản vẽ có vẻ dùng milimét. Hãy đổi bản vẽ sang mét rồi tải lại."
+        )
+    elif _lonlat(project, [Vec2(q.y, q.x) for q in points]):
+        hint = "Tọa độ khớp nếu đổi chỗ X và Y: hãy kiểm tra thứ tự trục Đông, Bắc."
+    else:
+        hint = "Hãy kiểm tra đơn vị bản vẽ (cần mét), gốc tọa độ và hệ tọa độ dự án."
+    where = f"Tọa độ bản vẽ (X={p.x:.0f}, Y={p.y:.0f}) nằm ngoài vùng hợp lý của hệ {project.crs}"
+    return [f"{where}; chiều dài và vị trí tuyến có thể sai. {hint}"]
+
+
 def read_dxf_plan(data: bytes, project: Project) -> DxfPlan:
     """Liệt kê các nét liền trên mọi lớp để người dùng chọn tim tuyến. Không tự kết luận nét nào là tim."""
     try:
         doc = _open(data)
-        layers: dict[str, str] = {}
-        blocks = 0
+        layers: dict[str, tuple[str, list[_Segment]]] = {}
+        blocks = total = 0
         for entity in doc.modelspace():
             name = entity.dxf.layer
-            layers.setdefault(name.casefold(), name)
             blocks += entity.dxftype() == "INSERT"
-        parts = {name: list(_segments(doc, name)) for name in layers.values()}
+            segments = layers.setdefault(name.casefold(), (name, []))[1]
+            for segment in _entity_segments(entity):
+                total += 1
+                if total > _MAX_SEGMENTS:
+                    raise _TooLarge
+                segments.append(segment)
+    except _TooLarge:
+        raise ValueError(
+            f"Bản vẽ có hơn {_MAX_SEGMENTS} đoạn nét. Hãy lưu riêng lớp tim tuyến rồi tải lại."
+        ) from None
     except Exception as exc:
         raise ValueError("Không đọc được DXF, hãy kiểm tra tệp và số liệu.") from exc
     warnings = _unit_warning(doc)
-    if sum(map(len, parts.values())) > _MAX_SEGMENTS:
-        raise ValueError(f"Bản vẽ có hơn {_MAX_SEGMENTS} đoạn nét. Hãy lưu riêng lớp tim tuyến rồi tải lại.")
     found: list[tuple[float, DxfCandidate, list[_Segment]]] = []
     ready = False
-    for name, segments in parts.items():
+    for name, segments in layers.values():
         usable = [s for s in segments if isfinite(s.length) and s.length > 0]
         for n, group in enumerate(_groups(usable), start=1):
             try:
@@ -233,12 +294,9 @@ def read_dxf_plan(data: bytes, project: Project) -> DxfPlan:
             f"Bỏ qua {blocks} khối (block). Nếu tim tuyến nằm trong khối, hãy phá khối (EXPLODE) rồi lưu lại."
         )
     for _, candidate, chain in found[:_MAX_CANDIDATES]:
-        try:
-            line = [to_wgs84(project.crs, (p.x, p.y)) for p in _outline(chain)]
-        except (ValueError, ProjError):
-            continue
-        if all(isfinite(x) and isfinite(y) and in_vietnam(x, y) for x, y in line):
-            candidate.line = line
+        candidate.line = _lonlat(project, _outline(chain))
+    if found:  # nét phụ ở gốc bản vẽ là chuyện thường và đã báo ở từng dòng, chỉ xét nét dài nhất
+        warnings.extend(_place_warning(project, _outline(found[0][2])))
     return DxfPlan(
         default_layer=ready, candidates=[c for _, c, _ in found[:_MAX_CANDIDATES]], warnings=warnings
     )
@@ -267,45 +325,139 @@ def _line_run(parts: list[_Segment], i: int) -> tuple[int, float]:
     return (j, direction) if j - i >= 3 else (i + 1, 0)
 
 
+def _advance(point: complex, angle: float, k: float, rate: float, length: float) -> tuple[complex, float]:
+    """Điểm và hướng sau khi đi `length` với độ cong đầu `k` và đạo hàm `rate`, cùng cách tính với geometry."""
+    s = (_NODES + 1) * length / 2
+    step = length / 2 * np.dot(_WEIGHTS, np.exp(1j * (angle + s * (k + rate * s / 2))))
+    return point + complex(step), angle + length * (k + rate * length / 2)
+
+
+def _xy(p: Vec2) -> complex:
+    return complex(p.x, p.y)
+
+
+def _arc_offset(point: complex, angle: float, arc: _Segment) -> float:
+    """Độ lệch lớn nhất (cận trên) so với cung trên bản vẽ nếu dựng cung từ trạng thái đang có."""
+    turned = abs(remainder(arc.heading - angle, tau))
+    return abs(_xy(arc.start) - point) + turned * min(arc.length, 2 * arc.length / abs(arc.turn))
+
+
+def _spiral_offset(
+    point: complex, angle: float, k: float, rate: float, chords: list[_Segment], after: _Segment | None
+) -> float:
+    """Độ lệch lớn nhất giữa đường cong chuyển tiếp ước tính (và cung đi sau nó) với nét vẽ."""
+    offset = 0.0
+    for chord in chords:
+        point, angle = _advance(point, angle, k, rate, chord.length)
+        k += rate * chord.length
+        offset = max(offset, abs(point - _xy(chord.end)))
+    return max(offset, _arc_offset(point, angle, after)) if after else offset
+
+
 def _horizontal(parts: list[_Segment], warnings: list[str]) -> list[Horizontal]:
+    """Dựng yếu tố bình đồ bám nét vẽ trong `_TOL` (`_SPIRAL_TOL` cho đường cong chuyển tiếp ước tính).
+
+    Chỉ Line giữ gốc và hướng riêng, cung nối tiếp từ yếu tố trước. Cung không tiếp tuyến vì thế có thêm
+    một Line dài 0 m ngay trước để đặt lại gốc và hướng, thay vì bị xoay theo yếu tố trước.
+    """
     elements: list[Horizontal] = []
+    kinks: list[tuple[float, float]] = []  # góc gãy (độ), lý trình
     sta = 0.0
+    point, angle = _xy(parts[0].start), parts[0].heading
     i = 0
+
+    def line(part: _Segment, length: float) -> None:
+        nonlocal point, angle
+        bearing = (90 - degrees(part.heading)) % 360
+        elements.append(
+            Line(
+                type="line",
+                sta_start=sta,
+                length=length,
+                start=(part.start.x, part.start.y),
+                bearing_deg=bearing,
+            )
+        )
+        point, angle = _xy(part.start), part.heading
+
     while i < len(parts):
         part = parts[i]
         j, direction = (i + 1, 0) if part.turn else _line_run(parts, i)
         length = sum(p.length for p in parts[i:j])
-        bearing = (90 - degrees(part.heading)) % 360
-        start = (part.start.x, part.start.y)
-        element: Horizontal
-        if part.turn:
-            element = Arc(
-                type="arc",
-                sta_start=sta,
-                length=length,
-                radius=length / abs(part.turn),
-                dir="left" if part.turn > 0 else "right",
-            )
-        else:
-            element = Line(type="line", sta_start=sta, length=length, start=start, bearing_deg=bearing)
-            if direction:
-                arcs = [parts[k] for k in (i - 1, j) if 0 <= k < len(parts) and parts[k].turn]
-                # Hình học Spiral yêu cầu đúng một cung kề, đầu còn lại có độ cong 0.
-                if len(arcs) == 1 and arcs[0].turn * direction > 0:
-                    radius = arcs[0].length / abs(arcs[0].turn)
-                    element = Spiral(type="spiral", sta_start=sta, length=length, A=sqrt(length * radius))
-                    warnings.append(f"Lý trình {sta:g} m: ước tính đường cong chuyển tiếp từ dây cung DXF.")
-                else:
-                    warnings.append(
-                        f"Lý trình {sta:g} m: thiếu cung kề phù hợp, coi chuỗi dây cung là đoạn thẳng."
-                    )
-
+        if not direction and (kink := abs(degrees(remainder(part.heading - angle, tau)))) > _KINK_DEG:
+            kinks.append((kink, sta))
         # RoadModel chỉ lưu gốc và phương vị trên Line, kể cả khi tuyến bắt đầu bằng cung.
-        if not elements and not isinstance(element, Line):
-            elements.append(Line(type="line", sta_start=0, length=0, start=start, bearing_deg=bearing))
-        elements.append(element)
+        if not elements and (part.turn or direction):
+            line(part, 0)
+        if part.turn:
+            # Sau Spiral thì cung đã được kiểm cùng Spiral, và Spiral cần cung kề trực tiếp.
+            if not isinstance(elements[-1], Spiral) and _arc_offset(point, angle, part) > _TOL:
+                # Luật H-TANGENT chỉ nhận đoạn thẳng nằm sát hai cung; Line 0 m chen vào làm nó bỏ sót.
+                if (
+                    len(elements) > 1
+                    and isinstance(elements[-1], Line)
+                    and not isinstance(elements[-2], Line)
+                ):
+                    warnings.append(
+                        f"Lý trình {sta - elements[-1].length:.2f} đến {sta:.2f} m: đoạn chêm giữa hai cong có "
+                        "góc gãy nên luật chiều dài đoạn chêm có thể không xét. Hãy tự kiểm tra đoạn này."
+                    )
+                line(part, 0)
+            radius = length / abs(part.turn)
+            elements.append(
+                Arc(
+                    type="arc",
+                    sta_start=sta,
+                    length=length,
+                    radius=radius,
+                    dir="left" if part.turn > 0 else "right",
+                )
+            )
+            half = part.turn / 2
+            point += 2 * length / part.turn * sin(half) * exp(1j * (angle + half))
+            angle += part.turn
+        elif direction:
+            arcs = [parts[k] for k in (i - 1, j) if 0 <= k < len(parts) and parts[k].turn]
+            offset = None
+            # Hình học Spiral yêu cầu đúng một cung kề, đầu còn lại có độ cong 0.
+            if len(arcs) == 1 and arcs[0].turn * direction > 0:
+                curve = arcs[0].turn / arcs[0].length
+                before = i > 0 and bool(parts[i - 1].turn)
+                k, rate = (curve, -curve / length) if before else (0.0, curve / length)
+                offset = _spiral_offset(point, angle, k, rate, parts[i:j], None if before else arcs[0])
+            if offset is not None and offset <= _SPIRAL_TOL:
+                elements.append(
+                    Spiral(type="spiral", sta_start=sta, length=length, A=sqrt(length / abs(curve)))
+                )
+                warnings.append(f"Lý trình {sta:g} m: ước tính đường cong chuyển tiếp từ dây cung DXF.")
+                point, angle = _advance(point, angle, k, rate, length)
+            else:
+                reason = (
+                    "thiếu cung kề phù hợp"
+                    if offset is None
+                    else f"đường cong chuyển tiếp ước tính lệch nét vẽ {offset:.2f} m"
+                )
+                warnings.append(
+                    f"Lý trình {sta:g} m: {reason}, giữ nguyên {j - i} dây cung là các đoạn thẳng."
+                )
+                for chord in parts[i:j]:
+                    if (kink := abs(degrees(remainder(chord.heading - angle, tau)))) > _KINK_DEG:
+                        kinks.append((kink, sta))
+                    line(chord, chord.length)
+                    point = _xy(chord.end)
+                    sta += chord.length
+                length = 0
+        else:
+            line(part, length)
+            point = _xy(parts[j - 1].end)
         sta += length
         i = j
+    if kinks:
+        worst, at = max(kinks)
+        warnings.append(
+            f"Tim tuyến có {len(kinks)} điểm gãy góc (các yếu tố không tiếp tuyến), lớn nhất {worst:.2f}° "
+            f"tại lý trình {at:.2f} m. Tuyến tính giữ đúng nét vẽ; hãy kiểm tra lại bản vẽ tại các điểm này."
+        )
     return elements
 
 
@@ -350,10 +502,12 @@ def parse_dxf(
             road_class="cao_toc",
             terrain="dong_bang",
         )
+    chain = _chain(parts)
+    warnings.extend(_place_warning(project, _outline(chain)))
     return RoadModel(
         project=project,
         alignment=Alignment(
-            start_station=0, horizontal=_horizontal(_chain(parts), warnings), vertical=[], superelevation=[]
+            start_station=0, horizontal=_horizontal(chain, warnings), vertical=[], superelevation=[]
         ),
         typical_sections=[],
         source=Source(file=path.name if path else "tuyen.dxf", format="dxf", warnings=warnings),
