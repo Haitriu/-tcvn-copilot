@@ -4,17 +4,26 @@ Chỉ đọc đường vector (`page.get_drawings()`) và chữ có sẵn trong 
 không đoán: thiếu tỉ lệ thì không ra số mét, PDF không có gốc tọa độ dự án nên tọa độ mét chỉ là
 tọa độ cục bộ theo trang (gốc tại đầu ứng viên, trục y hướng lên mép trên trang, không phải hướng Bắc).
 
+Tệp PDF nhỏ vẫn có thể nở thành hàng triệu nét (nét lặp, Form XObject lồng nhau, luồng nén), nên việc đọc
+chạy trong tiến trình con có hạn thời gian và bộ nhớ: tệp xấu bị từ chối, máy chủ không bị treo theo.
+
 Mọi ngưỡng ở đây (dung sai khớp, dung sai nối nét, khoảng cách gán nhãn, dung sai lệch bán kính) là
 tham số hình học của bộ đọc, giả định minh họa, chưa duyệt. Không phải ngưỡng tiêu chuẩn TCVN.
 """
 
 import hashlib
 import itertools
+import json
+import logging
+import os
 import re
+import subprocess
+import sys
 import unicodedata
 from collections import defaultdict
-from dataclasses import dataclass
-from math import atan2, degrees, floor, hypot, isfinite, remainder, tau
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
+from math import atan2, degrees, dist, floor, hypot, isfinite, remainder, tau
 from typing import Literal
 
 import numpy as np
@@ -25,11 +34,24 @@ from pydantic import BaseModel
 from shapely.geometry import LineString as ShapelyLine
 from shapely.geometry import Point as ShapelyPoint
 
+try:
+    import resource
+except ImportError:  # Windows: chỉ còn hạn thời gian
+    resource = None  # type: ignore[assignment]
+
+_log = logging.getLogger(__name__)
+
 # 1 pt = 1/72 inch = 0,3527777 mm trên giấy.
 PT_TO_PAPER_M = 0.0254 / 72
 _MAX_ITEMS = 200_000
 _MAX_CANDIDATES = 5
 _MAX_CHAIN_ITEMS = 5_000  # giới hạn thời gian khớp tham lam O(n²) trên một chuỗi
+_READ_SECONDS = 10  # hạn đọc một tệp, tính cả khởi động tiến trình con
+_READ_MEMORY = 450 * 1024**2  # byte dữ liệu của tiến trình con, chưa kể chính tệp PDF
+_TOO_HEAVY = (
+    f"PDF quá nặng để đọc (quá {_READ_SECONDS} giây hoặc quá {_READ_MEMORY // 1024**2} MB bộ nhớ). "
+    "Hãy chọn đúng trang bình đồ, hoặc xuất riêng lớp tim tuyến ra PDF rồi tải lại."
+)
 
 LOCAL_FRAME_WARNING = (
     "PDF không có gốc tọa độ dự án và hướng Bắc: tọa độ mét chỉ là cục bộ theo trang "
@@ -165,29 +187,56 @@ def _merge_short(items: list[_Item], min_len: float) -> list[_Item]:
     return [it for it in out if it.kind != "l" or _length(it.points) >= min_len]
 
 
+def _each_drawing(page: pymupdf.Page, visit: Callable[[dict], None]) -> None:
+    """Như `get_drawings()` nhưng đưa từng nét một, không dựng cả danh sách trong bộ nhớ."""
+    errors: list[Exception] = []
+
+    def call(drawing: dict) -> None:
+        if not errors:
+            try:
+                visit(drawing)
+            except Exception as exc:  # noqa: BLE001 - pymupdf nuốt lỗi của callback, giữ lại để báo sau
+                errors.append(exc)
+
+    page.get_cdrawings(callback=call)
+    if errors:
+        raise errors[0]
+
+
 def _paths(page: pymupdf.Page, samples: int, min_len: float) -> list[_Path]:
     height = page.rect.height
     x0, y0 = page.rect.x0, page.rect.y0
 
-    def up(p: pymupdf.Point) -> XY:
-        return (float(p.x - x0), float(height - (p.y - y0)))
+    def up(p: XY) -> XY:
+        return (p[0] - x0, height - (p[1] - y0))
 
     result: list[_Path] = []
+    seen: set[tuple] = set()
     count = 0
-    for drawing in page.get_drawings():
+
+    def visit(drawing: dict) -> None:
+        nonlocal count
         if "s" not in (drawing.get("type") or ""):
-            continue  # chỉ lấy nét vẽ, bỏ vùng tô
+            return  # chỉ lấy nét vẽ, bỏ vùng tô
+        style = tuple(drawing.get(name) for name in ("layer", "color", "width", "closePath"))
+        key = (style, tuple(drawing["items"]))
+        if key in seen:
+            return  # nét vẽ đè lên chính nó
+        seen.add(key)
         items: list[_Item] = []
         for raw in drawing["items"]:
             if raw[0] == "l":
-                pts = np.array([up(raw[1]), up(raw[2])])
+                ends = up(raw[1]), up(raw[2])
+                if ends[0] == ends[1]:
+                    continue
+                pts = np.array(ends)
                 kind = "l"
             elif raw[0] == "c":
                 pts = _bezier(*(up(p) for p in raw[1:5]), samples)
                 kind = "c"
             else:
                 continue  # hình chữ nhật, tứ giác: không phải tim tuyến
-            if not np.all(np.isfinite(pts)) or hypot(*(pts[-1] - pts[0])) == 0 and kind == "l":
+            if not isfinite(pts.sum()):
                 continue
             items.append(_Item(kind, pts, len(result)))
         if drawing.get("closePath") and items:
@@ -208,22 +257,33 @@ def _paths(page: pymupdf.Page, samples: int, min_len: float) -> list[_Path]:
                     items=items,
                 )
             )
+
+    _each_drawing(page, visit)
     return result
+
+
+def _distinct(items: list[_Item]) -> list[_Item]:
+    """Bỏ nét trùng nhau, kể cả vẽ ngược chiều: nét trùng làm nút nối thành ngã ba giả."""
+    seen: dict[tuple, _Item] = {}
+    for item in items:
+        points = item.points.round(3).tolist()
+        seen.setdefault((item.kind, *map(tuple, min(points, points[::-1]))), item)
+    return list(seen.values())
 
 
 def _chains(items: list[_Item], tol: float) -> list[list[_Item]]:
     """Nối các nét có đầu mút trùng nhau (trong dung sai) thành chuỗi không phân nhánh."""
-    grid: dict[tuple[int, int], list[tuple[int, np.ndarray]]] = defaultdict(list)
+    grid: dict[tuple[int, int], list[tuple[int, list[float]]]] = defaultdict(list)
     node_of: list[int] = []
     nodes = 0
     for item in items:
-        for p in (item.points[0], item.points[-1]):
+        for p in (item.points[0].tolist(), item.points[-1].tolist()):
             gx, gy = floor(p[0] / tol), floor(p[1] / tol)
             found = None
             for u in range(gx - 1, gx + 2):
                 for v in range(gy - 1, gy + 2):
                     for node, q in grid.get((u, v), ()):
-                        if hypot(*(p - q)) <= tol:
+                        if dist(p, q) <= tol:
                             found = node
                             break
             if found is None:
@@ -245,8 +305,10 @@ def _chains(items: list[_Item], tol: float) -> list[list[_Item]]:
             used[i] = True
             chain.append(items[i] if end % 2 == 0 else items[i].reversed())
             node = node_of[end ^ 1]
+            if len(adjacency[node]) != 2:  # xét trước: nút dày có thể chứa hàng vạn đầu mút
+                break
             nxt = [e for e in adjacency[node] if e != (end ^ 1) and not used[e // 2]]
-            if len(adjacency[node]) != 2 or not nxt:
+            if not nxt:
                 break
             end = nxt[0]
         return chain
@@ -269,6 +331,8 @@ def _run_points(chain: list[_Item], i: int, j: int) -> np.ndarray:
 
 
 def _length(points: np.ndarray) -> float:
+    if len(points) == 2:  # phần lớn là nét thẳng, tính thẳng nhanh hơn numpy nhiều lần
+        return dist(*points.tolist())
     return float(np.sum(np.hypot(*np.diff(points, axis=0).T)))
 
 
@@ -597,6 +661,59 @@ def read_pdf_plan(
         radius_tolerance_pct,
         bezier_samples,
     )
+    return _run_child(data, options)
+
+
+def _run_child(data: bytes, options: _Options) -> PdfPlanResult:
+    env = {
+        **os.environ,
+        "PYTHONPATH": os.pathsep.join(p or os.getcwd() for p in sys.path),
+        "OPENBLAS_NUM_THREADS": "1",  # mỗi luồng giữ sẵn vùng nhớ riêng
+    }
+    code = f"from {__name__} import _child_main; _child_main()"
+    try:
+        done = subprocess.run(
+            [sys.executable, "-P", "-c", code],
+            input=json.dumps(asdict(options)).encode() + b"\n" + data,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            timeout=_READ_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise PdfPlanError(_TOO_HEAVY) from None
+    if done.returncode:  # hết bộ nhớ thường làm MuPDF dừng hẳn, không kịp báo lỗi
+        _log.warning("Tiến trình đọc PDF dừng với mã %s", done.returncode)
+        raise PdfPlanError(_TOO_HEAVY)
+    if done.stdout.startswith(b"!"):
+        raise PdfPlanError(done.stdout[1:].decode())
+    return PdfPlanResult.model_validate_json(done.stdout)
+
+
+def _child_main() -> None:
+    """Điểm vào của tiến trình con: tùy chọn và PDF ở stdin, kết quả JSON (hoặc "!" và lỗi) ở stdout."""
+    output = os.dup(1)
+    os.dup2(2, 1)  # MuPDF in cảnh báo ra stdout
+    options = _Options(**json.loads(sys.stdin.buffer.readline()))
+    data = sys.stdin.buffer.read()
+    if resource is not None:
+        try:
+            limit = _READ_MEMORY + len(data)
+            resource.setrlimit(resource.RLIMIT_DATA, (limit, limit))
+            # Tiến trình cha chết giữa chừng thì con vẫn tự dừng.
+            resource.setrlimit(resource.RLIMIT_CPU, (_READ_SECONDS, _READ_SECONDS))
+        except (ValueError, OSError):  # hệ điều hành không hỗ trợ: còn hạn thời gian của tiến trình cha
+            pass
+    try:
+        reply = _read_data(data, options).model_dump_json()
+    except PdfPlanError as exc:
+        reply = f"!{exc}"
+    with os.fdopen(output, "wb") as stream:
+        stream.write(reply.encode())
+
+
+def _read_data(data: bytes, o: _Options) -> PdfPlanResult:
     sha = hashlib.sha256(data).hexdigest()
     try:
         doc = pymupdf.open(stream=data, filetype="pdf")
@@ -605,18 +722,27 @@ def read_pdf_plan(
     with doc:
         if doc.needs_pass:
             raise PdfPlanError("PDF có mật khẩu, không đọc được.")
-        if page is not None and not 1 <= page <= doc.page_count:
-            raise PdfPlanError(f"Tệp có {doc.page_count} trang, không có trang {page}.")
+        if o.page is not None and not 1 <= o.page <= doc.page_count:
+            raise PdfPlanError(f"Tệp có {doc.page_count} trang, không có trang {o.page}.")
         try:
-            return _read(doc, sha, options)
+            return _read(doc, sha, o)
         except PdfPlanError:
             raise
+        except MemoryError:
+            raise PdfPlanError(_TOO_HEAVY) from None
         except Exception as exc:  # cấu trúc PDF hỏng giữa chừng
             raise PdfPlanError("Không đọc được nội dung PDF, hãy kiểm tra tệp.") from exc
 
 
 def _has_strokes(pg: pymupdf.Page) -> bool:
-    return any("s" in (d.get("type") or "") and d.get("items") for d in pg.get_drawings())
+    found = False
+
+    def visit(drawing: dict) -> None:
+        nonlocal found
+        found = found or ("s" in (drawing.get("type") or "") and bool(drawing.get("items")))
+
+    _each_drawing(pg, visit)
+    return found
 
 
 def _scale(
@@ -805,7 +931,7 @@ def _read(doc: pymupdf.Document, sha: str, o: _Options) -> PdfPlanResult:
             "Không có lớp tên chứa TIM/CENTER và không có bộ lọc: chọn chuỗi nét liền dài nhất. "
             "Độ tin cậy thấp, cần người chọn lại."
         )
-    items = [it for idx in picked for it in paths[idx].items]
+    items = _distinct([it for idx in picked for it in paths[idx].items])
     chains = sorted((c for c in _chains(items, o.join_tol) if c), key=lambda c: -_length(_polyline(c)))
     if any(len(c) > _MAX_CHAIN_ITEMS for c in chains):
         warnings.append(

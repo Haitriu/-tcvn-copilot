@@ -63,7 +63,8 @@ def _neighbor(elements: list[Horizontal], i: int, step: int) -> Arc | None:
 
 
 def _tangent(model: RoadModel, limits: dict[str, float]) -> Iterator[_Finding]:
-    elements = model.alignment.horizontal
+    # Đoạn thẳng dài 0 chỉ đặt lại gốc và hướng tại chỗ gãy góc, không phải đoạn chêm.
+    elements = [e for e in model.alignment.horizontal if not (isinstance(e, Line) and e.length == 0)]
     for i, e in enumerate(elements):
         if isinstance(e, Line):
             a, b = _neighbor(elements, i, -1), _neighbor(elements, i, 1)

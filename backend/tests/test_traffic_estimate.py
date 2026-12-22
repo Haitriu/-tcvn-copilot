@@ -18,8 +18,7 @@ from app.traffic import LABEL, TrafficInputError, estimate
 from app.traffic.formulas import (
     SignalPlanSpec,
     bpr_time,
-    oversaturated_delay,
-    webster_delay,
+    signal_delay,
     webster_optimal_cycle,
     webster_timing,
 )
@@ -42,22 +41,21 @@ def run(body: dict) -> dict:
     return estimate(EstimateRequest.model_validate(body))
 
 
-# --- Webster: lời giải tính tay -------------------------------------------------------------------------------
+# --- Webster và HCM 2000: lời giải tính tay -------------------------------------------------------------------------------
 # Nút hai pha, thời gian tổn thất 5 s/pha (giả định minh họa) → L = 10 s.
 #   Pha 1: N q=600, s=1800 → y=0,3333; S q=450, s=1800 → y=0,25.  Y1 = 0,3333
 #   Pha 2: E q=500, s=2000 → y=0,25;  W q=300, s=1500 → y=0,20.  Y2 = 0,25
 #   Y = 0,58333;  C0 = (1,5·10 + 5)/(1 − 0,58333) = 20/0,416667 = 48,0 s
 #   Xanh hữu hiệu: 48 − 10 = 38 s → g1 = 38·(4/7) = 21,714 s; g2 = 38·(3/7) = 16,286 s
-# Hướng N: λ = 21,714/48 = 0,452381; c = 1800·λ = 814,29; x = 600/814,29 = 0,736842; λx = y = 1/3
-#   số hạng 1 = 48·0,547619²/(2·(1 − 1/3)) = 48·0,299887/1,333333 = 10,79592
-#   số hạng 2 = x²/(2q(1−x)), q = 1/6 xe/s → 0,542936/(2·0,166667·0,263158) = 6,18947
-#   số hạng 3 = 0,65·(48/(1/6)²)^(1/3)·x^(2+5λ) = 0,65·1728^(1/3)·0,736842^4,261905 = 0,65·12·0,27213 = 2,12261
-#   d_N = 10,79592 + 6,18947 − 2,12261 = 14,8628 s/xe
-# Hướng E: λ = 16,286/48 = 0,339286; x = 500/(2000·λ) = 0,736842; λx = 0,25; q = 0,138889 xe/s
-#   số hạng 1 = 48·0,660714²/(2·0,75) = 48·0,436543/1,5 = 13,96938
-#   số hạng 2 = 0,542936/(2·0,138889·0,263158) = 7,42737
-#   số hạng 3 = 0,65·2488,32^(1/3)·0,736842^3,696429 = 0,65·13,5508·0,32342 = 2,84870
-#   d_E = 13,96938 + 7,42737 − 2,84870 = 18,5481 s/xe
+# Độ trễ HCM 2000: d = d1 + d2, d1 = 0,5C(1−λ)²/(1 − min(1, x)λ), d2 = 900T[(x−1) + √((x−1)² + 4x/(cT))], T = 1 giờ.
+# Hướng N: λ = 21,714/48 = 0,452381; c = 1800·λ = 814,286; x = 600/814,286 = 0,736842; λx = y = 1/3
+#   d1 = 24·0,547619²/(1 − 1/3) = 24·0,299887/0,666667 = 10,79592
+#   d2 = 900·(−0,263158 + √(0,0692521 + 4·0,736842/814,286)) = 900·(−0,263158 + √0,0728717) = 6,11064
+#   d_N = 16,9066 s/xe
+# Hướng E: λ = 16,286/48 = 0,339286; c = 678,571; x = 500/678,571 = 0,736842; λx = 0,25
+#   d1 = 24·0,660714²/0,75 = 13,96939
+#   d2 = 900·(−0,263158 + √(0,0692521 + 4·0,736842/678,571)) = 900·(−0,263158 + √0,0735956) = 7,31442
+#   d_E = 21,2838 s/xe
 HAND_PLAN = SignalPlanSpec(
     "J", [("p1", ["N", "S"]), ("p2", ["E", "W"])], 5, 20, 150, None,
     {"N": 1800, "S": 1800, "E": 2000, "W": 1500},
@@ -73,8 +71,8 @@ def test_webster_cycle_split_and_delay_match_hand_calculation():
     assert [round(p.green_s, 3) for p in timing.phases] == [21.714, 16.286]
     assert [p.critical_connection for p in timing.phases] == ["N", "E"]
     assert isclose(timing.green_ratio["N"], 0.452381, abs_tol=1e-6)
-    assert isclose(webster_delay(600, 1800, timing.cycle_s, timing.green_ratio["N"]), 14.8628, abs_tol=2e-3)
-    assert isclose(webster_delay(500, 2000, timing.cycle_s, timing.green_ratio["E"]), 18.5481, abs_tol=2e-3)
+    assert isclose(signal_delay(600, 1800, timing.cycle_s, timing.green_ratio["N"], 1), 16.9066, abs_tol=2e-3)
+    assert isclose(signal_delay(500, 2000, timing.cycle_s, timing.green_ratio["E"], 1), 21.2838, abs_tol=2e-3)
 
 
 def test_webster_cycle_is_clamped_and_refuses_y_above_one():
@@ -84,16 +82,12 @@ def test_webster_cycle_is_clamped_and_refuses_y_above_one():
     assert "48.0 s nằm ngoài" in timing.warnings[0]
     with pytest.raises(TrafficInputError, match="Y ≥ 1"):
         webster_optimal_cycle(10, 1.0)
-    with pytest.raises(TrafficInputError, match="v/c < 1"):
-        webster_delay(900, 1800, 48, 0.45)
 
 
-def test_bpr_and_oversaturation_formulas_by_hand():
+def test_bpr_formula_by_hand():
     # t = 100·(1 + 0,15·(750/1000)^4) = 100·(1 + 0,15·0,31640625) = 104,74609375
     assert isclose(bpr_time(100, 750, 1000, 0.15, 4), 104.74609375, rel_tol=1e-12)
     assert bpr_time(100, 0, 1000, 0.15, 4) == 100
-    # C = 60, λ = 0,4, T = 1 giờ, x = 1,2 → 60·0,6/2 + 3600·0,2/2 = 18 + 360 = 378 s/xe
-    assert isclose(oversaturated_delay(1.2, 60, 0.4, 1.0), 378.0, rel_tol=1e-12)
 
 
 # --- Frank–Wolfe: hai tuyến song song -------------------------------------------------------------------------
@@ -174,6 +168,26 @@ def test_flyover_removing_a_phase_reduces_junction_delay():
     assert result["warnings"] == []
 
 
+def test_sample_delays_match_the_hand_calculation_in_its_readme():
+    # Tính tay từ request.json (Webster, HCM 2000 với T = 1 giờ, BPR), không chạy mã; bảng trong README của mẫu.
+    result = run(sample())
+    expected = {
+        "existing": (0.743464, 89.65605, 40.34593, {"a_in->arm_b": 31.63652, "b_in->arm_a": 41.40187,
+                                                   "b_in->arm_c": 22.18531, "a_in->arm_c": 58.00393,
+                                                   "c_in->arm_a": 58.00393}),
+        "project": (0.535131, 36.56942, 10.06477, {"a_in->arm_b": 9.50272, "b_in->arm_a": 12.21193,
+                                                  "b_in->arm_c": 7.00091, "c_in->arm_a": 19.11543}),
+    }
+    for key, (total_y, cycle, average, delays) in expected.items():
+        scenario = result["scenarios"][key]
+        junction = scenario["junctions"][0]
+        assert isclose(junction["sum_critical_y"], total_y, abs_tol=1e-6)
+        assert isclose(junction["cycle_s"], cycle, abs_tol=1e-4)
+        assert isclose(scenario["totals"]["average_delay_s"], average, abs_tol=1e-4)
+        assert {m["connection"].removeprefix("arm_").removesuffix("_out"): round(m["delay_s"], 4)
+                for m in junction["movements"]} == {k: round(v, 4) for k, v in delays.items()}
+
+
 def test_user_equilibrium_on_sample_converges_and_keeps_single_paths():
     body = sample()
     body["assignment"] = {"method": "user_equilibrium"}
@@ -185,7 +199,7 @@ def test_user_equilibrium_on_sample_converges_and_keeps_single_paths():
                        fixed["scenarios"][key]["totals"]["total_delay_veh_h"], rel_tol=1e-6)
 
 
-def test_vc_at_or_above_one_warns_that_webster_no_longer_holds():
+def test_vc_at_or_above_one_warns_about_oversaturation():
     body = sample()
     body["network"]["junctions"][0]["signal"]["cycle_s"] = 60
     body["demand"]["volumes"][0]["volume_veh_h"] = 2000  # A → B, giả định để cố ý quá tải
@@ -194,8 +208,8 @@ def test_vc_at_or_above_one_warns_that_webster_no_longer_holds():
         m for m in result["scenarios"]["existing"]["junctions"][0]["movements"]
         if m["connection"] == "arm_a_in->arm_b_out"
     )
-    assert movement["vc"] >= 1 and movement["method"] == "hang_cho_tat_dinh"
-    assert any("Webster không còn đúng" in w and "arm_a_in->arm_b_out" in w for w in result["warnings"])
+    assert movement["vc"] >= 1 and movement["method"] == "hcm2000"
+    assert any("quá bão hòa" in w and "arm_a_in->arm_b_out" in w for w in result["warnings"])
     assert result["comparison"]["totals"]["max_vc_junction"]["existing"] >= 1
 
     body = sample()

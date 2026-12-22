@@ -39,7 +39,7 @@ export function InputTables() {
       <h2>1. Thông số chung</h2>
       <div className="traffic-fields">
         <Scalar k="revision" text /><Scalar k="name" text />
-        <Scalar k="phf" unit="từ 0 đến 1" hint="Lưu lượng tính toán = lưu lượng giờ chia PHF" /><Scalar k="period" unit="giờ" />
+        <Scalar k="phf" unit="từ 0 đến 1" hint="Lưu lượng tính toán = lưu lượng giờ chia PHF" /><Scalar k="period" unit="giờ, để trống thì giả định 1 giờ" hint="T trong công thức độ trễ HCM 2000. Khi v/c gần hoặc trên 1, độ trễ phụ thuộc mạnh vào T" />
         <Scalar k="alpha" unit="hàm BPR" /><Scalar k="beta" unit="hàm BPR" />
       </div>
       <label>Ghi chú, nguồn số liệu

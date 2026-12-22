@@ -111,7 +111,7 @@ class RunItem(BaseModel):
 def _format_of(filename: str, *, sketch: bool = False) -> str:
     if sketch:
         return "sketch"
-    return {".xml": "landxml", ".dxf": "dxf", ".json": "road_model"}.get(Path(filename).suffix.lower(), "unknown")
+    return {".xml": "landxml", ".dxf": "dxf", ".ifc": "ifc", ".json": "road_model"}.get(Path(filename).suffix.lower(), "unknown")
 
 
 def record_project(db: Session, key: str, name: str, road_class: str, owner_id: int | None) -> None:
@@ -316,8 +316,9 @@ def import_legacy(db: Session, root: Path, *, apply: bool = False) -> ImportRepo
                 info = json.loads((revision_dir / "upload.json").read_text(encoding="utf-8"))
                 filename = str(info["filename"])
                 sketch = bool(info.get("sketch"))
+                suffix = Path(filename).suffix.lower()
                 input_name = "input.json" if sketch or info.get("road_model") else (
-                    "input.dxf" if filename.lower().endswith(".dxf") else "input.xml"
+                    f"input{suffix}" if suffix in (".dxf", ".ifc") else "input.xml"
                 )
                 data = (revision_dir / input_name).read_bytes()
             except (OSError, ValueError, KeyError):

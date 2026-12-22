@@ -3,13 +3,16 @@
 import itertools
 from collections.abc import Iterator
 from math import cos, radians, sin, tan
+from time import perf_counter
 
+import numpy as np
 import pymupdf
 import pytest
 from app.api.main import create_app
 from app.core.config import Settings
 from app.drawing.models import Project
-from app.drawing.parsers.pdf import PdfPlanError, draft_infra, read_pdf_plan
+from app.drawing.parsers import pdf
+from app.drawing.parsers.pdf import PdfPlanError, _chains, _Item, draft_infra, read_pdf_plan
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
@@ -358,3 +361,52 @@ def test_conflicting_scale_texts_are_not_guessed() -> None:
     result = read_pdf_plan(make_plan_pdf(scale_text="TỈ LỆ 1:1000 - SƠ ĐỒ VỊ TRÍ TL 1:25000"))
     assert result.scale_denominator is None and result.candidates[0].length_m is None
     assert any("nhiều tỉ lệ" in w for w in result.warnings)
+
+
+def _stream_pdf(content: bytes, forms: int = 0) -> bytes:
+    """PDF một trang có content stream cho trước. `forms`: số tầng Form XObject, mỗi tầng gọi tầng trong 10 lần."""
+    doc = pymupdf.open()
+    page = doc.new_page()
+
+    def stream(body: bytes, entries: str = "") -> int:
+        xref = doc.get_new_xref()
+        doc.update_object(xref, f"<<{entries}>>")
+        doc.update_stream(xref, body)
+        return xref
+
+    inner = ""
+    for _ in range(forms):
+        form = stream(content, f"/Type/XObject/Subtype/Form/BBox[0 0 600 800]/Resources<<{inner}>>")
+        inner, content = f"/XObject<</A {form} 0 R>>", b"/A Do\n" * 10
+    doc.xref_set_key(page.xref, "Resources", f"<<{inner}>>")
+    doc.xref_set_key(page.xref, "Contents", f"{stream(content)} 0 R")
+    return doc.tobytes(deflate=True)
+
+
+def test_repeated_strokes_count_once() -> None:
+    forward, back = b"0 0 m 99 9 l S 99 9 m 200 9 l S\n", b"99 9 m 0 0 l S\n"
+    once = read_pdf_plan(_stream_pdf(forward), scale=1000)
+    many = read_pdf_plan(_stream_pdf(forward * 3 + back * 2), scale=1000)
+    assert [c.model_dump() for c in many.candidates] == [c.model_dump() for c in once.candidates]
+    assert len(once.candidates) == 1 and len(once.candidates[0].elements) == 2
+
+
+def test_dense_node_is_walked_in_linear_time() -> None:
+    items = [_Item("l", np.array([(0.0, 0.0), (10.0, 5.0)]), 0) for _ in range(20_000)]
+    start = perf_counter()
+    assert len(_chains(items, 0.5)) == len(items)
+    assert perf_counter() - start < 5
+
+
+def test_small_pdf_that_expands_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Một đường 800.000 nét trong tệp khoảng 20 KB: tiến trình con chạm trần bộ nhớ.
+    heavy = _stream_pdf(b"0 0 m 9 9 l\n" * 800_000 + b"S")
+    assert len(heavy) < 30_000
+    with pytest.raises(PdfPlanError, match="quá nặng"):
+        read_pdf_plan(heavy, scale=1000)
+    # Chín tầng Form lồng nhau: 10^9 nét trong vài KB, chỉ hạn thời gian mới chặn được.
+    monkeypatch.setattr(pdf, "_READ_SECONDS", 2)
+    start = perf_counter()
+    with pytest.raises(PdfPlanError, match="quá nặng"):
+        read_pdf_plan(_stream_pdf(b"0 0 m 9 9 l S\n", forms=9), scale=1000)
+    assert perf_counter() - start < 6

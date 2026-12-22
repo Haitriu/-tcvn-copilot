@@ -32,6 +32,7 @@ from app.drawing.models import (
     conclude,
 )
 from app.drawing.parsers.dxf import DEFAULT_LAYER, parse_dxf
+from app.drawing.parsers.ifc import parse_ifc
 from app.drawing.parsers.landxml import parse_landxml
 from app.drawing.rules import load_rules
 from app.drawing.sketch import Sketch, build_sketch
@@ -84,23 +85,27 @@ class Upload(BaseModel):
     sketch: bool = False
     # Mô hình tuyến do hệ thống dựng và người dùng đã xác nhận (phương án được áp dụng, bình đồ PDF).
     road_model: bool = False
-    # Nét DXF người dùng chọn làm tim tuyến; bỏ trống thì dùng cả lớp TIM_TUYEN.
+    # Nét DXF người dùng chọn làm tim tuyến; bỏ trống thì dùng cả lớp TIM_TUYEN. Với IFC, `part` là thứ tự tuyến.
     layer: str | None = None
     part: int | None = None
 
     @property
     def processable(self) -> bool:
-        return self.sketch or self.road_model or self.is_dxf or self.contains_xml_markup
+        return self.sketch or self.road_model or self.is_dxf or self.is_ifc or self.contains_xml_markup
 
     @property
     def is_dxf(self) -> bool:
         return self.filename.lower().endswith(".dxf")
 
     @property
+    def is_ifc(self) -> bool:
+        return self.filename.lower().endswith(".ifc")
+
+    @property
     def input_name(self) -> str:
         if self.sketch or self.road_model:
             return "input.json"
-        return "input.dxf" if self.is_dxf else "input.xml"
+        return "input.dxf" if self.is_dxf else "input.ifc" if self.is_ifc else "input.xml"
 
 
 class Result(BaseModel):
@@ -186,6 +191,8 @@ def read_model(store: Storage, key: str, revision: str) -> RoadModel:
         model = build_sketch(Sketch.model_validate_json(data), project)
     elif info.is_dxf:
         model = parse_dxf(data, project, layer=info.layer or DEFAULT_LAYER, part=info.part)
+    elif info.is_ifc:
+        model = parse_ifc(data, project, part=info.part)
     else:
         model = parse_landxml(data, project)
     model.source.file = info.filename

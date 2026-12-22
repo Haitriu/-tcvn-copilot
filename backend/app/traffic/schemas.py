@@ -2,7 +2,8 @@
 
 Mạng dùng lại cách mô tả nút/cạnh/hướng rẽ của mẫu G4-01 (PlainXML: `from`, `to`, `numLanes`, `speed`) và
 số đếm theo dòng của mẫu G4-02 (`interval_start`, `entry`, `exit`, `vehicle_class`, `count`). Mọi tham số kỹ
-thuật (dòng bão hòa, thời gian tổn thất, hệ số giờ cao điểm, năng lực, α, β) là bắt buộc, không có mặc định.
+thuật (dòng bão hòa, thời gian tổn thất, hệ số giờ cao điểm, năng lực, α, β) là bắt buộc, không có mặc định. Riêng
+thời đoạn phân tích T để trống được: lấy tổng thời gian đã đếm, hoặc giả định 1 giờ và ghi rõ trong kết quả.
 """
 
 from typing import Annotated, Literal
@@ -46,6 +47,13 @@ class Connection(_Strict):
 class Phase(_Strict):
     id: Ident
     connections: list[Ident] = Field(min_length=1, max_length=50)
+
+    @model_validator(mode="after")
+    def _unique(self) -> "Phase":
+        repeated = sorted({c for c in self.connections if self.connections.count(c) > 1})
+        if repeated:
+            raise ValueError(f"Pha {self.id} liệt kê hướng rẽ {', '.join(repeated)} nhiều lần")
+        return self
 
 
 class SignalPlan(_Strict):
@@ -103,7 +111,11 @@ class CountRow(_Strict):
 
 class Demand(_Strict):
     peak_hour_factor: Annotated[FiniteFloat, Field(gt=0, le=1)]
-    analysis_period_h: Annotated[FiniteFloat, Field(gt=0, le=24)]
+    analysis_period_h: Annotated[FiniteFloat, Field(gt=0, le=24)] | None = Field(
+        default=None,
+        description="Thời đoạn phân tích T (giờ). Để trống: tổng thời gian đã đếm nếu dùng counts, nếu không thì giả "
+        "định 1 giờ (chưa duyệt)",
+    )
     volumes: list[Volume] | None = Field(default=None, max_length=5000)
     counts: list[CountRow] | None = Field(default=None, max_length=50000)
     pcu_factors: dict[Ident, Positive] | None = Field(default=None, description="Hệ số quy đổi theo loại xe")

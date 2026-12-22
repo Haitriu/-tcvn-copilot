@@ -69,15 +69,17 @@ export function createProject(name: string, crs: string, speed: number, terrain:
   });
 }
 
+export const isIfc = (file: File) => /\.ifc$/i.test(file.name);
 export interface DxfCandidate {
   layer: string; part: number; length_m: number; segments: number; arcs: number; line: [number, number][] | null;
 }
 export interface DxfPlan { default_layer: boolean; candidates: DxfCandidate[]; warnings: string[] }
 
-export function readDxf(id: string, file: File) {
+/** Danh sách nét DXF hoặc tuyến IFC để người dùng chọn tim tuyến. */
+export function readPlan(id: string, file: File) {
   const data = new FormData();
   data.append("file", file);
-  return postForm<DxfPlan>(`${root}/${id}/dxf-plan`, data);
+  return postForm<DxfPlan>(`${root}/${id}/${isIfc(file) ? "ifc" : "dxf"}-plan`, data);
 }
 export function uploadFile(id: string, file: File, centerline?: DxfCandidate) {
   const data = new FormData();
