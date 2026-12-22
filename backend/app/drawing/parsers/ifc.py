@@ -414,14 +414,32 @@ def _elements(segments: list[_Segment], sta: float, warnings: list[str]) -> list
     return elements
 
 
-def _vertical(rows: list[list[Value]], frame: _Frame, length: float, start: float, end: float) -> list[VerticalPoint]:
-    """Đổi các đoạn dốc và parabol sang đỉnh PVI. `start`, `end`: lý trình hai đầu bình đồ."""
+def _arc_as_parabola(n: int, size: float, g0: float, g1: float, radius: float | None) -> float:
+    """Độ lệch cao độ lớn nhất giữa cong đứng cung tròn và parabol cùng chiều dài, cùng hai độ dốc."""
+    s0, s1 = g0 / hypot(1, g0), g1 / hypot(1, g1)  # sin góc dốc; tính theo x thì sin đổi đều trên cung tròn
+    if s0 == s1:
+        raise IfcError(f"Cong đứng {n} là cung tròn nhưng hai độ dốc bằng nhau.")
+    r = size / (s1 - s0)
+    if radius is not None and not isclose(abs(radius), abs(r), rel_tol=0.01):
+        raise IfcError(f"Cong đứng {n} ghi bán kính {abs(radius):.0f} m, nhưng chiều dài và độ dốc cho {abs(r):.0f} m.")
+    x = np.linspace(0, size, 101)
+    circle = r * (np.sqrt(1 - s0**2) - np.sqrt(1 - (s0 + x / r) ** 2))
+    return float(np.max(np.abs(circle - (g0 * x + (g1 - g0) * x**2 / (2 * size)))))
+
+
+def _vertical(
+    rows: list[list[Value]], frame: _Frame, length: float, start: float, end: float, warnings: list[str]
+) -> list[VerticalPoint]:
+    """Đổi các đoạn dốc, parabol và cung tròn thoải sang đỉnh PVI. `start`, `end`: lý trình hai đầu bình đồ."""
     points: list[VerticalPoint] = []
     previous: tuple[float, float, float] | None = None  # lý trình, cao độ, dốc cuối đoạn trước
+    circles: list[float] = []
     for n, row in enumerate(rows, start=1):
         kind = row[8].value if isinstance(row[8], Enum) else "không rõ loại"
-        if kind not in ("CONSTANTGRADIENT", "PARABOLICARC"):
-            raise IfcError(f"Đoạn trắc dọc {n} là {kind}. Hệ thống mới đọc CONSTANTGRADIENT và PARABOLICARC.")
+        if kind not in ("CONSTANTGRADIENT", "PARABOLICARC", "CIRCULARARC"):
+            raise IfcError(
+                f"Đoạn trắc dọc {n} là {kind}. Hệ thống mới đọc CONSTANTGRADIENT, PARABOLICARC và CIRCULARARC."
+            )
         along, size, height = (_number(v, "trắc dọc") * length for v in row[2:5])
         along, size = along * frame.scale, size * frame.scale
         g0, g1 = (_number(v, "độ dốc") / frame.scale for v in row[5:7])
@@ -438,7 +456,15 @@ def _vertical(rows: list[list[Value]], frame: _Frame, length: float, start: floa
             points.pop()  # hai đoạn tiếp tuyến nhau thì điểm nối không phải đỉnh
         elif previous is None:
             points.append(VerticalPoint(sta=sta, elev=elev))
-        if kind == "PARABOLICARC":
+        if kind == "CIRCULARARC":
+            radius = None if row[7] is None else _number(row[7], "bán kính cong đứng") * length * frame.scale
+            circles.append(_arc_as_parabola(n, size, g0, g1, radius))
+            if circles[-1] > _POSITION_TOL:
+                raise IfcError(
+                    f"Cong đứng {n} là cung tròn, lệch {circles[-1]:.3f} m so với parabol nên chưa đọc được. "
+                    "Hãy xuất lại với cong đứng parabol."
+                )
+        if kind != "CONSTANTGRADIENT":
             points.append(
                 VerticalPoint(sta=sta + size / 2, elev=elev + g0 * size / 2, curve_length=size, curve_type="parabola")
             )
@@ -446,6 +472,11 @@ def _vertical(rows: list[list[Value]], frame: _Frame, length: float, start: floa
         points.append(VerticalPoint(sta=previous[0], elev=previous[1]))
     if not points:
         raise IfcError("Trắc dọc trong IFC không có chiều dài.")
+    if circles:
+        warnings.append(
+            f"{len(circles)} cong đứng dạng cung tròn được đọc thành parabol cùng chiều dài và độ dốc, cao độ lệch "
+            f"nhiều nhất {max(circles) * 1000:.1f} mm."
+        )
     # Số làm tròn tới milimét không được làm trắc dọc hụt so với bình đồ.
     for point, sta in ((points[0], start), (points[-1], end)):
         if abs(point.sta - sta) <= _POSITION_TOL:
@@ -503,7 +534,7 @@ def _road(
         warnings.append("Thiếu dữ liệu trắc dọc (IfcAlignmentVertical)")
     else:
         rows = ifc.segments(layout.vertical, "IFCALIGNMENTVERTICALSEGMENT")
-        vertical = _vertical(rows, grid.then(frames[1]), length, start, end)
+        vertical = _vertical(rows, grid.then(frames[1]), length, start, end, warnings)
         if vertical[0].sta > start or vertical[-1].sta < end:
             warnings.append("Trắc dọc trong IFC không phủ hết chiều dài bình đồ.")
     if ifc.children(layout.id, "IFCALIGNMENTCANT"):

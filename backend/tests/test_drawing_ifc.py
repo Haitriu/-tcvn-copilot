@@ -17,7 +17,7 @@ from app.drawing.geometry import curvature_at, elev_at, grade_at, point_at, samp
 from app.drawing.legal import ifc_text
 from app.drawing.models import Project
 from app.drawing.parsers import step
-from app.drawing.parsers.ifc import IfcError, parse_ifc, read_ifc_plan
+from app.drawing.parsers.ifc import IfcError, _Frame, _vertical, parse_ifc, read_ifc_plan
 from app.drawing.parsers.landxml import parse_landxml
 from app.drawing.parsers.step import Enum, Ref, StepError, StepFile, Typed
 from app.infra import infra_from_road
@@ -234,6 +234,25 @@ def test_map_scale_unit_mismatch() -> None:
         parse_ifc(_swap(("5.,0.,1.,0.001)", "5.,0.,1.,0.01)")), PROJECT)
 
 
+def test_flat_circular_vertical_curve_is_read_as_a_parabola() -> None:
+    parabola = parse_ifc(HAND, PROJECT)
+    model = parse_ifc(_swap(_curved_profile("CIRCULARARC")), PROJECT)
+    assert model.alignment.vertical == parabola.alignment.vertical
+    # Cung tròn qua điểm đầu (0; 13,5 + 5), dốc 2% rồi -1% trên 100 m, tính theo hình học đường tròn.
+    s0, s1 = 0.02 / (1 + 0.02**2) ** 0.5, -0.01 / (1 + 0.01**2) ** 0.5
+    r = 100 / (s1 - s0)
+    for x in (25, 50, 75):
+        exact = elev_at(parabola, 1300) + r * ((1 - s0**2) ** 0.5 - (1 - (s0 + x / r) ** 2) ** 0.5)
+        assert elev_at(model, 1300 + x) == pytest.approx(exact, abs=0.001)
+    assert any("1 cong đứng dạng cung tròn" in w and "mm" in w for w in model.source.warnings)
+
+
+def test_steep_circular_vertical_curve_is_refused() -> None:
+    row = [None, None, 0.0, 200.0, 10.0, 0.3, -0.3, None, Enum("CIRCULARARC")]
+    with pytest.raises(ValueError, match="lệch .* m so với parabol"):
+        _vertical([row], _Frame(), 1.0, 0.0, 200.0, [])
+
+
 def _curved_profile(kind: str) -> tuple[str, str]:
     return "0.02,-0.01,$,.PARABOLICARC.", f"0.02,-0.01,$,.{kind}."
 
@@ -242,7 +261,8 @@ def _curved_profile(kind: str) -> tuple[str, str]:
     ("change", "message"),
     [
         (("60000.,$,.CLOTHOID.);\n#46", "60000.,$,.BLOSSCURVE.);\n#46"), "BLOSSCURVE"),
-        (_curved_profile("CIRCULARARC"), "CIRCULARARC"),
+        (_curved_profile("CLOTHOID"), "CLOTHOID"),
+        (("0.02,-0.01,$,.PARABOLICARC.", "0.02,-0.01,5000000.,.CIRCULARARC."), "ghi bán kính 5000 m"),
         (("0.,-400000.,60000.", "-900000.,-400000.,60000."), "Clothoid"),
         (("0.,-400000.,60000.", "0.,400000.,60000."), "hở"),
         (("0.,-400000.,60000.", "0.,-400001.5,60000."), "không khớp cung tròn"),
