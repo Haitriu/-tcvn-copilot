@@ -17,6 +17,7 @@ from app.auth.models import User
 from app.auth.router import router as auth_router
 from app.core.config import Settings, get_settings
 from app.core.db import engine, get_db, init_db, make_engine
+from app.drawing.pdf_router import router as pdf_plan_router
 from app.drawing.router import router as drawing_router
 from app.drawing.variants_router import router as variants_router
 from app.infra.router import router as placement_router
@@ -92,6 +93,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(variants_router)
     application.include_router(placement_router)
     application.include_router(traffic_router)
+    application.include_router(pdf_plan_router)
     return application
 
 
