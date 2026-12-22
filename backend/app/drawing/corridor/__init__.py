@@ -111,10 +111,18 @@ def _crossfall(model: RoadModel, sta: float, side: str) -> float | None:
     return float(np.interp(sta, [r.sta for r in rows], values))
 
 
-def build_corridor(
-    model: RoadModel, dem: HeightSource | None = None, step: float = 5
-) -> tuple[bytes, list[CutFill]]:
-    """Gốc WGS84 + cao độ nằm trong scene.metadata['origin']. Chân taluy chỉ ghi khi gặp DEM."""
+@dataclass
+class CorridorMeshes:
+    """Lưới thân đường theo nhóm, số thực 64 bit, đã trừ gốc đầu tuyến (cùng hệ trục với GLB)."""
+
+    meshes: dict[str, trimesh.Trimesh]
+    origin: XYZ
+    cut_fill: list[CutFill]
+    warnings: set[str]
+
+
+def corridor_meshes(model: RoadModel, dem: HeightSource | None = None, step: float = 5) -> CorridorMeshes:
+    """Như `build_corridor` nhưng trả lưới thay cho GLB và không ghi cảnh báo vào mô hình."""
     stations = set(sample_stations(model, step))
     start, end = min(stations), max(stations)
     stations.update(p.sta for p in model.alignment.superelevation if start < p.sta < end)
@@ -179,9 +187,8 @@ def build_corridor(
             else:
                 row["right_toe"] = lonlat
 
-    scene = trimesh.Scene()
-    scene.metadata["origin"] = origin
-    for name, color in _COLORS.items():
+    meshes: dict[str, trimesh.Trimesh] = {}
+    for name in _COLORS:
         parts = []
         for (side, group), strip in strips.items():
             if group != name or not strip.faces:
@@ -193,10 +200,21 @@ def build_corridor(
                 trimesh.Trimesh(vertices=np.asarray(strip.vertices) - offset, faces=faces, process=False)
             )
         if parts:
-            mesh = trimesh.util.concatenate(parts)
-            mesh.visual.vertex_colors = color
-            scene.add_geometry(mesh, geom_name=name, node_name=name)
-    if not scene.geometry:
+            meshes[name] = trimesh.util.concatenate(parts)
+    if not meshes:
         raise ValueError("Thiếu mặt cắt để dựng thân đường.")
-    model.source.warnings.extend(sorted(warnings.difference(model.source.warnings)))
-    return scene.export(file_type="glb"), cut_fill
+    return CorridorMeshes(meshes=meshes, origin=origin, cut_fill=cut_fill, warnings=warnings)
+
+
+def build_corridor(
+    model: RoadModel, dem: HeightSource | None = None, step: float = 5
+) -> tuple[bytes, list[CutFill]]:
+    """Gốc WGS84 + cao độ nằm trong scene.metadata['origin']. Chân taluy chỉ ghi khi gặp DEM."""
+    built = corridor_meshes(model, dem, step)
+    scene = trimesh.Scene()
+    scene.metadata["origin"] = built.origin
+    for name, mesh in built.meshes.items():
+        mesh.visual.vertex_colors = _COLORS[name]
+        scene.add_geometry(mesh, geom_name=name, node_name=name)
+    model.source.warnings.extend(sorted(built.warnings.difference(model.source.warnings)))
+    return scene.export(file_type="glb"), built.cut_fill
