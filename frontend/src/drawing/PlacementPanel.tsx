@@ -28,12 +28,11 @@ function errorText(error: unknown) {
   return error.message.startsWith("[") ? "Dữ liệu chưa đúng định dạng API. Kiểm tra tệp JSON hoặc các tọa độ." : error.message;
 }
 
-export function PlacementPanel({id, onPicker, onAnchor, onBridge}: {
-  id:string; onPicker:(picker:Picker|null)=>void; onAnchor:(point:Pair|null)=>void;
+export function PlacementPanel({id, active:open, onPicker, onAnchor, onBridge}: {
+  id:string; active:boolean; onPicker:(picker:Picker|null)=>void; onAnchor:(point:Pair|null)=>void;
   onBridge:(file:BridgeFile|null)=>void;
 }) {
   const base = "/drawing/projects/" + encodeURIComponent(id);
-  const [open,setOpen] = useState(false);
   const [model,setModel] = useState<Infra>();
   const [bridge,setBridge] = useState("");
   const [method,setMethod] = useState<Method>("two_anchors");
@@ -57,6 +56,7 @@ export function PlacementPanel({id, onPicker, onAnchor, onBridge}: {
   const modelLoad = useRef<AbortController>();
   const write = useRef<AbortController>();
   useEffect(()=>()=>write.current?.abort(),[]);
+  useEffect(()=>{ if (!open) { setPicking(""); onPicker(null); } },[open,onPicker]);
 
   function useModel(data: Infra) {
     setModel(data);
@@ -154,12 +154,9 @@ export function PlacementPanel({id, onPicker, onAnchor, onBridge}: {
     });
   }
 
-  return <details className="placement-panel" onToggle={e=>{
-    setOpen(e.currentTarget.open);
-    if (!e.currentTarget.open) { setPicking(""); onPicker(null); }
-  }}>
-    <summary>Đặt cầu lên bản đồ</summary>
-    <p>Chọn điểm trên bản đồ bên dưới hoặc nhập tọa độ. Tải JSON mới sẽ thay bản thiết kế và xóa phép đặt cũ. Xem trước không lưu.</p>
+  return <div className="placement-panel">
+    <h3>Đặt cầu lên bản đồ</h3>
+    <p>Chọn điểm trên bản đồ hoặc nhập tọa độ. Tải JSON mới sẽ thay bản thiết kế và xóa phép đặt cũ. Xem trước không lưu.</p>
     <fieldset disabled={busy}>
       <label>Mô hình hạ tầng JSON
         <input type="file" accept=".json,application/json" onChange={e=>{const file=e.target.files?.[0]; if(file) void upload(file); e.target.value="";}}/>
@@ -197,5 +194,5 @@ export function PlacementPanel({id, onPicker, onAnchor, onBridge}: {
       {current.snapped && <> Khoảng cách tới tim đường: {current.snapped.distance_m.toFixed(2)} m.</>}</p>}
     {saved && <p role="status">{saved}</p>}
     {(preview && draft.error || error) && <p className="msg warning" role="alert">{preview && draft.error || error}</p>}
-  </details>;
+  </div>;
 }

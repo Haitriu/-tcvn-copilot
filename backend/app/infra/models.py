@@ -16,7 +16,7 @@ SCHEMA_VERSION = "2.0"
 # Khóa nguồn gốc là đường dẫn tới trường, ví dụ `alignments[A1].horizontal[2].radius`.
 _PATH = re.compile(r"[A-Za-z_]\w*(\[[^\[\]]+\])?(\.[A-Za-z_]\w*(\[[^\[\]]+\])?)*")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
-_UNCONFIRMED_METHODS = {"ocr", "vision_model"}
+_UNCONFIRMED_METHODS = {"pdf_vector_text", "ocr", "vision_model"}
 
 # `PositiveFinite` của pydantic vẫn nhận vô cực, nên khai báo riêng.
 type PositiveFinite = Annotated[float, Field(gt=0, allow_inf_nan=False)]
@@ -133,7 +133,7 @@ class Provenance(BaseModel):
 
     @property
     def unconfirmed(self) -> bool:
-        """OCR và mô hình thị giác chưa được người xác nhận thì không đủ căn cứ kết luận."""
+        """Giá trị suy ra từ PDF, OCR hay mô hình thị giác chưa được người xác nhận thì không đủ căn cứ kết luận."""
         return self.method in _UNCONFIRMED_METHODS and self.confirmed_by is None
 
 

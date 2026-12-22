@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
@@ -30,7 +31,7 @@ from app.drawing.models import (
     Violation,
     conclude,
 )
-from app.drawing.parsers.dxf import parse_dxf
+from app.drawing.parsers.dxf import DEFAULT_LAYER, parse_dxf
 from app.drawing.parsers.landxml import parse_landxml
 from app.drawing.rules import load_rules
 from app.drawing.sketch import Sketch, build_sketch
@@ -81,6 +82,15 @@ class Upload(BaseModel):
     contains_xml_markup: bool
 
     sketch: bool = False
+    # Mô hình tuyến do hệ thống dựng và người dùng đã xác nhận (phương án được áp dụng, bình đồ PDF).
+    road_model: bool = False
+    # Nét DXF người dùng chọn làm tim tuyến; bỏ trống thì dùng cả lớp TIM_TUYEN.
+    layer: str | None = None
+    part: int | None = None
+
+    @property
+    def processable(self) -> bool:
+        return self.sketch or self.road_model or self.is_dxf or self.contains_xml_markup
 
     @property
     def is_dxf(self) -> bool:
@@ -88,7 +98,7 @@ class Upload(BaseModel):
 
     @property
     def input_name(self) -> str:
-        if self.sketch:
+        if self.sketch or self.road_model:
             return "input.json"
         return "input.dxf" if self.is_dxf else "input.xml"
 
@@ -119,9 +129,30 @@ def project_for(store: Storage, key: str) -> Project:
     return Project.model_validate_json(store.read(f"{key}/project.json"))
 
 
-def upload(store: Storage, key: str, name: str, data: bytes, *, sketch: bool = False) -> str:
+def upload(
+    store: Storage,
+    key: str,
+    name: str,
+    data: bytes,
+    *,
+    sketch: bool = False,
+    road_model: bool = False,
+    attachments: Mapping[str, bytes] | None = None,
+    layer: str | None = None,
+    part: int | None = None,
+) -> str:
+    """Ghi phiên bản mới rồi mới đặt làm hiện hành. `attachments` là tệp truy vết đi kèm (bản gốc, phiếu xác nhận)."""
     revision = uuid4().hex
-    info = Upload(filename=name, sketch=sketch, contains_xml_markup=b"<" in data)
+    for extra, content in (attachments or {}).items():
+        store.write(f"{key}/{revision}/{extra}", content)
+    info = Upload(
+        filename=name,
+        sketch=sketch,
+        road_model=road_model,
+        contains_xml_markup=b"<" in data,
+        layer=layer,
+        part=part,
+    )
     store.write(f"{key}/{revision}/{info.input_name}", data)
     store.write(f"{key}/{revision}/upload.json", info.model_dump_json().encode())
     store.write(f"{key}/current", revision.encode())
@@ -134,6 +165,31 @@ def current(store: Storage, key: str) -> str:
 
 def upload_info(store: Storage, key: str, revision: str) -> Upload:
     return Upload.model_validate_json(store.read(f"{key}/{revision}/upload.json"))
+
+
+def restore(store: Storage, key: str, revision: str) -> None:
+    """Đặt lại phiên bản cũ làm hiện hành. Không xóa phiên bản nào."""
+    if not re.fullmatch("[0-9a-f]{32}", revision):
+        raise FileNotFoundError(revision)
+    upload_info(store, key, revision)
+    store.write(f"{key}/current", revision.encode())
+
+
+def read_model(store: Storage, key: str, revision: str) -> RoadModel:
+    """Đọc bản vẽ của một phiên bản thành mô hình tuyến, không ghi gì vào kho."""
+    project = project_for(store, key)
+    info = upload_info(store, key, revision)
+    data = store.read(f"{key}/{revision}/{info.input_name}")
+    if info.road_model:
+        return RoadModel.model_validate_json(data)
+    if info.sketch:
+        model = build_sketch(Sketch.model_validate_json(data), project)
+    elif info.is_dxf:
+        model = parse_dxf(data, project, layer=info.layer or DEFAULT_LAYER, part=info.part)
+    else:
+        model = parse_landxml(data, project)
+    model.source.file = info.filename
+    return model
 
 
 def result_for(store: Storage, key: str) -> Result:
@@ -170,11 +226,7 @@ def process_project(
 ) -> Result:
     project = project_for(store, key)
     directory = f"{key}/{revision}"
-    info = upload_info(store, key, revision)
-    parse = parse_dxf if info.is_dxf else parse_landxml
-    data = store.read(f"{directory}/{info.input_name}")
-    model = build_sketch(Sketch.model_validate_json(data), project) if info.sketch else parse(data, project)
-    model.source.file = info.filename
+    model = read_model(store, key, revision)
     rules = load_rules(allow_unverified=True)
     if not any(str(project.design_speed_kmh) in rule.thresholds for rule in rules):
         model.source.warnings.append(f"Không có ngưỡng cho tốc độ {project.design_speed_kmh} km/h.")

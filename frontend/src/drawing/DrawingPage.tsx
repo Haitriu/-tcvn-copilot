@@ -1,13 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createProject, processProject, uploadFile, sendArea, sendSketch, saveDrawing, loadProject, type RecentProject, type RuleMode } from "./api";
+import { createProject, processProject, uploadFile, readDxf, sendArea, sendSketch, saveDrawing, loadProject, type DxfCandidate, type DxfPlan, type Position, type RecentProject, type RuleMode } from "./api";
 import { RuleCoverage, RuleModeSelect } from "./RuleCoverage";
 import { RecentProjects } from "./RecentProjects";
 import { MapViewer } from "./MapViewer";
 import { PlacementPanel, type BridgeFile, type Pair, type Picker } from "./PlacementPanel";
 import { ClearancePanel, type ClearanceFinding, type Obstacle } from "./ClearancePanel";
+import { DxfPick } from "./DxfPick";
+import { ReviewSummary } from "./ReviewSummary";
+import { LegalPanel } from "./LegalPanel";
+import { VariantsPanel } from "./VariantsPanel";
+import type { Pvi } from "./ProfileCompare";
 import { ViolationPanel } from "./ViolationPanel";
 import {SiteMap} from "./SiteMap";
 import {ImageTrace} from "./ImageTrace";
+import {PdfPlan,submitPdf,type PdfDraft} from "./PdfPlan";
 import {Library} from "./Library";
 import {locate, type XY} from "./trace";
 import "./drawing.css";
@@ -18,11 +24,20 @@ const provinces: Record<string, string> = {
   "Bắc Ninh": "EPSG:9209", "Nghệ An": "EPSG:9208",
 };
 
+type Tab = "rules" | "legal" | "variants" | "place" | "clearance";
+const tabs: [Tab, string][] = [["rules","Kiểm tiêu chuẩn"],["legal","Pháp lý"],["variants","Phương án"],["place","Đặt cầu"],["clearance","Giao cắt"]];
+
+const roadClasses = {
+  cao_toc: { label: "Đường cao tốc", speeds: [100, 120, 80] },
+  do_thi: { label: "Đường đô thị (chưa có bộ luật)", speeds: [60, 80, 50, 40, 30, 20] },
+};
+
 export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;userId:number }) {
   const [restored, setRestored] = useState(false);
   const [name, setName] = useState("");
   const [province, setProvince] = useState("Hà Nam");
   const [speed, setSpeed] = useState(100);
+  const [roadClass, setRoadClass] = useState<keyof typeof roadClasses>("cao_toc");
   const [terrain, setTerrain] = useState("dong_bang");
   const [id, setId] = useState("");
   const [filename, setFilename] = useState("");
@@ -34,12 +49,18 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
   const [anchor,setAnchor] = useState<Pair|null>(null);
   const [picker,setPicker] = useState<Picker|null>(null);
   const onPicker = useCallback((next:Picker|null)=>setPicker(()=>next), []);
+  const [tab,setTab] = useState<Tab>("rules");
+  const [preview,setPreview] = useState<Position[]|null>(null);
   const [obstacles,setObstacles] = useState<Obstacle[]>([]);
   const [findings,setFindings] = useState<ClearanceFinding[]>([]);
-  useEffect(()=>{setBridge(null);setAnchor(null);onPicker(null);setObstacles([]);setFindings([]);},[id,onPicker]);
+  useEffect(()=>{setBridge(null);setAnchor(null);onPicker(null);setObstacles([]);setFindings([]);setPreview(null);setTab("rules");},[id,onPicker]);
   const [result, setResult] = useState<Awaited<ReturnType<typeof processProject>>>();
   const [selection, setSelection] = useState<{ id?: string; at?: Pair }>({});
-  const [mode,setMode]=useState<"file"|"map"|"image">("file");
+  const [mode,setMode]=useState<"file"|"map"|"image"|"pdf">("file");
+  const [pdfFile,setPdfFile]=useState<File>();
+  const [dxf,setDxf]=useState<{file:File;plan:DxfPlan;chosen:DxfCandidate|null}>();
+  const [pdf,setPdf]=useState<PdfDraft|null>(null);
+  const onPdf=useCallback((next:PdfDraft|null)=>{setPdf(next);setConfirmed(false);},[]);
   const [area,setArea]=useState<XY[]>([]);
   const [anchors,setAnchors]=useState<XY[]>([]);
   const [trace,setTrace]=useState<XY[]>([]);
@@ -51,10 +72,11 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
     if(busy||tool==="pan")return;
     setConfirmed(false);
     if(tool==="boundary")setArea(a=>[...a,point]);
-    else setAnchors(a=>mode==="image"&&a.length>=2?[point]:[...a,point]);
+    else setAnchors(a=>(mode==="image"||mode==="pdf")&&a.length>=2?[point]:[...a,point]);
   }
   function switchMode(next:typeof mode){
-    if(mode!==next)setFilename("");setMode(next);setAnchors([]);setTrace([]);setConfirmed(false);setTool(next==="file"?"pan":"route");setError("");
+    if(mode!==next)setFilename("");if(next!=="pdf")setPdfFile(undefined);if(next!=="file")setDxf(undefined);
+    setMode(next);setAnchors([]);setTrace([]);setConfirmed(false);setTool(next==="file"?"pan":"route");setError("");
   }
   const controller = useRef<AbortController>();
   useEffect(() => () => controller.current?.abort(), []);
@@ -70,7 +92,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
 
   function create() {
     return run("Đang tạo dự án…", async () => {
-      const project = await createProject(name.trim(), provinces[province], speed, terrain);
+      const project = await createProject(name.trim(), provinces[province], speed, terrain, roadClass);
       setId(project.id);
       setWarnings([project.warning]);
     });
@@ -79,20 +101,38 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
   function upload(file?: File) {
     if (!file || busy) return;
     setFilename("");
+    if (/\.pdf$/i.test(file.name)) { switchMode("pdf"); setPdfFile(file); return; }
     if (!/\.(xml|dxf)$/i.test(file.name)) {
-      setError("Hãy chọn tệp .xml hoặc .dxf.");
+      setError("Hãy chọn tệp .xml, .dxf hoặc bình đồ .pdf.");
       return;
     }
+    if (mode === "pdf") switchMode("file");
+    setDxf(undefined);
     return run("Đang tải bản vẽ lên…", async () => {
-      const uploaded = await uploadFile(id, file);
-      setFilename(uploaded.filename);
-      setWarnings(uploaded.warnings);
+      if (/\.dxf$/i.test(file.name)) {
+        const plan = await readDxf(id, file);
+        if (!plan.default_layer) {
+          setDxf({ file, plan, chosen: null });
+          return;
+        }
+      }
+      await send(file);
     });
+  }
+
+  async function send(file: File, centerline?: DxfCandidate) {
+    const uploaded = await uploadFile(id, file, centerline);
+    setDxf(undefined);
+    setFilename(uploaded.filename);
+    setWarnings(uploaded.warnings);
   }
 
   function process(prepare = true) {
     return run("Đang gửi yêu cầu kiểm tra…", async () => {
-      if(prepare && mode!=="file"){
+      if(prepare && mode==="pdf"){
+        const info=await submitPdf(id,pdf!,confirmed);
+        setFilename(info.filename);
+      }else if(prepare && mode!=="file"){
         const info=await sendSketch(id,{source:mode,points:route,lanes:Number(dims.lanes),lane_width:Number(dims.lane_width),
           z_start:Number(dims.z_start),z_end:Number(dims.z_end),confirmed});
         setFilename(info.filename);
@@ -102,6 +142,19 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
       const data = await processProject(id, controller.current.signal, setBusy, ruleMode);
       setWarnings([...new Set([data.warning, ...data.drawing.model.source.warnings,
         ...data.drawing.advisories.map(v => v.explanation)])]);
+      setResult(data);
+    });
+  }
+
+  /** Sau khi áp dụng phương án hoặc quay lại bản cũ: lấy kết quả của bản hiện hành, chưa có thì chạy kiểm. */
+  async function reload(ready: boolean) {
+    setSelection({});
+    if (!ready) return process(false);
+    await run("Đang mở kết quả…", async () => {
+      controller.current = new AbortController();
+      const { signal } = controller.current;
+      const data = await loadProject(id, signal).catch(() => processProject(id, signal, setBusy, ruleMode));
+      setWarnings([...new Set([data.warning, ...data.drawing.model.source.warnings, ...data.drawing.advisories.map(v => v.explanation)])]);
       setResult(data);
     });
   }
@@ -151,9 +204,17 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
             {Object.entries(provinces).map(([p, crs]) => <option key={p} value={p}>{p} · {crs}</option>)}
           </select>
         </label>
+        <label>Loại đường
+          <select data-testid="road-class" value={roadClass} onChange={e => {
+            const next = e.target.value as keyof typeof roadClasses;
+            setRoadClass(next); setSpeed(roadClasses[next].speeds[0]);
+          }}>
+            {Object.entries(roadClasses).map(([key, c]) => <option key={key} value={key}>{c.label}</option>)}
+          </select>
+        </label>
         <label>Tốc độ thiết kế
           <select value={speed} onChange={e => setSpeed(Number(e.target.value))}>
-            {[120, 100, 80].map(n => <option key={n} value={n}>{n} km/h</option>)}
+            {roadClasses[roadClass].speeds.map(n => <option key={n} value={n}>{n} km/h</option>)}
           </select>
         </label>
         <label>Địa hình
@@ -162,6 +223,8 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
           </select>
         </label>
         <button className="p" data-testid="drawing-new-project" disabled={!!busy || !name.trim()}>Tạo dự án</button>
+        {roadClass !== "cao_toc" && <p className="msg warning">Hệ thống chưa có bộ luật cho đường đô thị, vì chưa có bản chính thức
+          của TCVN 13592:2022. Vẫn dựng 3D, đặt cầu và kiểm giao cắt được, nhưng sẽ không kiểm được tiêu chuẩn.</p>}
       </fieldset>
     </form> : <>
       <div className="drawing-heading">
@@ -176,23 +239,29 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
         {id&&<div className="row tools">
           <button className={tool==="pan"?"p":"s"} onClick={()=>setTool("pan")}>Di chuyển</button>
           <button className={tool==="boundary"?"p":"s"} onClick={()=>setTool("boundary")}>Khoanh vùng · {area.length}</button>
-          {mode!=="file"&&<button className={tool==="route"?"p":"s"} onClick={()=>setTool("route")}>{mode==="image"?"Đặt hai mốc":"Vẽ tuyến"} · {anchors.length}</button>}
+          {mode!=="file"&&<button className={tool==="route"?"p":"s"} onClick={()=>setTool("route")}>{mode==="map"?"Vẽ tuyến":"Đặt hai mốc"} · {anchors.length}</button>}
           {tool!=="pan"&&<><button className="s" onClick={()=>{setConfirmed(false);(tool==="route"?setAnchors:setArea)(a=>a.slice(0,-1));}}>Hoàn tác</button>
-          <button className="s" onClick={()=>{setConfirmed(false);(tool==="route"?setAnchors:setArea)([]);}}>Xóa {tool==="route"?"tuyến":"vùng"}</button></>}
+          <button className="s" onClick={()=>{setConfirmed(false);(tool==="route"?setAnchors:setArea)([]);}}>Xóa {tool==="boundary"?"vùng":mode==="map"?"tuyến":"mốc"}</button></>}
         </div>}
-        <SiteMap province={province} area={area} points={route} onPoint={pick}/>
+        <SiteMap province={province} area={area} points={route} line={mode==="pdf"?pdf?.line??[]:mode==="file"&&dxf?dxf.chosen?.line??[]:undefined} onPoint={pick}/>
         <p className="muted">{id?"Kéo để di chuyển, cuộn để phóng to. Vùng cam tự khép từ 3 điểm. Tim tuyến màu xanh.":"Chọn khu vực để xem bản đồ. Kiểm tra lại mã EPSG của hồ sơ trước khi tạo dự án."}</p>
       </div>
       {id&&<fieldset disabled={!!busy} className="site-form"><h2>2. Phương án tuyến</h2>
-        <div className="row tools">{(["file","map","image"] as const).map((k,i)=><button key={k} className={mode===k?"p":"s"} onClick={()=>switchMode(k)}>{["Tệp CAD","Tự vẽ","Dò ảnh"][i]}</button>)}</div>
+        <div className="row tools">{(["file","pdf","map","image"] as const).map((k,i)=><button key={k} className={mode===k?"p":"s"} onClick={()=>switchMode(k)}>{["Tệp CAD","Bình đồ PDF","Tự vẽ","Dò ảnh"][i]}</button>)}</div>
         {mode==="file"?<>
         <label className="drawing-drop" onDragOver={e => e.preventDefault()}
           onDrop={e => { e.preventDefault(); void upload(e.dataTransfer.files[0]); }}>
-          <strong>Kéo thả hoặc chọn tệp .xml, .dxf</strong>
-          <input type="file" accept=".xml,.dxf" data-testid="drawing-upload" disabled={!!busy}
+          <strong>Kéo thả hoặc chọn tệp .xml, .dxf, .pdf</strong>
+          <input type="file" accept=".xml,.dxf,.pdf" data-testid="drawing-upload" disabled={!!busy}
             onChange={e => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
-          LandXML hoặc DXF bình đồ lớp TIM_TUYEN.
+          LandXML, DXF bình đồ hoặc bình đồ PDF.
         </label>
+        {dxf&&<DxfPick plan={dxf.plan} file={dxf.file} chosen={dxf.chosen} onChoose={chosen=>setDxf({...dxf,chosen})}
+          onUse={()=>void run("Đang tải bản vẽ lên…",()=>send(dxf.file,dxf.chosen!))}/>}
+        </>:mode==="pdf"?<>
+        <PdfPlan key={pdfFile?pdfFile.name+pdfFile.size+pdfFile.lastModified:""} id={id} file={pdfFile} onFile={file=>void upload(file)}
+          anchors={anchors} onAnchors={setAnchors} onDraft={onPdf} onImage={()=>switchMode("image")}/>
+        {pdf&&<label><input type="checkbox" checked={confirmed} disabled={!pdf.body} onChange={e=>setConfirmed(e.target.checked)}/> Tôi đã đối chiếu nét tuyến, tỉ lệ, vị trí và thông số với bản vẽ.</label>}
         </>:<>
         {mode==="image"?<ImageTrace onTrace={p=>{setTrace(p);setConfirmed(false);}}/>:<p>Bấm các điểm theo thứ tự từ đầu đến cuối tuyến. Tối đa 120 điểm, chiều dài 50 km.</p>}
         <div className="site-dims">
@@ -207,7 +276,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
         {area.length>0&&area.length<3&&<p>Chọn thêm điểm để khép vùng hoặc xóa vùng.</p>}
         <RuleModeSelect value={ruleMode} onChange={setRuleMode}/>
         <button className="p" data-testid="drawing-process" disabled={!!busy||(area.length>0&&area.length<3)||
-          (mode==="file"?!filename:(!confirmed||route.length<2||Object.values(dims).some(v=>!v.trim())||
+          (mode==="file"?!filename:mode==="pdf"?!pdf?.body||!confirmed:(!confirmed||route.length<2||Object.values(dims).some(v=>!v.trim())||
           (mode==="image"&&(trace.length<2||anchors.length!==2))))} onClick={()=>void process()}>{mode==="file"?"Xử lý bản vẽ":"Dựng 2D, 3D và rà soát"}</button>
       </fieldset>}
     </div>}
@@ -229,14 +298,36 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
         <button className="s" disabled={!!busy} onClick={()=>void run("Đang tải GLB…",()=>saveDrawing(id,"corridor.glb"))}>Tải mô hình 3D GLB</button>}
       <span className="muted">Không dùng kết quả riêng lẻ để kết luận tuân thủ pháp luật.</span>
     </div>}
-    {result && <RuleCoverage coverage={result.coverage}/>}
-    {result && canWrite && <PlacementPanel key={id} id={id} onPicker={onPicker} onBridge={setBridge} onAnchor={setAnchor} />}
-    {result && <ClearancePanel key={"clearance-"+id} id={id} placed={bridge} onPicker={onPicker} onObstacles={setObstacles}
-      onFindings={setFindings} onFocus={at=>setSelection({at})} />}
+    {result && <ReviewSummary id={id} version={result} violations={result.violations} coverage={result.coverage} bridgePlaced={!!bridge}
+      findings={findings} applied={/^phuong-an-\d+\.json$/.test(result.drawing.model.source.file ?? "")} onOpen={setTab}/>}
     {result && <div className="drawing-results">
-      <MapViewer area={area} onSelect={id=>setSelection({id})} id={id} drawing={result.drawing} violations={result.violations} selection={selection}
-        onOverview={() => setSelection({})} picker={picker} anchor={anchor} bridge={bridge} obstacles={obstacles} findings={findings} />
-      <ViolationPanel id={id} violations={result.violations} selected={selection.id} onSelect={id => setSelection({ id })} />
+      <MapViewer area={area} onSelect={id=>{setSelection({id});setTab("rules");}} id={id} drawing={result.drawing} violations={result.violations} selection={selection}
+        onOverview={() => setSelection({})} picker={picker} anchor={anchor} bridge={bridge} obstacles={obstacles} findings={findings} compare={preview} />
+      <div className="drawing-tools">
+        <div role="tablist" aria-label="Các bước làm việc" className="drawing-tabs">
+          {tabs.map(([key,label])=><button key={key} type="button" role="tab" id={"tab-"+key} aria-controls={"panel-"+key}
+            aria-selected={tab===key} onClick={()=>setTab(key)}>{label}</button>)}
+        </div>
+        {/* Các bảng luôn được giữ lại để không mất dữ liệu đang nhập khi đổi bước. */}
+        <div role="tabpanel" id="panel-rules" aria-labelledby="tab-rules" hidden={tab!=="rules"}>
+          <ViolationPanel id={id} violations={result.violations} evaluated={!!result.coverage && result.coverage.conclusion !== "no_basis"} selected={selection.id} onSelect={id => setSelection({ id })} />
+          <RuleCoverage coverage={result.coverage}/>
+        </div>
+        <div role="tabpanel" id="panel-legal" aria-labelledby="tab-legal" hidden={tab!=="legal"}>
+          <LegalPanel key={id} id={id} active={tab==="legal"} version={result}/>
+        </div>
+        <div role="tabpanel" id="panel-variants" aria-labelledby="tab-variants" hidden={tab!=="variants"}>
+          <VariantsPanel key={id} id={id} active={tab==="variants"} mode={ruleMode} busy={!!busy} profile={result.drawing.model.alignment.vertical as Pvi[]}
+            onPreview={setPreview} onChanged={reload}/>
+        </div>
+        <div role="tabpanel" id="panel-place" aria-labelledby="tab-place" hidden={tab!=="place"}>
+          <PlacementPanel key={id} id={id} active={tab==="place"} onPicker={onPicker} onBridge={setBridge} onAnchor={setAnchor} />
+        </div>
+        <div role="tabpanel" id="panel-clearance" aria-labelledby="tab-clearance" hidden={tab!=="clearance"}>
+          <ClearancePanel key={id} id={id} active={tab==="clearance"} placed={bridge} onPicker={onPicker} onObstacles={setObstacles}
+            onFindings={setFindings} onFocus={at=>setSelection({at})} />
+        </div>
+      </div>
     </div>}
   </section>;
 }

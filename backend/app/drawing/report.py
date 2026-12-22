@@ -5,6 +5,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+from app.drawing.legal import LegalCheck
 from app.drawing.models import Conclusion, RoadModel, RuleMode, RuleOutcome, Violation
 
 
@@ -20,6 +21,14 @@ _STATUS = {
     "insufficient_data": "Thiếu dữ liệu",
     "error": "Lỗi xử lý",
 }
+VALIDITY = {
+    "in_force": "Còn hiệu lực",
+    "partially_amended": "Còn hiệu lực, đã sửa đổi",
+    "expired": "Hết hiệu lực",
+    "not_yet_effective": "Chưa có hiệu lực",
+    "unknown": "Chưa rõ",
+    "not_found": "Chưa có trong cơ sở dữ liệu",
+}
 _CONCLUSION = {
     "no_basis": "Không đủ căn cứ: chưa có luật nào được đánh giá.",
     "partial": "Một phần: còn luật thiếu dữ liệu hoặc lỗi, chưa thể kết luận cả tuyến.",
@@ -34,6 +43,7 @@ def build_report_xlsx(
     outcomes: Sequence[RuleOutcome] | None = None,
     mode: RuleMode | None = None,
     conclusion: Conclusion | None = None,
+    legal: LegalCheck | None = None,
 ) -> bytes:
     workbook = Workbook()
     sheet = workbook.active
@@ -120,6 +130,27 @@ def build_report_xlsx(
         for i, width in enumerate((16, 20, 14, 70), 1):
             coverage.column_dimensions[get_column_letter(i)].width = width
         for row in coverage:
+            for cell in row:
+                if cell.data_type == "f":
+                    cell.data_type = "s"
+    if legal is not None:
+        sheet = workbook.create_sheet("Văn bản viện dẫn")
+        sheet.append([f"{legal.message} Tra hiệu lực tại ngày {legal.at_date:%d/%m/%Y}."])
+        sheet.append(["Nguồn chữ", legal.source or "Dự án chưa có bản vẽ chứa chữ"])
+        sheet.append(["Văn bản", "Nơi nhắc đến", "Hiệu lực", "Văn bản hiện hành", "Diễn giải"])
+        for cell in sheet[3]:
+            cell.font = Font(bold=True, color="FFFFFF")
+            cell.fill = PatternFill("solid", fgColor="18516B")
+        for reference in (*legal.cited, *legal.rule_basis):
+            sheet.append([reference.key, "; ".join(reference.places), VALIDITY[reference.status],
+                          reference.current_key or "", reference.message])
+        sheet.append([])
+        sheet.append(["Chưa kiểm"])
+        for note in legal.not_checked:
+            sheet.append([note])
+        for i, width in enumerate((30, 50, 24, 26, 70), 1):
+            sheet.column_dimensions[get_column_letter(i)].width = width
+        for row in sheet:
             for cell in row:
                 if cell.data_type == "f":
                     cell.data_type = "s"

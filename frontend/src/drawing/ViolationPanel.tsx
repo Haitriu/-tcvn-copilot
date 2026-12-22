@@ -17,11 +17,13 @@ export function comparison({ measured, required }: Violation): string {
 interface Props {
   id: string;
   violations: Violation[];
+  /** Có ít nhất một luật đã được đánh giá. */
+  evaluated: boolean;
   selected?: string;
   onSelect: (id: string) => void;
 }
 
-export function ViolationPanel({ id, violations, selected, onSelect }: Props) {
+export function ViolationPanel({ id, violations, evaluated, selected, onSelect }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const active=useRef<HTMLButtonElement>(null);
@@ -43,7 +45,9 @@ export function ViolationPanel({ id, violations, selected, onSelect }: Props) {
     </div>
     {error && <div role="alert" className="msg bad">{error}</div>}
     <div className="drawing-list">
-      {!violations.length && <p className="msg good">Chưa có phát hiện trong phạm vi đã kiểm. Xem thêm cảnh báo về dữ liệu còn thiếu.</p>}
+      {!violations.length && (evaluated
+        ? <p className="msg info">Chưa có phát hiện trong phạm vi đã kiểm. Đây không phải kết luận đạt. Xem các luật chưa kiểm được ở bảng dưới.</p>
+        : <p className="msg warning" role="alert"><strong>Chưa kiểm được luật nào.</strong> Không có vi phạm trong danh sách không có nghĩa là thiết kế đạt. Lý do của từng luật ở bảng dưới.</p>)}
       {violations.map(v => <div key={v.id}><button ref={selected===v.id?active:null} data-testid="violation-row"
         aria-pressed={selected === v.id} onClick={() => onSelect(v.id)}>
         <span><strong>{station(v.sta_from)}{v.sta_from !== v.sta_to && " – " + station(v.sta_to)}</strong>{" "}

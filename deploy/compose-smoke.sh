@@ -39,3 +39,8 @@ for url in ("http://127.0.0.1:8000/health", "http://web/api/health"):
             raise SystemExit(f"Health check không đạt: {url}")
         print(f"PASS {url}")
 PY
+
+# Đi hết một lượt thật: đăng nhập, tải bản vẽ mẫu, worker kiểm, đọc vi phạm và mô hình 3D qua nginx.
+export SMOKE_PASSWORD="$(openssl rand -hex 16)"
+"${compose[@]}" exec -T -e ADMIN_PASSWORD="$SMOKE_PASSWORD" api python -m app.auth.create_admin --username smoke
+"${compose[@]}" exec -T -e SMOKE_PASSWORD api python - < deploy/smoke_drawing.py

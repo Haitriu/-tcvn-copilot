@@ -1,13 +1,13 @@
 const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const origin = 'http://127.0.0.1:5173';
+const origin = process.env.E2E_BASE_URL || 'http://127.0.0.1:5173';
 const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGO4dOc6AAUJAoY3hQNyAAAAAElFTkSuQmCC', 'base64');
 
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.E2E_CHROMIUM,
     args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-  const page = await browser.newPage({viewport:{width:1440,height:900},serviceWorkers:'block'});
+  const page = await browser.newPage({viewport:{width:1180,height:700},serviceWorkers:'block'});
   const unexpected = [], errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.route(/^https?:/, route => {
@@ -32,16 +32,18 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
 
     // Cầu S2-05 của Dot: bản mặt [0,20] × [-3,3], cao độ 5–6 m. Đặt đúng tọa độ thiết kế.
     const fixture = path.resolve(__dirname,'../../../samples/drawing/s2-05-ngatu-so/bridge.infra.json');
-    await page.getByText('Đặt cầu lên bản đồ',{exact:true}).click();
+    const tab = name => page.getByRole('tab',{name}).click();
+    await tab('Đặt cầu');
     await page.getByLabel('Mô hình hạ tầng JSON').setInputFiles(fixture);
     const panel = page.locator('.clearance-panel');
-    await panel.locator('summary').click();
     await page.getByLabel('Cầu cần hiển thị').selectOption('HN01-DEMO-BRIDGE');
 
     // Chưa đặt cầu thì phải từ chối, không trả kết quả rỗng.
+    await tab('Giao cắt');
     await panel.getByRole('button',{name:'Kiểm giao cắt'}).click();
     await panel.getByText('Hãy đặt cầu lên bản đồ trước khi kiểm giao cắt.').waitFor();
 
+    await tab('Đặt cầu');
     await page.getByLabel('Phương pháp đặt').selectOption('snap');
     await page.getByLabel('Điểm thiết kế 1 (Đông, Bắc)').fill('585060.8431,2323614.1757');
     await page.getByLabel('Phương vị thiết kế (°)').fill('90');
@@ -53,15 +55,17 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     await page.getByText('Đã hiển thị cầu 3D.',{exact:true}).waitFor({timeout:30000});
     await page.waitForTimeout(1500);
 
+    await tab('Giao cắt');
     // Vẽ một ô quanh tâm khung nhìn (camera đang nhìn vào đầu cầu).
     const canvas = page.getByTestId('drawing-viewer').locator('canvas');
     const draw = async (low,high) => {
       await panel.getByLabel('Cao độ đáy vật cản (m)').fill(low);
       await panel.getByLabel('Cao độ đỉnh vật cản (m)').fill(high);
       await panel.getByRole('button',{name:'Vẽ vật cản trên bản đồ'}).click();
+      await canvas.scrollIntoViewIfNeeded();
       const size = await canvas.boundingBox();
       for (const [dx,dy] of [[-60,-60],[60,-60],[60,60],[-60,60]])
-        await canvas.click({position:{x:size.width/2+dx,y:size.height/2+dy},delay:20});
+        await page.mouse.click(size.x+size.width/2+dx,size.y+size.height/2+dy,{delay:20});
       await panel.getByRole('button',{name:'Khép vật cản (4 điểm)'}).click();
     };
     const result = async () => {
@@ -92,15 +96,17 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     if (process.env.E2E_OUT) {
       require('node:fs').mkdirSync(process.env.E2E_OUT,{recursive:true});
       await page.waitForTimeout(2500);
-      await page.screenshot({path:path.join(process.env.E2E_OUT,'clearance.png'),fullPage:true});
+      await page.screenshot({path:path.join(process.env.E2E_OUT,'clearance.png'),fullPage:false});
     }
 
     // Đặt lại cầu ở chỗ khác: kết quả cũ phải biến mất và kiểm lại thì hết giao.
+    await tab('Đặt cầu');
     await page.getByLabel('Điểm chọn trên bản đồ 1').fill('105.82,21.008');
     await page.waitForFunction(()=>document.querySelector('.placement-panel button.p')?.disabled===false);
     await page.getByRole('button',{name:'Lưu vị trí và xem cầu'}).click();
     await panel.getByTestId('clearance-report').waitFor({state:'detached'});
     await page.getByText('Đã lưu vị trí cầu.',{exact:true}).waitFor();
+    await tab('Giao cắt');
     assert.deepEqual(await result(),[]);
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(errors,[]);

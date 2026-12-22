@@ -1,0 +1,163 @@
+// Trang Giao thông: nạp ví dụ giả, chạy, đối chiếu số trên màn hình với phản hồi API, quá tải, phương án xấu hơn, ô trống, tệp JSON, vai viewer.
+// Chạy: E2E_PASSWORD=... PLAYWRIGHT=<đường dẫn module playwright> [E2E_BASE_URL=http://127.0.0.1:5173] node docs/drawing/e2e/traffic.cjs
+const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const origin = new URL(process.env.E2E_BASE_URL || 'http://127.0.0.1:5173').origin;
+const sample = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../samples/traffic/g4-03-estimate/request.json'), 'utf8'));
+const vi = (v, d) => v.toLocaleString('vi-VN', { minimumFractionDigits: d, maximumFractionDigits: d });
+
+(async () => {
+  const browser = await chromium.launch({ executablePath: process.env.E2E_CHROMIUM });
+  const errors = [], unexpected = [];
+  async function open(username, password) {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
+    const page = await context.newPage();
+    page.setDefaultTimeout(10000);
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('dialog', dialog => dialog.accept());
+    await page.route(/^https?:/, route => {
+      const host = new URL(route.request().url()).origin;
+      if (host === origin) return route.continue();
+      unexpected.push(host);
+      return route.abort();
+    });
+    await page.goto(origin);
+    await page.locator('input').first().fill(username);
+    await page.locator('input[type=password]').fill(password);
+    await page.getByRole('button', { name: 'Đăng nhập' }).click();
+    await page.getByRole('button', { name: 'Giao thông', exact: true }).click();
+    return page;
+  }
+  const runEstimate = async page => {
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/traffic/estimate')),
+      page.getByRole('button', { name: 'Chạy ước tính' }).click(),
+    ]);
+    return { status: response.status(), sent: response.request().postDataJSON(), data: await response.json() };
+  };
+  // Số trên ba thẻ và bảng từng hướng phải đúng bằng số trong phản hồi API (đã làm tròn).
+  const checkNumbers = async (page, data) => {
+    const [a, b] = [data.scenarios.existing, data.scenarios.project];
+    const worst = s => Math.max(...s.links.map(l => l.vc), ...s.junctions.flatMap(j => j.movements.map(m => m.vc)));
+    for (const [id, digits, of] of [
+      ['delay', 1, s => s.totals.average_delay_s], ['time', 1, s => s.totals.total_travel_time_veh_h], ['vc', 2, worst],
+    ]) {
+      const card = page.getByTestId(`traffic-card-${id}`);
+      assert.equal(await card.getByTestId('before').innerText(), vi(of(a), digits), `Thẻ ${id}, trước`);
+      assert.equal(await card.getByTestId('after').innerText(), vi(of(b), digits), `Thẻ ${id}, sau`);
+    }
+    for (const m of a.junctions[0].movements) {
+      const after = b.junctions[0].movements.find(x => x.connection === m.connection) ?? b.links.find(l => l.id === m.connection);
+      const arm = edge => `Nhánh ${edge.split('_')[1].toUpperCase()}`;
+      const text = await page.getByTestId('traffic-move').filter({ hasText: `${arm(m.from_edge)} → ${arm(m.to_edge)}` }).innerText();
+      for (const vc of [m.vc, after.vc]) assert.ok(text.includes(vi(vc, 2)), `${m.connection}: bảng thiếu v/c ${vi(vc, 2)}: ${text}`);
+      assert.ok(text.includes(vi(m.delay_s, 1)), `${m.connection}: bảng thiếu độ trễ`);
+      assert.equal(await page.locator(`[data-move="${m.connection}"][data-vc="${m.vc}"]`).count() > 0, true, 'Sơ đồ dùng đúng v/c của API');
+    }
+    assert.deepEqual(await page.getByTestId('traffic-cycle').allInnerTexts(), [a, b].map(s => `${vi(s.junctions[0].cycle_s, 1)} giây`));
+    assert.equal(await page.getByTestId('traffic-warnings').locator('li').count(), data.warnings.length, 'Hiện đủ cảnh báo');
+    const notes = await page.getByTestId('traffic-notes').innerText();
+    for (const note of data.method_notes) assert.ok(notes.includes(note), `Thiếu ghi chú: ${note}`);
+    assert.match(await page.getByTestId('traffic-label').innerText(), /^Ước tính sơ bộ, chưa hiệu chỉnh với số đếm thực/);
+    assert.doesNotMatch(await page.locator('main').innerText(), /(^|[^\p{L}])đạt([^\p{L}]|$)/iu, 'Trang không được kết luận "đạt"');
+  };
+
+  try {
+    const page = await open('admin', process.env.E2E_PASSWORD);
+    const badge = page.getByTestId('traffic-origin');
+    const volume = page.getByLabel('Nhánh A → Nhánh B: lưu lượng');
+
+    // Mẫu trống: 4 nhánh, 12 hướng, không ô số nào điền sẵn.
+    await page.getByRole('button', { name: 'Nạp ví dụ giả' }).waitFor();
+    assert.equal(await page.getByLabel(/→ .*: lưu lượng$/).count(), 12);
+    assert.deepEqual([...new Set(await page.locator('.traffic input[type=number]').evaluateAll(list => list.map(i => i.value)))], ['']);
+    assert.equal(await badge.count(), 0);
+    let result = await runEstimate(page);
+    assert.equal(result.status, 422);
+    await page.getByTestId('traffic-problems').getByText('Thời gian tổn thất mỗi pha').or(page.getByText(/ô khác, đã viền đỏ/)).first().waitFor();
+    assert.equal(await page.getByLabel('Thời gian tổn thất mỗi pha').getAttribute('aria-invalid'), 'true');
+
+    // Ví dụ giả: gửi đúng số của mẫu gốc, nhãn hiện rõ.
+    await page.getByRole('button', { name: 'Nạp ví dụ giả' }).click();
+    assert.equal(await badge.innerText(), 'Ví dụ giả, chưa hiệu chỉnh');
+    result = await runEstimate(page);
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.sent, sample, 'Ví dụ trên giao diện phải gửi đúng mẫu G4-03');
+    await checkNumbers(page, result.data);
+    assert.equal(await page.getByTestId('traffic-worse').count(), 0);
+
+    // Tăng một lưu lượng cho quá tải: nhãn đổi, kết quả cũ bị đánh dấu, có cảnh báo v/c ≥ 1.
+    await volume.fill('3000');
+    assert.equal(await badge.innerText(), 'Sửa từ ví dụ giả, chưa hiệu chỉnh');
+    await page.getByTestId('traffic-stale').waitFor();
+    result = await runEstimate(page);
+    assert.ok(result.data.scenarios.project.junctions[0].max_vc >= 1);
+    await checkNumbers(page, result.data);
+    assert.match(await page.getByTestId('traffic-warnings').innerText(), /Nhánh A → Nhánh B: v\/c = \d+\.\d+ ≥ 1/);
+    await page.getByTestId('traffic-overload').getByText('Nhánh A → Nhánh B').waitFor();
+
+    // Cầu quá dài và hẹp: phải nói rõ là xấu hơn.
+    await volume.fill('900');
+    await page.getByLabel('Cầu vượt Nhánh A → Nhánh C: năng lực').fill('100');
+    result = await runEstimate(page);
+    assert.ok(result.data.comparison.totals.average_delay_s.change > 0);
+    await checkNumbers(page, result.data);
+    await page.getByTestId('traffic-worse').getByText('Phương án xấu hơn hiện trạng').waitFor();
+    assert.match(await page.getByTestId('traffic-card-delay').innerText(), /xấu hơn/);
+
+    // Tải xuống rồi tải lên lại: cùng số liệu, vẫn nhớ là sửa từ ví dụ giả.
+    const [saved] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Tải xuống JSON' }).click()]);
+    const file = fs.readFileSync(await saved.path());
+    await page.getByRole('button', { name: 'Xóa để nhập mới' }).click();
+    assert.equal(await badge.count(), 0);
+    const picker = page.getByLabel('Tệp số liệu giao thông JSON');
+    await picker.setInputFiles({ name: 'giao-thong.json', mimeType: 'application/json', buffer: file });
+    await badge.waitFor();
+    assert.equal(await badge.innerText(), 'Sửa từ ví dụ giả, chưa hiệu chỉnh');
+    result = await runEstimate(page);
+    assert.deepEqual(result.sent, JSON.parse(file));
+    // Tệp có phần bảng không sửa được thì từ chối, không âm thầm bỏ bớt.
+    const extra = structuredClone(sample);
+    extra.project.operations.push({ op: 'set_edge_capacity', edge: 'arm_a_in', capacity_veh_h: 4000 });
+    await picker.setInputFiles({ name: 'khac.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(extra)) });
+    await page.getByText('Tệp có phần mà bảng này chưa sửa được (tại project.operations', { exact: false }).waitFor();
+
+    // Bỏ trống một ô: chỉ đúng ô đó bị báo, bấm vào tên thì con trỏ tới ô.
+    await volume.fill('');
+    result = await runEstimate(page);
+    assert.equal(result.status, 422);
+    const items = page.getByTestId('traffic-problems').locator('li');
+    assert.deepEqual(await items.allInnerTexts(), ['Nhánh A → Nhánh B: lưu lượng: chưa nhập']);
+    assert.equal(await page.locator('[aria-invalid=true]').count(), 1);
+    assert.equal(await volume.getAttribute('aria-invalid'), 'true');
+    assert.equal(await page.getByTestId('traffic-results').count(), 0, 'Không để kết quả cũ cạnh lỗi');
+    await items.getByRole('button').click();
+    assert.equal(await volume.evaluate(e => e === document.activeElement), true);
+    // Dòng bão hòa thiếu do mô hình báo (không phải pydantic) cũng phải chỉ đúng ô.
+    await volume.fill('900');
+    await page.getByLabel('Nhánh B → Nhánh A: dòng bão hòa').fill('');
+    await runEstimate(page);
+    assert.deepEqual(await items.allInnerTexts(), ['Nhánh B → Nhánh A: dòng bão hòa: chưa nhập']);
+
+    // Vai viewer dùng được trọn vẹn.
+    const viewer = { username: `xem_${Date.now()}`, password: crypto.randomBytes(18).toString('base64url') };
+    const status = await page.evaluate(async body => (await fetch('/api/admin/users', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionStorage.getItem('access')}` }, body: JSON.stringify(body),
+    })).status, { ...viewer, role: 'viewer' });
+    assert.equal(status, 201);
+    const other = await open(viewer.username, viewer.password);
+    await other.getByRole('button', { name: 'Nạp ví dụ giả' }).click();
+    result = await runEstimate(other);
+    assert.equal(result.status, 200);
+    await checkNumbers(other, result.data);
+
+    assert.deepEqual(errors, []);
+    assert.deepEqual(unexpected, []);
+    console.log('PASS giao thông: số khớp API, quá tải, xấu hơn, ô trống, tệp JSON, viewer');
+  } finally {
+    await browser.close();
+  }
+})().catch(error => { console.error(error); process.exit(1); });

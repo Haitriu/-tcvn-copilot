@@ -1,0 +1,152 @@
+import { useEffect, useRef, useState } from "react";
+import { postJson, request } from "../api";
+import type { Position, RuleMode } from "./api";
+import { ProfileCompare, type Pvi } from "./ProfileCompare";
+
+interface Ref { rule_id: string; title: string; sta_from: number; sta_to: number }
+interface Variant {
+  rank: number; fail_count_before: number; fail_count_after: number;
+  length_before_m: number; length_after_m: number; explanation: string;
+  changes: { variable: string; target: string; parameter: string; before: number; after: number; unit: string }[];
+  resolved: Ref[]; remaining: Ref[]; new: Ref[];
+  model: { alignment: { vertical: Pvi[] } };
+}
+interface Found {
+  revision: string; found: boolean; message: string; label: string; runs: number; fail_count: number;
+  variants: Variant[]; notes: string[]; centerlines: { coordinates: Position[] }[];
+}
+interface Revision { id: string; filename: string; created_at: string; current: boolean }
+
+const parameterLabel: Record<string, string> = {
+  radius: "Bán kính cung", spiral: "Chuyển tiếp hai đầu", spiral_in: "Chuyển tiếp đầu vào",
+  spiral_out: "Chuyển tiếp đầu ra", pvi_elev: "Cao độ đỉnh trắc dọc", vertical_curve: "Chiều dài cong đứng",
+};
+const number = new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 });
+const message = (e: unknown) => e instanceof Error && !(e instanceof TypeError) ? e.message : "Không kết nối được máy chủ.";
+
+/** Chỉ vẽ lên bản đồ khi bình đồ thực sự đổi, vì đổi trắc dọc thì hai tim tuyến trùng nhau. */
+function planLine(data: Found, i: number) {
+  const moved = data.variants[i]?.changes.some(c => c.parameter === "radius" || c.parameter.startsWith("spiral"));
+  return moved ? data.centerlines[i].coordinates : null;
+}
+
+function Rules({ label, items }: { label: string; items: Ref[] }) {
+  return <p><strong>{label}:</strong> {items.length ? items.map(r => `${r.rule_id} (${r.title})`).join("; ") : "không có"}</p>;
+}
+
+export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onChanged }: {
+  id: string; active: boolean; mode: RuleMode; profile: Pvi[]; busy: boolean;
+  onPreview: (line: Position[] | null) => void;
+  /** Bản hiện hành đã đổi. `ready`: kết quả của bản đó đã có sẵn, không cần chạy lại. */
+  onChanged: (ready: boolean) => Promise<void>;
+}) {
+  const base = "/drawing/projects/" + encodeURIComponent(id);
+  const [keep, setKeep] = useState({ horizontal: true, vertical: true });
+  const [found, setFound] = useState<{ data: Found; request: unknown }>();
+  const [chosen, setChosen] = useState(1);
+  const [revisions, setRevisions] = useState<Revision[]>([]);
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
+  const load = useRef(0);
+
+  async function refresh() {
+    const turn = ++load.current;
+    const items = await request<Revision[]>(base + "/revisions").catch(() => []);
+    if (turn === load.current) setRevisions(items);
+  }
+  useEffect(() => {
+    // Bản vẽ hiện hành đổi thì phương án cũ không còn đúng.
+    setFound(undefined); setChosen(1); onPreview(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [base, profile]);
+  useEffect(() => {
+    if (active) void refresh();
+    return () => { load.current++; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, base, profile]);
+
+  async function run(text: string, action: () => Promise<void>) {
+    setStatus(text); setError("");
+    try { await action(); } catch (e) { setError(message(e)); } finally { setStatus(""); }
+  }
+
+  function search() {
+    return run("Đang tìm phương án…", async () => {
+      setFound(undefined); onPreview(null);
+      const body = { budget: 400, mode, bounds: keep };
+      const data = await postJson<Found>(base + "/variants", body);
+      setFound({ data, request: body }); setChosen(1);
+      onPreview(planLine(data, 0));
+    });
+  }
+
+  function apply(rank: number) {
+    if (!found) return;
+    return run("Đang tạo phiên bản mới…", async () => {
+      await postJson(base + "/variants/apply", { revision: found.data.revision, rank, request: found.request });
+      onPreview(null);
+      await onChanged(false);
+    });
+  }
+
+  function restore(revision: string) {
+    return run("Đang quay lại phiên bản cũ…", async () => {
+      await request(`${base}/revisions/${revision}/restore`, { method: "POST" });
+      onPreview(null);
+      await onChanged(true);
+    });
+  }
+
+  const variant = found?.data.variants.find(v => v.rank === chosen);
+  const disabled = !!status || busy;
+  return <div className="variants-panel">
+    <h3>Phương án giảm vi phạm</h3>
+    <p>Hệ thống thử đổi bán kính, chuyển tiếp, cao độ đỉnh trắc dọc và cong đứng rồi chạy lại bộ luật.
+      Điểm đầu, điểm cuối, hướng các đoạn thẳng, số làn và tốc độ giữ nguyên.</p>
+    <fieldset className="row" disabled={disabled}>
+      <label><input type="checkbox" checked={keep.horizontal} onChange={e => setKeep({ ...keep, horizontal: e.target.checked })}/> Cho đổi bình đồ</label>
+      <label><input type="checkbox" checked={keep.vertical} onChange={e => setKeep({ ...keep, vertical: e.target.checked })}/> Cho đổi trắc dọc</label>
+      <button type="button" className="p" data-testid="variants-search" onClick={() => void search()}>Tìm phương án</button>
+    </fieldset>
+    {status && <p role="status">{status}</p>}
+    {error && <p className="msg bad" role="alert">{error}</p>}
+    {found && <div data-testid="variants-result">
+      <p className={"msg " + (found.data.found ? "info" : "warning")}>{found.data.message}</p>
+      {found.data.variants.length > 1 && <div className="row tools" role="group" aria-label="Chọn phương án">
+        {found.data.variants.map((v, i) => <button key={v.rank} type="button" className={v.rank === chosen ? "p" : "s"}
+          aria-pressed={v.rank === chosen}
+          onClick={() => { setChosen(v.rank); onPreview(planLine(found.data, i)); }}>
+          Phương án {v.rank}: {v.fail_count_before} → {v.fail_count_after} vi phạm</button>)}
+      </div>}
+      {variant && <>
+        <p data-testid="variant-count"><strong>{variant.fail_count_before} → {variant.fail_count_after} vi phạm</strong>
+          {" "}· dài {number.format(variant.length_before_m)} m → {number.format(variant.length_after_m)} m</p>
+        <div className="clearance-table"><table>
+          <caption>Thay đổi so với bản đang xem</caption>
+          <thead><tr><th scope="col">Yếu tố</th><th scope="col">Trước</th><th scope="col">Sau</th></tr></thead>
+          <tbody>{variant.changes.map(c => <tr key={c.variable}>
+            <th scope="row">{parameterLabel[c.parameter] ?? c.parameter}<small>{c.target}</small></th>
+            <td>{c.before === 0 && c.parameter.startsWith("spiral") ? "không có" : `${number.format(c.before)} ${c.unit}`}</td>
+            <td>{number.format(c.after)} {c.unit}</td>
+          </tr>)}</tbody>
+        </table></div>
+        {variant.changes.some(c => c.parameter === "pvi_elev" || c.parameter === "vertical_curve") &&
+          <ProfileCompare before={profile} after={variant.model.alignment.vertical}/>}
+        <Rules label="Hết vi phạm" items={variant.resolved}/>
+        <Rules label="Còn lại" items={variant.remaining}/>
+        <Rules label="Mới phát sinh" items={variant.new}/>
+        <p className="msg warning">{found.data.label}</p>
+        <button type="button" className="p" data-testid="variant-apply" disabled={disabled} onClick={() => void apply(variant.rank)}>
+          Áp dụng phương án {variant.rank} và kiểm lại</button>
+        <p className="muted">Áp dụng tạo phiên bản mới. Bản hiện tại vẫn được giữ và quay lại được.</p>
+      </>}
+      <details><summary>Phạm vi chưa xét ({found.data.notes.length})</summary><ul>{found.data.notes.map(n => <li key={n}>{n}</li>)}</ul></details>
+    </div>}
+    <h3>Các phiên bản</h3>
+    <ol className="revision-list" data-testid="revision-list">{revisions.map(r => <li key={r.id}>
+      <span>{r.filename} <small className="muted">{new Date(r.created_at).toLocaleString("vi-VN")}</small></span>
+      {r.current ? <span className="badge info">đang dùng</span>
+        : <button type="button" className="s" disabled={disabled} onClick={() => void restore(r.id)}>Quay lại bản này</button>}
+    </li>)}</ol>
+  </div>;
+}

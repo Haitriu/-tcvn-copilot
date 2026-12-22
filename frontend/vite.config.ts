@@ -5,5 +5,5 @@ import cesium from "vite-plugin-cesium";
 // Dev: gọi API qua proxy /api → http://127.0.0.1:8000 (bỏ tiền tố /api).
 export default defineConfig({
   plugins: [react(), cesium()],
-  server: { proxy: { "/api": { target: "http://127.0.0.1:8000", rewrite: (p) => p.replace(/^\/api/, "") } } },
+  server: { proxy: { "/api": { target: process.env.API_TARGET ?? "http://127.0.0.1:8000", rewrite: (p) => p.replace(/^\/api/, "") } } },
 });

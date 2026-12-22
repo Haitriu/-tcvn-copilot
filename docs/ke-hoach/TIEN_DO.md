@@ -1,49 +1,42 @@
-# Tiến độ so với kế hoạch tổng thể (cập nhật 17/12/2026)
+# Tiến độ so với kế hoạch tổng thể (cập nhật 22/12/2026)
 
 Đọc cùng `KE_HOACH_TONG_THE.md` và `PHAN_CONG_DOT_DUET.md`. File này chỉ ghi trạng thái, không đổi kế hoạch.
 
-## Mục tiêu của dự án và khoảng cách còn lại
+**Tóm lại:** luồng từ bản vẽ tới mô hình 3D trên bản đồ, kiểm tra, đề xuất phương án và ước tính giao thông đã chạy liền mạch trên một trang. Hệ thống **chưa dùng để kết luận được**: chưa luật nào có chuyên gia duyệt, chưa có hồ sơ thiết kế thật nào để đo độ chính xác, và chưa có bộ luật cho đường đô thị hay cầu.
 
-Mục tiêu: kỹ sư tải hồ sơ thiết kế dưới mọi dạng tệp, hệ thống dựng 3D đặt lên bản đồ thật, tự kiểm tra kỹ thuật, kiểm tra pháp lý, rồi đề xuất phương án tối ưu hơn.
+## Theo mục tiêu ban đầu
 
-| Khả năng | Trạng thái |
-|---|---|
-| Đọc LandXML, DXF (lớp `TIM_TUYEN`), bản phác | Có, từ trước |
-| Đọc PDF, IFC, DWG, ảnh bản vẽ | **Chưa có** (G2) |
-| Mô hình nhiều tuyến, cầu, nguồn gốc từng giá trị (`InfraModel` v2) | Có (S1-03), chưa có parser nào điền vào |
-| Dựng thân đường 3D (GLB) | Có, từ trước |
-| Dựng cầu 3D: bản mặt, trụ, mố, cầu dẫn | Có (S2-01), đo khớp tham số trong 1 cm |
-| Đặt công trình lên bản đồ: hai điểm neo, khớp tim đường, xoay, nâng | Có (S2-03), sai dưới 1 cm |
-| API theo dự án cho mô hình hạ tầng, phép đặt, GLB cầu | Có (PR #46) |
-| Chỉ mục dự án, phiên bản, lần chạy trong DB | Có (S1-01) |
-| Gói hiện trạng ngoại tuyến (OSM, DEM) và nối vào pipeline | Có (S1-04, S1-07). Gói `hn01` thật ở ngoài Git, chưa kiểm G-CROSS trên đó |
-| Giao diện đặt công trình, hiện cầu trên Cesium | Đang làm (S2-04, PR #50 của Dot): CI E2E đỏ vì lần tải `bridge.glb` từ giao diện bị 401, chờ Dot sửa |
-| Kiểm kinh tuyến trục theo tỉnh (G-CRS) | Có (S1-08), **tùy chọn, chưa bật mặc định**: chờ quyết định phạm vi ở #18 và chưa kiểm với GeoJSON HDX thật |
-| Kiểm kỹ thuật bằng luật (14 luật đường cao tốc) | Chạy được ở chế độ demo. **Chưa luật nào được chuyên gia duyệt** |
-| Chế độ "đã duyệt" và độ phủ năm trạng thái | Có (S0-05) |
-| Bộ luật cho đường đô thị, cầu, va chạm, pháp lý | **Chưa có**: cần bản chính thức TCVN 13592:2022, 11823:2017 và quyết định ở CCR-002 |
-| Kiểm va chạm 3D với hiện trạng, tĩnh không | **Chưa có** (S2-06) |
-| Thanh tra pháp lý: hiệu lực văn bản, thành phần hồ sơ | **Chưa có** (G3). Lô 6 PDF pháp lý đã thu (S1-09, 404 trang, 258 trang cần OCR) nhưng nằm ngoài Git; S1-10 (nạp, golden set, đo `hit@k`/`mrr`) bị chặn vì gói không có trong môi trường của Duet |
-| Mô phỏng giao thông trước và sau | **Chưa có** (G4) |
-| Tối ưu phương án | **Chưa có** (G5) |
-| Xuất IFC 4.3 | **Chưa có** (S2-07) |
-| CI: pytest, ruff, build, E2E, Docker Compose khói thử | Có, bắt buộc trên `main` |
+| Mục tiêu | Làm được | Chưa làm được |
+|---|---|---|
+| Tải bản vẽ mọi dạng | LandXML, DXF (lớp `TIM_TUYEN`, hoặc người dùng chọn nét trên lớp khác), PDF vector (bình đồ: đọc nét, người dùng xác nhận và đặt lên bản đồ), ảnh (dò tay), tự vẽ trên bản đồ | DWG (chờ quyết định #62), đọc IFC, PDF quét hoặc ảnh tự động, trắc dọc và mặt cắt trong PDF |
+| Dựng 3D trên bản đồ thật | Thân đường, cầu (bản mặt, trụ, mố, cầu dẫn), khai báo cầu bằng biểu mẫu, đặt theo điểm neo hoặc theo tuyến | Chi tiết kết cấu, vật liệu, nhà thật ngoài lớp OSM thử nghiệm |
+| 1. Đạt chuẩn kỹ thuật không | 16 luật đường cao tốc, chạy ở chế độ minh họa; giao cắt hình học giữa cầu và vật cản | Luật đường đô thị (TCVN 13592:2022), luật cầu (TCVN 11823:2017), tính kết cấu, tầm nhìn |
+| 2. Có vi phạm pháp luật không | Hiệu lực của tiêu chuẩn và văn bản ghi trong bản vẽ; vùng mặt bằng do người dùng khoanh | Thành phần hồ sơ, thẩm quyền, quy hoạch, chỉ giới; nội dung từng điều khoản |
+| 3. Phương án tối ưu hơn | Tự tìm phương án giảm vi phạm, so sánh, áp dụng thành phiên bản mới, quay lại bản cũ | Đổi hướng tuyến, chi phí, khối lượng, tối ưu theo giao thông |
+| Luồng giao thông | So sánh trước và sau cho một nút có đèn bằng công thức Webster và BPR | Hiệu chỉnh theo số đếm thật, mô phỏng vi mô, mạng nhiều nút trên giao diện |
+| Xuất kết quả | DXF, GLB, IFC 4.3, phiếu Excel (sai phạm, độ phủ luật, văn bản viện dẫn) | Hồ sơ bản vẽ thi công |
+
+## Giới hạn cần nhớ khi xem kết quả
+
+- **Ngưỡng chưa duyệt.** Mọi luật có `verified_by: null`. Chế độ "Chỉ luật đã xác minh" hiện trả "Chưa đủ căn cứ kết luận", và đó là câu trả lời đúng.
+- **Đường đô thị** không bị kiểm bằng luật cao tốc nữa. Kết quả là "Chưa kiểm được luật nào". Danh sách vi phạm rỗng không có nghĩa là đạt.
+- **Phương án đề xuất** giữ nguyên điểm đỉnh tuyến, và chưa tính đào đắp, giải phóng mặt bằng hay chi phí.
+- **Bộ đọc PDF** chỉ thử trên PDF tự sinh. Không đoán tỉ lệ: thiếu thì người dùng phải nhập.
+- **Ước tính giao thông** chưa hiệu chỉnh. Ví dụ có sẵn là số giả, không phải số liệu Ngã Tư Sở.
+- **IFC** đúng lược đồ IFC4X3_ADD2 theo IfcOpenShell, chưa kiểm bằng dịch vụ của buildingSMART, và tim tuyến chưa có hình học đường cong.
+- **DEM Copernicus 30 m là DSM**, không dùng được cho cao độ thiết kế hay khối lượng. **OSM không phải số liệu khảo sát.**
+- Mọi PR vào `main` chỉ có CI kiểm tra, chưa có người thứ hai xem lại, vì Dot và Duet dùng chung một tài khoản.
 
 ## Việc chỉ chủ dự án làm được
 
-1. Trả lời CCR-001 (#9) và CCR-002 (#23). Hai phiếu đã vào `main` dưới dạng đề xuất, chưa phải quyết định.
-2. Chuyên gia duyệt luật: ghi tên vào `verified_by`. Cho tới lúc đó không luật nào được dùng để kết luận.
-3. Bản chính thức TCVN 13592:2022 và TCVN 11823:2017 (S2-10, S2-09 chờ).
-4. Quyết định phạm vi dữ liệu ranh giới tỉnh và bảng kinh tuyến trục VN-2000 (S1-06, #18), để bật kiểm S1-08 mặc định.
-4b. Đặt gói `legal_corpus-s109-20261217.zip` ở chỗ Duet đọc được, để làm S1-10 (#22).
-5. Hồ sơ thiết kế thật, có đáp án đã biết, để đo độ chính xác bộ đọc (hiện chưa có hồ sơ thật nào).
-6. Quyết định giấy phép thư viện: IfcOpenShell (LGPL) cho xuất và kiểm IFC; công cụ sinh kiểu TypeScript.
-7. Review thật: hiện Dot và Duet dùng chung một tài khoản, mọi PR vào `main` chỉ có CI kiểm tra.
+1. **Chuyên gia duyệt luật** và ghi tên vào `verified_by`. Chưa có bước này thì không kết quả nào được dùng để kết luận.
+2. **Vài hồ sơ thiết kế thật, đã biết đáp án**, để đo bộ đọc và bộ kiểm.
+3. Bản chính thức TCVN 13592:2022 và TCVN 11823:2017, để làm bộ luật đô thị và cầu (#58).
+4. Trả lời CCR-001 (#9) và CCR-002 (#23).
+5. Cách nhận DWG (#62), phạm vi dữ liệu ranh giới tỉnh (#18), nơi lưu dữ liệu (#7), nguồn nhà 3D (#10).
+6. Số đếm xe thật tại nút cần xét.
+7. Gói dữ liệu pháp lý của Dot nằm ngoài Git, cần đặt ở nơi Duet đọc được (#22).
 
-## Rủi ro đã thấy
+## Dữ liệu Dot đã thu (22/12, #81)
 
-- **Chưa thể kết luận pháp lý hay kỹ thuật tin cậy** khi chưa luật nào được duyệt. Mọi kết quả hiện là "cần kiểm tra".
-- **DEM Copernicus 30 m là DSM**, không dùng được cho cao độ thiết kế hay khối lượng.
-- **OSM không phải dữ liệu khảo sát**: không có tĩnh không, chiều cao ray hay bề rộng đường đáng tin.
-- **Google Photorealistic 3D Tiles chưa xác nhận phủ Hà Nội** (báo cáo S0-09).
-- **Đọc PDF và ảnh là phần rủi ro nhất**: nghiên cứu cho thấy mô hình thị giác ảo giác nhiều ở khối tiêu đề và số liệu. Thiết kế đã chặn bằng quy tắc "giá trị OCR hoặc thị giác chưa xác nhận thì luật ra `insufficient_data`".
+21 PDF chính thức, 2.022 trang, kèm bộ kiểm SHA-256 và danh mục nguồn. Chưa tài liệu nào được duyệt hiệu lực hay nạp vào hệ thống thật. Phụ lục 403 trang từng làm worker hết bộ nhớ; bộ đọc đã sửa nhưng chưa chạy lại với chính tệp đó.

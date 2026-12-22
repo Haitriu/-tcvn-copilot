@@ -1,0 +1,131 @@
+// Luồng: bình đồ PDF (mẫu giả) → người xác nhận → tuyến có cung tròn trên bản đồ → bảng vi phạm bán kính.
+const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const origin = process.env.E2E_BASE_URL || 'http://127.0.0.1:5173';
+const out = process.env.E2E_OUT;
+const sample = path.resolve(__dirname, '../../../samples/drawing/binh_do_mau_gia.pdf');
+const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGO4dOc6AAUJAoY3hQNyAAAAAElFTkSuQmCC', 'base64');
+// PDF chỉ có một ảnh 1x1, giả lập bản quét. Bảng xref để trống, bộ đọc tự dựng lại.
+const scanned = Buffer.from(`%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]/Resources<</XObject<</I 4 0 R>>>>/Contents 5 0 R>>endobj
+4 0 obj<</Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8/Length 1>>stream
+A
+endstream endobj
+5 0 obj<</Length 29>>stream
+q 200 0 0 200 50 50 cm /I Do Q
+endstream endobj
+trailer<</Root 1 0 R>>
+%%EOF
+`);
+
+(async () => {
+  const browser = await chromium.launch({ executablePath: process.env.E2E_CHROMIUM,
+    args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
+  page.setDefaultTimeout(20000);
+  const unexpected = [], errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route(/^https?:/, route => {
+    const host = new URL(route.request().url()).origin;
+    if (host === origin) return route.continue();
+    if (host === 'https://tile.openstreetmap.org')
+      return route.fulfill({ contentType: 'image/png', body: tile, headers: { 'Access-Control-Allow-Origin': '*' } });
+    unexpected.push(host);
+    return route.abort();
+  });
+  if (out) fs.mkdirSync(out, { recursive: true });
+  const shot = async (name, fullPage = false) => { if (out) await page.screenshot({ path: path.join(out, name + '.png'), fullPage }); };
+  try {
+    await page.goto(origin);
+    await page.locator('input').first().fill('admin');
+    await page.locator('input[type=password]').fill(process.env.E2E_PASSWORD);
+    await page.getByRole('button', { name: 'Đăng nhập' }).click();
+    await page.getByRole('button', { name: 'Duyệt bản vẽ' }).click();
+    await page.getByPlaceholder('Tên tuyến đường').fill('Bình đồ PDF mẫu giả');
+    await page.getByTestId('drawing-new-project').click();
+
+    // Thả PDF vào ô chọn tệp CAD thì tự chuyển sang chế độ PDF; bản quét thì nói rõ và chỉ sang Dò ảnh.
+    await page.getByTestId('drawing-upload').setInputFiles({ name: 'ban-quet.pdf', mimeType: 'application/pdf', buffer: scanned });
+    await page.getByTestId('pdf-no-vector').getByText('bản quét', { exact: false }).first().waitFor();
+    await shot('1-ban-quet');
+    await page.getByRole('button', { name: 'Chuyển sang Dò ảnh' }).click();
+    await page.getByText('Chọn ảnh chụp thẳng', { exact: false }).waitFor();
+    await page.getByRole('button', { name: 'Bình đồ PDF' }).click();
+    await page.getByTestId('pdf-upload').setInputFiles(sample);
+
+    const table = page.getByTestId('pdf-elements').locator('tbody tr');
+    await table.nth(4).waitFor();
+    assert.equal(await table.count(), 5);
+    assert.match(await table.nth(1).innerText(), /Cung trái\s+183,26\s+300,0\s+300,0/);
+    await page.getByText('đọc từ chữ trên bản vẽ', { exact: false }).first().waitFor();
+    await shot('2-doc-pdf');
+
+    // Đổi tỉ lệ phải đọc lại mới áp dụng: chiều dài giảm một nửa và nhãn bán kính báo lệch.
+    await page.getByLabel('Tỉ lệ 1:').fill('1000');
+    await page.getByTestId('pdf-missing').getByText('Đọc lại', { exact: false }).waitFor();
+    await page.getByRole('button', { name: 'Đọc lại' }).click();
+    await page.getByTestId('pdf-elements').getByText('-50,00%').first().waitFor();
+    await page.getByLabel('Tỉ lệ 1:').fill('');
+    await page.getByRole('button', { name: 'Đọc lại' }).click();
+    await page.getByTestId('pdf-elements').getByText('183,26').waitFor();
+
+    // Bấm hai điểm trên bản đồ, rồi nhập tọa độ chính xác để số liệu lặp lại được.
+    const canvas = page.locator('.site-map canvas').first();
+    await canvas.click({ position: { x: 300, y: 330 } });
+    await page.getByLabel('2. Hướng về cuối tuyến').waitFor();
+    await canvas.click({ position: { x: 420, y: 280 } });
+    await page.getByTestId('pdf-distance').waitFor();
+    assert.match(await page.getByLabel('1. Điểm đầu tuyến').inputValue(), /^105\.\d{7}, 20\.\d{7}$/);
+    const pick = async (label, value) => { await page.getByLabel(label).fill(value); await page.getByLabel(label).press('Enter'); };
+    await pick('1. Điểm đầu tuyến', '105.9, 20.6');
+    await pick('2. Hướng về cuối tuyến', '105.9071, 20.6024');
+    const distance = await page.getByTestId('pdf-distance').innerText();
+    const [picked, drawn] = [...distance.matchAll(/([\d.]+,\d) m/g)].map(m => Number(m[1].replace('.', '').replace(',', '.')));
+    assert.ok(Math.abs(drawn - 781) < 2, 'Khoảng cách theo bản vẽ không đổi theo điểm bấm: ' + distance);
+    assert.ok(Math.abs(picked - 786) < 4, distance);
+    await page.getByRole('button', { name: 'Phóng tới tuyến' }).click();
+
+    // Thông số thiết kế để trống, chưa đủ thì chưa xác nhận được.
+    const start = page.getByTestId('drawing-process');
+    const confirm = page.getByLabel('Tôi đã đối chiếu', { exact: false });
+    assert.equal(await page.getByLabel('Số làn mỗi chiều').inputValue(), '');
+    assert.equal(await confirm.isDisabled(), true);
+    await page.getByLabel('Số làn mỗi chiều').fill('2');
+    await page.getByLabel('Bề rộng làn (m)').fill('3,75');
+    await page.getByRole('button', { name: 'Thêm đỉnh trắc dọc' }).click();
+    await page.getByLabel('Cao độ đỉnh 1').fill('4');
+    await page.getByLabel('Lý trình đỉnh 2').fill('400');
+    await page.getByLabel('Cao độ đỉnh 2').fill('8');
+    await page.getByLabel('Chiều dài cong đứng đỉnh 2').fill('100');
+    await page.getByLabel('Cao độ đỉnh 3').fill('5');
+    await page.getByTestId('pdf-missing').waitFor({ state: 'detached' });
+    assert.equal(await start.isDisabled(), true, 'Chưa tick xác nhận thì chưa chạy');
+    await confirm.check();
+    await page.getByRole('heading', { name: 'Đặt lên bản đồ' }).scrollIntoViewIfNeeded();
+    await shot('3-dat-tuyen');
+    await shot('3-toan-trang', true);
+
+    const [sent] = await Promise.all([page.waitForResponse(r => r.url().endsWith('/pdf-plan/confirm')), start.click()]);
+    assert.equal(sent.status(), 201, await sent.text());
+    const placed = (await sent.json()).placement;
+    assert.ok(Math.abs(placed.drawn_distance_m - drawn) < 0.2 && Math.abs(placed.picked_distance_m - picked) < 0.5,
+      'Xem trước phải khớp số máy chủ tính: ' + JSON.stringify(placed));
+    await page.getByTestId('drawing-viewer').waitFor({ timeout: 30000 });
+    const row = page.getByTestId('violation-row').filter({ hasText: 'H-RMIN' });
+    await row.first().waitFor();
+    assert.equal(await row.count(), 1, 'Chỉ cung R=300 nhỏ hơn ngưỡng demo, cung R=700 thì không');
+    assert.match(await row.innerText(), /300/);
+    await row.click();
+    await shot('4-vi-pham');
+    await page.getByText('Cảnh báo khác', { exact: false }).click();
+    await page.getByText('Tuyến đọc từ PDF trang 1', { exact: false }).waitFor();
+    assert.deepEqual(unexpected, []);
+    assert.deepEqual(errors, []);
+    console.log('PASS PDF: bản quét được báo rõ, đọc cung tròn, đặt hai điểm không co giãn, xác nhận rồi bắt đúng cung R=300.');
+  } catch (error) { await shot('loi', true); throw error; }
+  finally { await browser.close(); }
+})().catch(e => { console.error(e); process.exitCode = 1; });

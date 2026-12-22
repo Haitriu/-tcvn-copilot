@@ -109,6 +109,8 @@ def _extract_pdf(path: Path) -> RawDocument:
             if letters < 20 and page.images:
                 doc.ocr_pages.append(number)
             pages.append(sorted(items, key=lambda it: it[0]))
+            # pdfplumber giữ mọi đối tượng của trang đã đọc tới khi đóng tệp: tài liệu vài trăm trang sẽ hết bộ nhớ.
+            page.close()
     doc.elements = _drop_running_headers(pages)
     return doc
 

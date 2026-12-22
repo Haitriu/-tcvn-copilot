@@ -36,6 +36,9 @@ export function Background({ onWarning }: { onWarning: (message: string) => void
   const { viewer } = useCesium();
   useEffect(() => {
     if (!viewer) return;
+    // Cesium mặc định tra thông tin ảnh nền khi bấm; ở 2D mà ô nền chưa tải xong thì nó ném lỗi. Trang này không dùng.
+    viewer.screenSpaceEventHandler.removeInputAction(ScreenSpaceEventType.LEFT_CLICK);
+    viewer.screenSpaceEventHandler.removeInputAction(ScreenSpaceEventType.LEFT_DOUBLE_CLICK);
     const layers = viewer.imageryLayers;
     const provider = new OpenStreetMapImageryProvider({
       url: "https://tile.openstreetmap.org/", maximumLevel: 19,
@@ -108,6 +111,8 @@ interface Props {
   selection: { id?: string; at?: Pair };
   obstacles: Obstacle[];
   findings: ClearanceFinding[];
+  /** Tim tuyến của phương án đang xem thử. */
+  compare: Position[] | null;
   onOverview: () => void;
   area: XY[];
   onSelect: (id:string) => void;
@@ -165,7 +170,7 @@ function PickPlacement({picker}:{picker:Picker|null}) {
   return null;
 }
 
-function Scene({ id, drawing, violations, selection, onOverview, area, onSelect, picker, anchor, bridge, obstacles, findings }: Props) {
+function Scene({ id, drawing, violations, selection, onOverview, area, onSelect, picker, anchor, bridge, obstacles, findings, compare }: Props) {
   const [is3D, set3D] = useState(false);
   const [bridgeUrl,setBridgeUrl] = useState("");
   const [bridgeMessage,setBridgeMessage] = useState("");
@@ -195,6 +200,7 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
   const [modelReady, setModelReady] = useState(false);
   const [corridor, setCorridor] = useState<{ url: string; matrix: Matrix4 }>();
   const points = useMemo(() => drawing.centerline.coordinates.map(position), [drawing]);
+  const comparePoints = useMemo(() => compare?.map(position), [compare]);
   const segments = useMemo(() => violations.map(v => ({ v, line: v.geometry.coordinates.map(position) })), [violations]);
   const selected = segments.find(({ v }) => v.id === selection.id);
   const at = useMemo(() => selection.at ? [Cartesian3.fromDegrees(...selection.at)] : null, [selection]);
@@ -242,6 +248,8 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
         onReady={()=>setBridgeMessage("Đã hiển thị cầu 3D.")}
         onError={()=>setBridgeMessage("Không hiển thị được mô hình cầu 3D.")} />}
       <Route drawing={drawing} points={points} />
+      {comparePoints && <Entity polyline={{positions:comparePoints,width:4,clampToGround:true,zIndex:3,
+        material:Color.fromCssColorString("#f47230")}} />}
       {/* GLB của pipeline đã theo Đông, Bắc, cao độ. Giữ nguyên trục trong hệ ENU. */}
       {corridor && <Model url={corridor.url} modelMatrix={corridor.matrix} show={is3D}
         upAxis={Axis.Z} forwardAxis={Axis.X} onError={modelFailed}
@@ -269,6 +277,7 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
       }} />
     </div>
     <div className="drawing-map-status" role="status">
+      {compare && <span className="msg info">Nét cam: tim tuyến của phương án. Nét xanh: bản đang xem.</span>}
       {picker && <span className="msg info">Đang chọn điểm đặt trên bản đồ.</span>}
       {is3D && bridge && bridgeMessage && <span className="msg info">{bridgeMessage}</span>}
       {is3D && bridge?.warnings && <span className="msg warning">{bridge.warnings}</span>}

@@ -9,7 +9,15 @@
 .drawing-drop input { max-width: 100%; }
 .drawing .warning { font-size: 13px; }
 .drawing summary { cursor: pointer; }
-.drawing-results { display: grid; grid-template-columns: minmax(0,1fr) 345px; gap: 12px; height: clamp(450px, 68vh, 850px); }
+main:has(.drawing-results) { max-width: 1760px; }
+.drawing-results { display: grid; grid-template-columns: minmax(0,1.35fr) minmax(400px,1fr); gap: 12px; height: clamp(560px, 82vh, 1050px); }
+.drawing-tools { display: flex; flex-direction: column; min-height: 0; min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: white; }
+.drawing-tabs { display: flex; flex-wrap: wrap; gap: 2px; padding: 6px 6px 0; border-bottom: 1px solid var(--line); }
+.drawing-tabs button { cursor: pointer; border: 0; border-bottom: 3px solid transparent; background: none; padding: 9px 11px; font-size: 14px; color: var(--muted); }
+.drawing-tabs button[aria-selected=true] { border-bottom-color: var(--brand); color: var(--brand); font-weight: 600; }
+.drawing-tools > [role=tabpanel] { overflow: auto; min-height: 0; flex: 1; padding: 0 12px 12px; }
+.drawing-tools .drawing-panel { border: 0; }
+.drawing-tools .drawing-list { overflow: visible; }
 .drawing-map { position: relative; border-radius: 8px; overflow: hidden; background: #152334; }
 .drawing-controls { position: absolute; top: 10px; left: 10px; display: flex; gap: 6px; }
 .drawing-map-status { position: absolute; bottom: 32px; left: 10px; right: 10px; display: grid; justify-items: start; pointer-events: none; }
@@ -22,7 +30,6 @@
 .drawing-list button[aria-pressed=true] { background: #fff3f1; box-shadow: inset 4px 0 var(--err); }
 @media (max-width: 800px) {
   .drawing-results { grid-template-columns: minmax(0,1fr); grid-template-rows: 50vh auto; height: auto; }
-  .drawing-panel { max-height: 65vh; }
 }
 .site-work {display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px;}
 .site-work>div:first-child {flex:2 1 520px;min-width:0}
@@ -49,15 +56,93 @@
 .recent-projects { display: grid; gap: .55rem; padding-left: 1.15rem; }
 .recent-projects li > * { margin-inline-end: .8rem; }
 
-.placement-panel { margin: 12px 0; border: 1px solid #8b9cab; border-radius: 8px; padding: 12px; }
-.placement-panel summary { cursor: pointer; font-weight: 600; }
+.placement-panel h3 { margin: 14px 0 6px; font-size: 16px; }
+.placement-panel fieldset + fieldset { margin-top: 12px; }
 .placement-panel fieldset { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; min-width: 0; }
 .placement-panel label { display: grid; gap: 3px; min-width: 0; max-width: 100%; }
 .placement-panel input, .placement-panel textarea { max-width: 100%; }
 .site-demo-controls { color: white; background: #26394d; border-radius: 6px; padding: 6px 8px; max-width: min(280px, 45vw); }
 .site-demo-controls summary { cursor: pointer; }
 .site-demo-controls label, .site-demo-controls small { display: block; margin: 4px 0; }
-.clearance-table { max-height: 320px; overflow: auto; }
+.clearance-table { overflow-x: auto; }
+.clearance-panel li { margin: 4px 0; }
 .clearance-table small { display: block; color: var(--muted); }
 .clearance-table tr[data-result=intersects] { background: #fdecec; }
 .clearance-table tr[data-result=insufficient_data] { background: #fff8e0; }
+
+.variants-panel .row label { color: inherit; }
+.variants-panel caption, .clearance-table caption { text-align: left; font-weight: 600; padding: 6px 0; }
+.revision-list { display: grid; gap: 8px; padding-left: 20px; }
+.revision-list li > * { margin-inline-end: 10px; }
+.profile-compare { margin: 12px 0; --before: #257de0; --after: #f47230; }
+.profile-compare figcaption { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; }
+.profile-compare figcaption i { display: inline-block; width: 16px; height: 3px; margin-right: 6px; vertical-align: middle; border-radius: 2px; background: var(--before); }
+.profile-compare figcaption i.after { background: var(--after); }
+.profile-compare svg { width: 100%; display: block; touch-action: pan-y; }
+.profile-compare text { font-size: 11px; fill: var(--muted); }
+.profile-compare .grid { stroke: var(--line); }
+.profile-compare .cross { stroke: var(--muted); stroke-dasharray: 3 3; }
+.profile-compare path { fill: none; stroke: var(--before); stroke-width: 2; }
+.profile-compare path.after { stroke: var(--after); }
+.profile-compare circle { fill: var(--before); stroke: white; stroke-width: 2; }
+.profile-compare circle.after { fill: var(--after); }
+
+.legal-panel th[scope=row] { white-space: nowrap; }
+
+.review-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; margin: 12px 0; }
+.review-summary button { display: grid; gap: 4px; align-content: start; text-align: left; padding: 10px 12px; font-size: 13px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.review-summary button:hover { border-color: var(--brand); }
+.review-head { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
+
+main:has(.pdf-plan) { max-width: 1500px; }
+.site-form:has(.pdf-plan) { flex-basis: 430px; }
+.site-work:has(.pdf-plan) > div:first-child { flex-grow: 1.4; position: sticky; top: 8px; }
+.pdf-plan { display: grid; gap: 10px; margin-bottom: 10px; }
+.pdf-plan > * { margin: 0; min-width: 0; }
+.pdf-plan h3 { font-size: 16px; padding-top: 10px; border-top: 1px solid var(--line); }
+.pdf-plan .muted { font-size: 13px; }
+.pdf-file { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.pdf-file { cursor: pointer; }
+.pdf-file strong { color: var(--brand); }
+.pdf-file input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.pdf-change { border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; font-size: 14px; }
+.pdf-file:focus-within .pdf-change { outline: 2px solid var(--brand); }
+.pdf-options { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.pdf-options label { flex: 1 1 74px; min-width: 0; margin: 0; }
+.pdf-options label:nth-child(3) { flex-grow: 2; }
+.pdf-options input, .pdf-points input, .pdf-profile input { width: 100%; display: block; box-sizing: border-box; margin-top: 3px; }
+.pdf-plan details > .pdf-options { margin-top: 8px; }
+.pdf-points { display: grid; gap: 8px; }
+.pdf-figure { width: 100%; max-height: 300px; background: #fbfcfe; border: 1px solid var(--line); border-radius: 8px; }
+.pdf-figure :is(path,polyline) { fill: none; vector-effect: non-scaling-stroke; }
+.pdf-figure .line { stroke: #2f80c9; stroke-width: 6; opacity: .55; }
+.pdf-figure .arc { stroke: #e07b1f; stroke-width: 6; opacity: .65; }
+.pdf-figure .ink { stroke: #1d2b3a; stroke-width: 1; }
+.pdf-figure .other { stroke: #a4adb8; stroke-width: 3; cursor: pointer; }
+.pdf-figure .other:hover { stroke: var(--brand); }
+.pdf-figure text { fill: #1d2b3a; }
+.pdf-figure .start circle { fill: #1c8a4a; }
+.pdf-figure .end circle { fill: #c23b2e; }
+.pdf-key { display: inline-block; width: 14px; height: 4px; border-radius: 2px; margin-right: 6px; vertical-align: middle; background: #2f80c9; }
+.pdf-key.arc { background: #e07b1f; }
+.pdf-table { overflow-x: auto; }
+.pdf-table table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.pdf-table :is(th,td) { padding: 5px 6px; text-align: right; border-bottom: 1px solid var(--line); }
+.pdf-table :is(th,td):nth-child(2) { text-align: left; }
+.pdf-profile :is(th,td) { text-align: left; vertical-align: middle; }
+.pdf-profile input { margin-top: 0; }
+.pdf-plan button { white-space: nowrap; justify-self: start; }
+.pdf-check { background: #eef5fc; border-radius: 8px; padding: 8px 10px; font-size: 14px; }
+.pdf-missing { color: #7a4b00; font-size: 14px; }
+.pdf-bad { color: var(--err); font-weight: 600; }
+
+.dxf-pick { display: grid; gap: 10px; margin: 12px 0; }
+.dxf-pick > * { margin: 0; }
+.dxf-pick h3 { font-size: 16px; }
+.dxf-list { max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.dxf-list table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.dxf-list :is(th,td) { padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--line); }
+.dxf-list :is(th,td):first-child { text-align: left; font-weight: 500; overflow-wrap: anywhere; }
+.dxf-list small { display: block; color: var(--muted); }
+.dxf-list label { margin: 0; color: inherit; }

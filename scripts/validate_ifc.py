@@ -14,7 +14,6 @@ from pathlib import Path
 
 import ifcopenshell
 import ifcopenshell.validate
-
 from app.drawing.parsers.landxml import parse_landxml
 from app.infra import infra_from_road
 from app.infra.ifc import build_ifc

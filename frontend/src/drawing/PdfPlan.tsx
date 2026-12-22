@@ -1,0 +1,238 @@
+import { useEffect, useMemo, useState } from "react";
+import { confirmPdfPlan, readPdfPlan, type PdfConfirmation, type PdfElement, type PdfPlanResult } from "./api";
+import type { XY } from "./trace";
+
+/** Kết quả để trang mẹ vẽ lên bản đồ và gửi đi. `body` rỗng khi còn thiếu thông tin. */
+export interface PdfDraft { file: File; line: XY[]; body: Omit<PdfConfirmation, "confirmed"> | null }
+export const submitPdf = (id: string, draft: PdfDraft, confirmed: boolean) =>
+  confirmPdfPlan(id, draft.file, { ...draft.body!, confirmed });
+
+type Options = Record<"page" | "scale" | "layer" | "color" | "width" | "fit_tolerance_pt", string>;
+const empty: Options = { page: "", scale: "", layer: "", color: "", width: "", fit_tolerance_pt: "" };
+type Row = { sta: string; elev: string; curve: string };
+const blank: Row = { sta: "", elev: "", curve: "" };
+
+/** Chấp nhận dấu phẩy thập phân; ô trống hoặc sai trả NaN. */
+const num = (text: string) => text.trim() ? Number(text.trim().replace(",", ".")) : NaN;
+const fmt = (value: number, digits = 2) => value.toLocaleString("vi-VN", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const signed = (value: number, digits = 2) => {
+  const rounded = Number(value.toFixed(digits)) || 0;  // tránh hiện "-0,00"
+  return (rounded > 0 ? "+" : "") + fmt(rounded, digits);
+};
+
+/** Mét trên một độ kinh, vĩ tại điểm đặt (ellipsoid WGS84). Chỉ để xem trước; máy chủ tính lại bằng hệ tọa độ dự án. */
+function metersPerDegree(lat: number): XY {
+  const s = Math.sin(lat * Math.PI / 180), e2 = 0.00669437999, w = Math.sqrt(1 - e2 * s * s);
+  const normal = 6378137 / w, meridian = 6378137 * (1 - e2) / w ** 3;
+  return [normal * Math.sqrt(1 - s * s) * Math.PI / 180, meridian * Math.PI / 180];
+}
+
+/** Xoay và tịnh tiến nét theo mét, không co giãn: đầu nét ở điểm 1, dây cung hướng về điểm 2. */
+function place(points: XY[], start: XY, toward: XY) {
+  const [mx, my] = metersPerDegree(start[1]);
+  const east = (toward[0] - start[0]) * mx, north = (toward[1] - start[1]) * my;
+  const [dx, dy] = points[points.length - 1];
+  const picked = Math.hypot(east, north), drawn = Math.hypot(dx, dy);
+  const turn = Math.atan2(north, east) - Math.atan2(dy, dx), c = Math.cos(turn), s = Math.sin(turn);
+  return { picked, drawn, line: points.map(([x, y]): XY => [start[0] + (c * x - s * y) / mx, start[1] + (s * x + c * y) / my]) };
+}
+
+function PlanFigure({ plan, selected, onSelect }: { plan: PdfPlanResult; selected: string; onSelect: (id: string) => void }) {
+  const boxes = plan.candidates.map(c => c.bbox);
+  const x0 = Math.min(...boxes.map(b => b[0])), x1 = Math.max(...boxes.map(b => b[2]));
+  const y0 = Math.min(...boxes.map(b => b[1])), y1 = Math.max(...boxes.map(b => b[3]));
+  const span = Math.max(x1 - x0, (y1 - y0) * 1.6, 1), pad = span * .09, size = span * .036;
+  const height = Math.max(y1 - y0, span * .2) + 2 * pad, top = (y0 + y1 + height) / 2;
+  const at = ([x, y]: XY) => `${x - x0 + pad},${top - y}`;
+  const main = plan.candidates.find(c => c.id === selected)!;
+  const path = (e: PdfElement) => e.type === "line" || !e.radius_pt ? `M${at(e.start_pt)}L${at(e.end_pt)}` :
+    `M${at(e.start_pt)}A${e.radius_pt},${e.radius_pt} 0 ${e.length_pt / e.radius_pt > Math.PI ? 1 : 0} ${e.dir === "left" ? 0 : 1} ${at(e.end_pt)}`;
+  const text = (p: XY, label: string, dy: number, key?: string) => {
+    const [x, y] = at(p).split(",").map(Number);
+    return <text key={key} x={x} y={y + dy} fontSize={size} textAnchor="middle">{label}</text>;
+  };
+  // Số thứ tự nằm phía lõm của cung để không đè lên nét.
+  const beside = (e: PdfElement): XY => {
+    const [dx, dy] = [e.end_pt[0] - e.start_pt[0], e.end_pt[1] - e.start_pt[1]], side = e.dir === "left" ? -1 : 1;
+    const gap = side * size * 1.2 / (Math.hypot(dx, dy) || 1);
+    return [(e.start_pt[0] + e.end_pt[0]) / 2 + dy * gap, (e.start_pt[1] + e.end_pt[1]) / 2 - dx * gap];
+  };
+  const ends: [string, XY][] = [["Đầu", main.points_pt[0]], ["Cuối", main.points_pt[main.points_pt.length - 1]]];
+  return <svg className="pdf-figure" data-testid="pdf-figure" viewBox={`0 0 ${span + 2 * pad} ${height}`} role="img"
+    aria-label="Nét tim tuyến đọc được trên trang PDF">
+    {plan.candidates.filter(c => c.id !== selected).map(c => <polyline key={c.id} className="other" points={c.points_pt.map(at).join(" ")}
+      onClick={() => onSelect(c.id)}><title>Chọn {c.id}</title></polyline>)}
+    {main.elements.map((e, i) => <path key={i} className={e.type} d={path(e)}/>)}
+    {/* Nét gốc mảnh nằm trên yếu tố khớp để mắt thấy chỗ lệch. */}
+    <polyline className="ink" points={main.points_pt.map(at).join(" ")}/>
+    {main.elements.map((e, i) => text(beside(e), String(i + 1), size * .35, `n${i}`))}
+    {ends.map(([label, p]) => <g key={label} className={label === "Đầu" ? "start" : "end"}>
+      <circle cx={at(p).split(",")[0]} cy={at(p).split(",")[1]} r={size * .38}/>{text(p, label, -size * .8)}</g>)}
+  </svg>;
+}
+
+/** Ô nhập tọa độ đi cùng thao tác bấm bản đồ, dành cho người đã có tọa độ chính xác. */
+function PointInput({ label, value, onPoint }: { label: string; value?: XY; onPoint: (p: XY) => void }) {
+  const [text, setText] = useState("");
+  const [bad, setBad] = useState(false);
+  useEffect(() => { setText(value ? value.map(v => v.toFixed(7)).join(", ") : ""); setBad(false); }, [value]);
+  function commit() {
+    if (!text.trim() || text === value?.map(v => v.toFixed(7)).join(", ")) return;
+    const p = text.split(/[,;\s]+/).filter(Boolean).map(Number);
+    const ok = p.length === 2 && p.every(Number.isFinite) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90;
+    setBad(!ok);
+    if (ok) onPoint([p[0], p[1]]);
+  }
+  return <label>{label}
+    <input value={text} placeholder="Bấm bản đồ hoặc nhập kinh độ, vĩ độ" onChange={e => setText(e.target.value)} onBlur={commit}
+      onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); commit(); } }}/>
+    {bad && <small className="pdf-bad">Nhập dạng 105.9051234, 20.6001234.</small>}
+  </label>;
+}
+
+interface Props {
+  id: string;
+  file?: File;
+  onFile: (file: File) => void;
+  anchors: XY[];
+  onAnchors: (points: XY[]) => void;
+  onDraft: (draft: PdfDraft | null) => void;
+  onImage: () => void;
+}
+
+export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft, onImage }: Props) {
+  const [form, setForm] = useState(empty);
+  const [applied, setApplied] = useState(empty);
+  const [plan, setPlan] = useState<PdfPlanResult>();
+  const [reading, setReading] = useState(false);
+  const [error, setError] = useState("");
+  const [candidate, setCandidate] = useState("C1");
+  const [lanes, setLanes] = useState("");
+  const [laneWidth, setLaneWidth] = useState("");
+  const [rows, setRows] = useState<Row[]>([blank, blank]);
+
+  useEffect(() => {
+    if (!file) return;
+    const controller = new AbortController();
+    setReading(true); setError(""); setPlan(undefined); setCandidate("C1");
+    const query = Object.fromEntries(Object.entries(applied).filter(([, v]) => v.trim()).map(([k, v]) =>
+      [k, k === "layer" || k === "color" ? v.trim() : String(num(v))]));
+    readPdfPlan(id, file, query, controller.signal).then(result => {
+      setPlan(result);
+      // Khóa số trang máy chủ đã chọn để lần xác nhận đọc đúng trang đang xem.
+      setForm(f => ({ ...f, page: f.page || String(result.page ?? "") }));
+    }).catch(e => {
+      if (!controller.signal.aborted) setError(e instanceof Error && !(e instanceof TypeError) ? e.message : "Không kết nối được máy chủ. Hãy thử lại.");
+    }).finally(() => { if (!controller.signal.aborted) setReading(false); });
+    return () => controller.abort();
+  }, [id, file, applied]);
+
+  const main = plan?.candidates.find(c => c.id === candidate);
+  const length = main?.length_m ?? null;
+  const placed = useMemo(() => main?.points_local_m && anchors.length === 2 ? place(main.points_local_m, anchors[0], anchors[1]) : null, [main, anchors]);
+  const stale = !!plan && (Object.keys(empty) as (keyof Options)[]).some(k =>
+    form[k].trim() !== applied[k].trim() && !(k === "page" && form.page === String(plan.page)));
+
+  const profile = useMemo(() => rows.map((r, i) => ({
+    sta: i === 0 ? 0 : i === rows.length - 1 ? length ?? NaN : num(r.sta), elev: num(r.elev),
+    ...(r.curve.trim() ? { curve_length: num(r.curve) } : {}),
+  })), [rows, length]);
+  const missing = useMemo(() => {
+    const items: string[] = [];
+    if (!plan || !main) return items;
+    if (stale) items.push("bấm Đọc lại để áp dụng tùy chọn vừa đổi");
+    if (length === null) items.push("tỉ lệ bản vẽ");
+    if (anchors.length < 2) items.push(anchors.length ? "điểm chỉ hướng trên bản đồ" : "hai điểm trên bản đồ");
+    else if (placed && placed.picked < 1) items.push("hai điểm trên bản đồ cách xa nhau hơn");
+    if (!(Number.isInteger(num(lanes)) && num(lanes) >= 1)) items.push("số làn mỗi chiều");
+    if (!(num(laneWidth) > 0)) items.push("bề rộng làn");
+    if (profile.some(p => !Number.isFinite(p.elev))) items.push("cao độ ở mọi đỉnh trắc dọc");
+    if (length !== null && profile.some((p, i) => i > 0 && !(p.sta > profile[i - 1].sta))) items.push("lý trình trắc dọc tăng dần");
+    if (profile.some(p => p.curve_length !== undefined && !(p.curve_length > 0))) items.push("chiều dài cong đứng là số dương");
+    return items;
+  }, [plan, main, stale, length, anchors, placed, lanes, laneWidth, profile]);
+
+  const draft = useMemo((): PdfDraft | null => {
+    if (!file || !plan || !main) return null;
+    const optional = (v: string) => v.trim() ? num(v) : null;
+    return {
+      file, line: placed?.line ?? [],
+      body: missing.length ? null : {
+        page: plan.page, scale: optional(applied.scale), layer: applied.layer.trim() || null, color: applied.color.trim() || null,
+        width: optional(applied.width), ...(applied.fit_tolerance_pt.trim() ? { fit_tolerance_pt: num(applied.fit_tolerance_pt) } : {}),
+        candidate: main.id, start: anchors[0], toward: anchors[1], lanes: num(lanes), lane_width: num(laneWidth), profile,
+      },
+    };
+  }, [file, plan, main, placed, missing, applied, anchors, lanes, laneWidth, profile]);
+  useEffect(() => { onDraft(draft); }, [draft, onDraft]);
+  useEffect(() => () => onDraft(null), [onDraft]);
+
+  const setRow = (i: number, change: Partial<Row>) => setRows(all => all.map((r, k) => k === i ? { ...r, ...change } : r));
+  const field = (key: keyof Options, label: string, placeholder = "") => <label key={key}>{label}
+    <input value={form[key]} placeholder={placeholder} list={key === "layer" ? "pdf-layers" : undefined} onChange={e => setForm({ ...form, [key]: e.target.value })}
+      onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); setApplied({ ...form }); } }}/></label>;
+  const stations = (plan?.labels ?? []).filter(l => l.kind === "station");
+  const scaleNote = plan?.scale_denominator ? `1:${plan.scale_denominator.toLocaleString("vi-VN")} (${plan.scale_source === "parameter" ? "bạn nhập" : "đọc từ chữ trên bản vẽ"})` : "chưa có";
+
+  return <div className="pdf-plan">
+    <label className={file ? "pdf-file" : "drawing-drop"} onDragOver={e => e.preventDefault()}
+      onDrop={e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) onFile(f); }}>
+      <strong>{file ? file.name : "Kéo thả hoặc chọn bình đồ .pdf"}</strong>
+      <input type="file" accept=".pdf,application/pdf" data-testid="pdf-upload" onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onFile(f); }}/>
+      {file ? <span className="pdf-change">Chọn tệp khác</span> : "PDF xuất từ phần mềm CAD, còn nét vector. Bản quét dùng Dò ảnh."}
+    </label>
+    {file && <>
+      <div className="pdf-options">{field("page", "Trang")}{field("scale", "Tỉ lệ 1:", plan?.scale_denominator ? String(plan.scale_denominator) : "ví dụ 1000")}{field("layer", "Lớp tim tuyến", "tự tìm")}
+        <button type="button" className={stale ? "p" : "s"} disabled={reading} onClick={() => setApplied({ ...form })}>Đọc lại</button></div>
+      <details><summary>Lọc theo nét</summary><div className="pdf-options">
+        {field("color", "Màu nét", "#ff0000")}{field("width", "Bề rộng (pt)")}{field("fit_tolerance_pt", "Dung sai khớp (pt)", "0.5")}</div></details>
+      <datalist id="pdf-layers">{[...new Set(plan?.candidates.map(c => c.layer).filter(Boolean))].map(l => <option key={l} value={l!}/>)}</datalist>
+    </>}
+    <div role="status">{reading && "Đang đọc PDF…"}</div>
+    {error && <p className="msg bad" role="alert">{error}</p>}
+    {plan && (plan.status === "needs_ocr" || plan.status === "no_vector") && <div className="msg warning" role="alert" data-testid="pdf-no-vector">
+      <strong>{plan.status === "needs_ocr" ? "PDF này là bản quét, chỉ có ảnh." : "Trang này không có nét vector."}</strong>
+      <p>Không đọc được tim tuyến từ tệp này. Xuất lại PDF từ phần mềm CAD, chọn trang khác, hoặc chụp trang thành ảnh rồi dùng Dò ảnh.</p>
+      <button type="button" className="s" onClick={onImage}>Chuyển sang Dò ảnh</button></div>}
+    {plan?.status === "no_candidate" && <p className="msg warning" role="alert">Không có nét nào khớp lựa chọn. Sửa lớp, màu hoặc bề rộng nét rồi bấm Đọc lại.</p>}
+    {plan && main && <>
+      <PlanFigure plan={plan} selected={candidate} onSelect={setCandidate}/>
+      {plan.candidates.length > 1 && <div className="row tools" role="group" aria-label="Chọn nét tim tuyến">{plan.candidates.map(c =>
+        <button type="button" key={c.id} className={c.id === candidate ? "p" : "s"} aria-pressed={c.id === candidate} onClick={() => setCandidate(c.id)}>
+          {c.id} · {c.length_m !== null ? fmt(c.length_m, 0) + " m" : fmt(c.length_pt, 0) + " pt"}</button>)}</div>}
+      <p className="pdf-facts">Dài <strong>{length !== null ? fmt(length) + " m" : "chưa tính được"}</strong> · tỉ lệ {scaleNote} · trang {plan.page}/{plan.page_count}{main.layer && ` · lớp ${main.layer}`}</p>
+      {length === null && <p className="msg warning" role="alert">Chưa xác định được tỉ lệ. Nhập mẫu số tỉ lệ ghi trên bản vẽ vào ô "Tỉ lệ 1:" rồi bấm Đọc lại.</p>}
+      <div className="pdf-table"><table data-testid="pdf-elements"><thead><tr><th>#</th><th>Yếu tố</th><th>Dài (m)</th><th>R đo (m)</th><th>R ghi (m)</th><th>Lệch R</th></tr></thead>
+        <tbody>{main.elements.map((e, i) => <tr key={i}><td>{i + 1}</td>
+          <td><i className={"pdf-key " + e.type}/>{e.type === "line" ? "Thẳng" : e.dir === "left" ? "Cung trái" : "Cung phải"}</td>
+          <td>{e.length_m !== null ? fmt(e.length_m) : "–"}</td><td>{e.radius_m !== null ? fmt(e.radius_m, 1) : "–"}</td>
+          <td>{e.label_radius_m !== null ? fmt(e.label_radius_m, 1) : "–"}</td>
+          <td className={Math.abs(e.radius_deviation_pct ?? 0) > 1 ? "pdf-bad" : ""}>{e.radius_deviation_pct !== null ? signed(e.radius_deviation_pct) + "%" : "–"}</td></tr>)}</tbody></table></div>
+      {!!stations.length && <p className="muted">Nhãn lý trình trên bản vẽ: {stations.map(l => l.text + (candidate === plan.candidates[0].id && l.along_m !== null ? ` (cách đầu nét ${fmt(l.along_m, 0)} m)` : "")).join(", ")}. Kết quả tính lý trình từ 0 tại đầu nét.</p>}
+      {!!plan.warnings.length && <details className="msg warning"><summary>Lưu ý khi đọc bản vẽ ({plan.warnings.length})</summary><ul>{plan.warnings.map(w => <li key={w}>{w}</li>)}</ul></details>}
+
+      <h3>Đặt lên bản đồ</h3>
+      <p className="muted">Bấm điểm đầu tuyến, rồi bấm vị trí cuối tuyến để lấy hướng. Bấm lần thứ ba để đặt lại từ đầu.</p>
+      <div className="pdf-points">
+        <PointInput label="1. Điểm đầu tuyến" value={anchors[0]} onPoint={p => onAnchors([p, ...anchors.slice(1)])}/>
+        {anchors.length > 0 && <PointInput label="2. Hướng về cuối tuyến" value={anchors[1]} onPoint={p => onAnchors([anchors[0], p])}/>}</div>
+      {placed && <p className="pdf-check" data-testid="pdf-distance">Hai điểm chọn cách nhau <strong>{fmt(placed.picked, 1)} m</strong>, đầu và cuối tuyến theo bản vẽ cách nhau <strong>{fmt(placed.drawn, 1)} m</strong>.
+        Chênh <strong>{signed(placed.picked - placed.drawn, 1)} m ({signed((placed.picked - placed.drawn) / placed.drawn * 100, 1)}%)</strong>. Tuyến giữ đúng chiều dài bản vẽ. Nếu đã bấm đúng hai đầu tuyến mà vẫn chênh nhiều, hãy xem lại tỉ lệ.</p>}
+
+      <h3>Mặt cắt và trắc dọc</h3>
+      <div className="site-dims">
+        <label>Số làn mỗi chiều<input inputMode="numeric" value={lanes} onChange={e => setLanes(e.target.value)}/></label>
+        <label>Bề rộng làn (m)<input inputMode="decimal" value={laneWidth} onChange={e => setLaneWidth(e.target.value)}/></label></div>
+      <div className="pdf-table"><table className="pdf-profile" data-testid="pdf-profile"><thead><tr><th>Lý trình (m)</th><th>Cao độ (m)</th><th>Cong đứng, dài (m)</th><th/></tr></thead>
+        <tbody>{rows.map((r, i) => { const edge = i === 0 || i === rows.length - 1; return <tr key={i}>
+          <td>{edge ? <span>{i === 0 ? "0 (đầu)" : length !== null ? fmt(length) + " (cuối)" : "cuối tuyến"}</span> :
+            <input aria-label={`Lý trình đỉnh ${i + 1}`} inputMode="decimal" value={r.sta} onChange={e => setRow(i, { sta: e.target.value })}/>}</td>
+          <td><input aria-label={`Cao độ đỉnh ${i + 1}`} inputMode="decimal" value={r.elev} onChange={e => setRow(i, { elev: e.target.value })}/></td>
+          <td>{!edge && <input aria-label={`Chiều dài cong đứng đỉnh ${i + 1}`} inputMode="decimal" placeholder="không có" value={r.curve} onChange={e => setRow(i, { curve: e.target.value })}/>}</td>
+          <td>{!edge && <button type="button" className="s" aria-label={`Xóa đỉnh ${i + 1}`} onClick={() => setRows(all => all.filter((_, k) => k !== i))}>Xóa</button>}</td></tr>; })}</tbody></table></div>
+      <button type="button" className="s" onClick={() => setRows(all => [...all.slice(0, -1), blank, all[all.length - 1]])}>Thêm đỉnh trắc dọc</button>
+      <p className="muted">Bản vẽ PDF không cho biết đường cong chuyển tiếp, siêu cao và lề. Mặt đường dựng phẳng, mái taluy đào 1:1 và đắp 1:1,5 là giả định.</p>
+      {!!missing.length && <p className="pdf-missing" data-testid="pdf-missing">Còn thiếu: {missing.join("; ")}.</p>}
+    </>}
+  </div>;
+}
