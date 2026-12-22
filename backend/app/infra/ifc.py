@@ -13,6 +13,9 @@ Hệ trục: tọa độ mô hình IFC là tọa độ của GLB (Đông, Bắc,
 Gốc đó (Đông, Bắc, cao độ thiết kế) chỉ được cộng một lần, trong `IfcMapConversion`. Các tuyến khác dịch
 về cùng gốc này.
 
+Mặt cắt điển hình ghi vào bộ thuộc tính riêng `TCVN_MatCatNgang` trên `IfcAlignment` (JSON, mét), để
+`app.drawing.parsers.ifc` đọc lại được. Phần mềm khác chỉ thấy đó là chữ.
+
 Nguyên tắc: không tự đặt kích thước. Mái taluy khi thiếu DEM dùng bề rộng cố định của bộ dựng thân
 đường, nên không xuất. Kết quả là mô hình sơ bộ, cần kỹ sư kiểm tra.
 """
@@ -31,6 +34,7 @@ from app.drawing.corridor import _NO_DEM, _NO_HIT, DEM_WARNING, corridor_meshes
 from app.drawing.geo import to_wgs84
 from app.drawing.geometry import _curvature, _state, elev_at, point_at
 from app.drawing.models import Arc, Line, RoadModel, Spiral, VerticalPoint
+from app.drawing.parsers.ifc import SECTION_PSET
 from app.infra.bridge import BridgeBuildError, BridgePiece, Ground, bridge_meshes
 from app.infra.models import Bridge, InfraModel
 
@@ -496,6 +500,11 @@ class _Builder:
         self.rel("IFCRELNESTS", f"{base}/referents", ref, [referent])
         self.pset(f"{base}/referent/start", [referent], "Pset_Stationing",
                   [("Station", Typed("IFCLENGTHMEASURE", float(start_station)))])
+        # Mặt cắt điển hình không có trong tham số tuyến của IFC, ghi kèm để đọc lại được bằng bộ đọc của dự án.
+        self.pset(base, [ref], SECTION_PSET, [
+            (f"Mặt cắt {i}", Typed("IFCTEXT", section.model_dump_json()))
+            for i, section in enumerate(road.typical_sections, start=1)
+        ])
         return ref
 
     def _horizontal(self, key: str, name: str, seg: HorizontalSegment) -> Ref:

@@ -145,6 +145,7 @@ def test_drawing_openapi_describes_stub_endpoints() -> None:
         f"{_ROOT}/{{id}}/plan.dxf",
         f"{_ROOT}/{{id}}/pdf-plan",
         f"{_ROOT}/{{id}}/dxf-plan",
+        f"{_ROOT}/{{id}}/ifc-plan",
         f"{_ROOT}/{{id}}/pdf-plan/confirm",
         *(f"{_ROOT}/{{id}}/{name}" for name in
           ("files", "process", "model", "corridor.glb", "violations", "report.xlsx", "layers", "coverage",
