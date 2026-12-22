@@ -161,6 +161,17 @@ const metres = (a, b) => Math.hypot((a[0] - b[0]) * M_LON, (a[1] - b[1]) * M_LAT
     assert.deepEqual(rows, [['Vật cản 2', 'C1/deck', 'intersects'], ['Vật cản 1', 'C1/deck', 'no_intersection']]);
     if (out) await page.getByTestId('mode-toggle').click();
     await shot('3-giao-cat');
+    await panel.getByText('đã được ghi lại').waitFor();
+    const [printed] = await Promise.all([page.context().waitForEvent('page'), page.getByTestId('open-report').click()]);
+    const crossings = printed.locator('table').filter({ hasText: 'Khoảng hở đứng' }).locator('tbody tr');
+    await crossings.first().waitFor();
+    assert.deepEqual(await crossings.evaluateAll(list => list.map(r => [r.cells[0].textContent, r.cells[2].textContent])),
+      [['Vật cản 2 (Vật cản tự khai)', 'Giao nhau'], ['Vật cản 1 (Vật cản tự khai)', 'Không giao']]);
+    await printed.emulateMedia({ media: 'print' });
+    await printed.setViewportSize({ width: 680, height: 900 });
+    assert.equal(await printed.evaluate(() => [...document.querySelectorAll('td,th,p')].filter(e => e.scrollWidth > e.clientWidth + 1).length), 0);
+    if (out) await printed.pdf({ path: path.join(out, 'bao-cao.pdf'), preferCSSPageSize: true });
+    await printed.close();
 
     await tab('Đặt cầu');
     const [file] = await Promise.all([page.waitForEvent('download'), form.getByRole('button', { name: 'Tải IFC 4.3' }).click()]);

@@ -11,6 +11,7 @@ import math
 import re
 import time
 from collections.abc import Callable
+from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, FiniteFloat, model_validator
@@ -86,6 +87,17 @@ class ClearanceReport(BaseModel):
     warnings: list[str]
     required_clearance: RequiredClearance | None
     disclaimer: str = DISCLAIMER
+    saved: bool = False  # đã ghi lại để đưa vào báo cáo
+
+
+class ClearanceRecord(BaseModel):
+    """Lần kiểm giao cắt gần nhất của một bản cầu, kèm đầu vào để đọc lại được kết quả."""
+
+    checked_by: str
+    checked_at: datetime
+    placed_sha256: str  # của bản cầu đã đặt lúc kiểm; đặt lại cầu thì kết quả cũ
+    request: ClearanceRequest
+    report: ClearanceReport
 
 
 def parse_height(value: Any) -> float | None:

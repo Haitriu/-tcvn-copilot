@@ -63,7 +63,7 @@ const out = process.env.E2E_OUT;
     await page.getByRole('button', {name:'Dự án mới'}).click();
     await open('flyover', async report => {
       await report.getByText('Chưa kiểm được: chưa có luật nào được đánh giá.').waitFor();
-      await report.getByText('chưa kiểm trong báo cáo này').waitFor();
+      await report.getByText('Chưa kiểm giao cắt cho cầu hiện tại.').waitFor();
       await report.getByRole('heading', {name:'Cầu C1'}).waitFor();
     });
     console.log('PASS báo cáo: hai dự án mẫu, script bị chặn, tải về khi không mở được thẻ mới.');

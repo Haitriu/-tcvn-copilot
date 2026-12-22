@@ -31,6 +31,7 @@ from app.infra import store as infra_store
 from app.infra.declare import extent
 from app.infra.models import Bridge
 from app.infra.router import BridgeState, get_bridge
+from app.infra.site_check import ClearanceFinding, ClearanceRecord
 
 router = APIRouter(prefix="/drawing", tags=["drawing"])
 
@@ -45,6 +46,9 @@ _STATUS = {
     "insufficient_data": "Không kiểm được",
     "error": "Lỗi khi kiểm",
 }
+_CROSSING = {"intersects": "Giao nhau", "insufficient_data": "Thiếu dữ liệu", "no_intersection": "Không giao"}
+_OBSTRUCTION = {"user": "Vật cản tự khai", "building": "Nhà", "road": "Tim đường"}
+_MAX_CROSSINGS = 100  # dòng in ra; phần còn lại chỉ nêu số lượng
 _OPS = {">=": "≥", "<=": "≤"}
 _LIMITS = (
     "Phần mềm lập báo cáo từ số liệu ghi trong bản vẽ, không kiểm số liệu đó có đúng với thực địa.",
@@ -445,6 +449,7 @@ class ReportData:
     legal: LegalCheck
     state: BridgeState
     bridges: list[Bridge]
+    clearance: tuple[ClearanceRecord, bool] | None  # lần kiểm giao cắt gần nhất, còn khớp vị trí cầu không
     created_at: datetime
 
     @property
@@ -639,6 +644,54 @@ def _bridge_fields(bridge: Bridge, state: BridgeState) -> Html:
     return join([el("h3", f"Cầu {bridge.id}"), fields(rows)])
 
 
+def _crossings(d: ReportData) -> Html:
+    title = el("h3", "Giao cắt với hiện trạng")
+    if d.clearance is None:
+        return join([title, el("p", el("strong", "Chưa kiểm giao cắt cho cầu hiện tại."),
+                               " Bấm Kiểm giao cắt ở thẻ Giao cắt rồi lập lại báo cáo.")])
+    record, current = d.clearance
+    if not current:
+        return join([title, el("p", el("strong", "Cầu đã được đặt lại sau lần kiểm giao cắt gần nhất"),
+                               f" ({record.checked_by}, {when(record.checked_at)}), nên kết quả cũ không đưa vào đây. "
+                               "Hãy kiểm lại rồi lập lại báo cáo.")])
+    request, report = record.request, record.report
+    need = report.required_clearance
+    counts, checked = report.counts, report.checked
+    rows: list[tuple[str, Child]] = [
+        ("Người kiểm", f"{record.checked_by}, {when(record.checked_at)}"),
+        ("Đã xét", (f"{checked['building']} nhà, {checked['road']} đường trong gói hiện trạng và {checked['user']} vật cản tự khai"
+                   if request.use_site else f"{checked['user']} vật cản tự khai, không dùng gói hiện trạng")),
+        ("Cao độ nền giả định", "Không nhập" if request.ground_m is None else f"{number(request.ground_m)} m, coi như phẳng"),
+        ("Khoảng hở yêu cầu", (f"{number(need.value_m)} m, theo người kiểm nhập: {need.source}" if need
+                              else "Không nhập, nên không so khoảng hở với yêu cầu nào")),
+        ("Kết quả", (f"{counts['intersects']} giao nhau, {counts['insufficient_data']} thiếu dữ liệu, "
+                    f"{counts['no_intersection']} không giao")),
+    ]
+    parts = [title, fields(rows), el("p", report.disclaimer, class_="note")]
+    findings = report.findings  # đã xếp chỗ giao nhau lên đầu
+    if findings:
+        def metres(value: float | None, unit: str) -> str:
+            return "Chưa đo được" if value is None else f"{number(value, 2)} {unit}"
+
+        def gap(f: ClearanceFinding) -> str:
+            compared = "" if need is None else {None: ", chưa so được", True: ", thấp hơn yêu cầu", False: ", không thấp hơn yêu cầu"}[
+                f.below_required]
+            return metres(f.vertical_gap_m, "m") + compared
+
+        parts.append(table(
+            [("Đối tượng", None), ("Bộ phận cầu", "c-st"), ("Kết quả", "c-sta"), ("Khoảng hở đứng", "c-doc"), ("Thể tích giao", "c-sta")],
+            ((f"{f.label} ({_OBSTRUCTION[f.kind]})", f.part_id, _CROSSING[f.geometric_result], gap(f), metres(f.overlap_m3, "m³"))
+             for f in findings[:_MAX_CROSSINGS]),
+        ))
+        if len(findings) > _MAX_CROSSINGS:
+            parts.append(el("p", f"Còn {len(findings) - _MAX_CROSSINGS} dòng không in. Xem đủ trên màn hình."))
+    else:
+        parts.append(el("p", "Không có đối tượng đã xét nào nằm dưới hoặc trên mặt bằng cầu."))
+    if report.warnings:
+        parts.append(bullets(report.warnings))
+    return join(parts)
+
+
 def _structures(d: ReportData) -> Html:
     parts = [el("h2", "6. Cầu và giao cắt")]
     if d.state.note:
@@ -649,9 +702,7 @@ def _structures(d: ReportData) -> Html:
                         class_="note"))
     else:
         parts.append(el("p", "Dự án chưa khai báo cầu."))
-    parts.append(el("p", el("strong", "Giao cắt với hiện trạng: chưa kiểm trong báo cáo này."),
-                    " Kết quả kiểm giao cắt chỉ hiện trên màn hình lúc bấm kiểm và không được lưu lại."))
-    return join(parts)
+    return join([*parts, _crossings(d)])
 
 
 def _assumptions(d: ReportData) -> Html:
@@ -736,6 +787,7 @@ def collect(db: Session, settings: Settings, key: str, at: date) -> ReportData:
         legal=project_legal(db, settings, key, at),
         state=state,
         bridges=[s for s in infra.structures if isinstance(s, Bridge)] if infra else [],
+        clearance=infra_store.last_clearance(local, key) if state.bridges else None,
         created_at=utcnow(),
     )
 

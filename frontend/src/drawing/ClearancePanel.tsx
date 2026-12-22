@@ -12,7 +12,7 @@ export type ClearanceFinding = {
 };
 type Report = {
   findings:ClearanceFinding[]; counts:Record<Outcome,number>; checked:Record<string,number>;
-  warnings:string[]; required_clearance:{value_m:number;source:string}|null; disclaimer:string;
+  warnings:string[]; required_clearance:{value_m:number;source:string}|null; disclaimer:string; saved:boolean;
 };
 
 const outcomes: Record<Outcome,string> = {
@@ -112,6 +112,7 @@ export function ClearancePanel({id, active, placed, onPicker, onObstacles, onFin
       <p role="status"><strong>{report.counts.intersects} giao nhau, {report.counts.insufficient_data} thiếu dữ liệu, {report.counts.no_intersection} không giao.</strong>{" "}
         Đã xét {report.checked.building} nhà, {report.checked.road} đường và {report.checked.user} vật cản tự khai gần cầu.</p>
       <p className="msg info">{report.disclaimer}</p>
+      <p>{report.saved ? "Kết quả này đã được ghi lại và sẽ có trong báo cáo." : "Tài khoản chỉ xem, nên kết quả không được ghi vào báo cáo."}</p>
       {report.warnings.map(w=><p key={w} className="msg warning">{w}</p>)}
       {report.findings.length>0 && <div className="clearance-table"><table>
         <thead><tr><th>Đối tượng</th><th>Bộ phận cầu</th><th>Kết quả</th><th>Khoảng hở đứng</th><th>Thể tích giao</th>
