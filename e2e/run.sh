@@ -53,12 +53,24 @@ await_http() {
 }
 await_http http://127.0.0.1:8000/health
 await_http http://127.0.0.1:5173/
-node frontend/test-recent.cjs
-E2E_OUT="${E2E_OUTPUT_DIR:-$tmp}/site-layers" node docs/drawing/e2e/site-layers.cjs
-for file in tuyen_mau.xml tuyen_mau.dxf; do
-  E2E_FILE="$file" E2E_OUT="${E2E_OUTPUT_DIR:-$tmp}/${file##*.}" node docs/drawing/e2e/e2e.cjs
-done
-node docs/drawing/e2e/placement.cjs
-E2E_OUT="${E2E_OUTPUT_DIR:-$tmp}/clearance" node docs/drawing/e2e/clearance.cjs
-E2E_OUT="${E2E_OUTPUT_DIR:-$tmp}/variants" node docs/drawing/e2e/variants.cjs
-node docs/drawing/e2e/traffic.cjs
+# Mỗi bài một dòng. CI chạy hai nhóm song song; không đặt E2E_GROUP thì chạy tất cả.
+out() { echo "${E2E_OUTPUT_DIR:-$tmp}/$1"; }
+viewer_tests() {
+  node frontend/test-recent.cjs
+  E2E_OUT="$(out site-layers)" node docs/drawing/e2e/site-layers.cjs
+  for file in tuyen_mau.xml tuyen_mau.dxf; do
+    E2E_FILE="$file" E2E_OUT="$(out "${file##*.}")" node docs/drawing/e2e/e2e.cjs
+  done
+  node docs/drawing/e2e/placement.cjs
+  E2E_OUT="$(out clearance)" node docs/drawing/e2e/clearance.cjs
+}
+workflow_tests() {
+  E2E_OUT="$(out variants)" node docs/drawing/e2e/variants.cjs
+  node docs/drawing/e2e/traffic.cjs
+}
+case "${E2E_GROUP:-all}" in
+  viewer) viewer_tests ;;
+  workflow) workflow_tests ;;
+  all) viewer_tests; workflow_tests ;;
+  *) echo "E2E_GROUP không hợp lệ: $E2E_GROUP" >&2; exit 2 ;;
+esac
