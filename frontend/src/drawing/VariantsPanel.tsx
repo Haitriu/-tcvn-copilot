@@ -34,8 +34,8 @@ function Rules({ label, items }: { label: string; items: Ref[] }) {
   return <p><strong>{label}:</strong> {items.length ? items.map(r => `${r.rule_id} (${r.title})`).join("; ") : "không có"}</p>;
 }
 
-export function VariantsPanel({ id, mode, profile, busy, onPreview, onChanged }: {
-  id: string; mode: RuleMode; profile: Pvi[]; busy: boolean;
+export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onChanged }: {
+  id: string; active: boolean; mode: RuleMode; profile: Pvi[]; busy: boolean;
   onPreview: (line: Position[] | null) => void;
   /** Bản hiện hành đã đổi. `ready`: kết quả của bản đó đã có sẵn, không cần chạy lại. */
   onChanged: (ready: boolean) => Promise<void>;
@@ -55,12 +55,15 @@ export function VariantsPanel({ id, mode, profile, busy, onPreview, onChanged }:
     if (turn === load.current) setRevisions(items);
   }
   useEffect(() => {
-    void refresh();
     // Bản vẽ hiện hành đổi thì phương án cũ không còn đúng.
     setFound(undefined); setChosen(1); onPreview(null);
-    return () => { load.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [base, profile]);
+  useEffect(() => {
+    if (active) void refresh();
+    return () => { load.current++; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, base, profile]);
 
   async function run(text: string, action: () => Promise<void>) {
     setStatus(text); setError("");

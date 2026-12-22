@@ -1,7 +1,7 @@
 const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const origin = 'http://127.0.0.1:5173';
+const origin = process.env.E2E_BASE_URL || 'http://127.0.0.1:5173';
 const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGO4dOc6AAUJAoY3hQNyAAAAAElFTkSuQmCC', 'base64');
 
 (async () => {

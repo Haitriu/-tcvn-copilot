@@ -219,7 +219,7 @@ def test_draft_infra_is_unconfirmed_with_page_provenance() -> None:
     assert infra.source.format == "pdf"
     assert infra.provenance
     for prov in infra.provenance.values():
-        assert prov.page == 1 and prov.method == "pdf_vector_text"
+        assert prov.page == 1 and prov.method == "pdf_vector_text" and prov.unconfirmed
         assert prov.confirmed_by is None and prov.file_sha256 == result.file_sha256
     assert "alignments[A1].horizontal[1].radius" in infra.provenance
 

@@ -283,7 +283,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
           <LegalPanel key={id} id={id} active={tab==="legal"} version={result}/>
         </div>
         <div role="tabpanel" id="panel-variants" aria-labelledby="tab-variants" hidden={tab!=="variants"}>
-          <VariantsPanel key={id} id={id} mode={ruleMode} busy={!!busy} profile={result.drawing.model.alignment.vertical as Pvi[]}
+          <VariantsPanel key={id} id={id} active={tab==="variants"} mode={ruleMode} busy={!!busy} profile={result.drawing.model.alignment.vertical as Pvi[]}
             onPreview={setPreview} onChanged={reload}/>
         </div>
         <div role="tabpanel" id="panel-place" aria-labelledby="tab-place" hidden={tab!=="place"}>

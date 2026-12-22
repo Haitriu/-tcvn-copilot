@@ -10,7 +10,7 @@ const log = [], fail = [];
 const FILE = process.env.E2E_FILE || 'tuyen_mau.xml', DXF = FILE.endsWith('.dxf');
 const expected = { 'tuyen_mau.xml': 8, 'tuyen_mau.dxf': 3 }[FILE];
 if (!Number.isInteger(expected)) throw new Error('Chỉ chạy với fixture XML hoặc DXF đã biết');
-const origin = 'http://127.0.0.1:5173';
+const origin = process.env.E2E_BASE_URL || 'http://127.0.0.1:5173';
 const fakeTile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGO4dOc6AAUJAoY3hQNyAAAAAElFTkSuQmCC', 'base64');
 const step = (n, ok, msg) => { log.push(`${ok ? 'PASS' : 'FAIL'} ${n}: ${msg}`); if (!ok) fail.push(n); };
 
