@@ -25,6 +25,14 @@ from app.drawing.models import (
 )
 
 
+class ProfilePoint(BaseModel):
+    """Đỉnh trắc dọc trung gian. `sta` tính bằng mét từ đầu tuyến."""
+
+    sta: FiniteFloat
+    elev: FiniteFloat = Field(ge=-100, le=5000)
+    curve_length: FiniteFloat | None = Field(default=None, gt=0)
+
+
 class Sketch(BaseModel):
     points: list[tuple[FiniteFloat, FiniteFloat]] = Field(min_length=2, max_length=120)
     source: Literal["map", "image"]
@@ -33,6 +41,37 @@ class Sketch(BaseModel):
     z_start: FiniteFloat = Field(ge=-100, le=5000)
     z_end: FiniteFloat = Field(ge=-100, le=5000)
     confirmed: Literal[True]
+    # Bỏ trống thì trắc dọc nối thẳng z_start với z_end.
+    profile: list[ProfilePoint] = Field(default=[], max_length=100)
+
+
+def _vertical(sketch: Sketch, length: float) -> list[VerticalPoint]:
+    points = [
+        VerticalPoint(sta=0, elev=sketch.z_start),
+        *(VerticalPoint(**p.model_dump()) for p in sketch.profile),
+        VerticalPoint(sta=length, elev=sketch.z_end),
+    ]
+    for i, p in enumerate(points[1:-1], 1):
+        if not 0 < p.sta < length:
+            raise ValueError(
+                f"Đỉnh trắc dọc {i} ở lý trình {p.sta:g} m nằm ngoài tuyến. "
+                f"Lý trình phải lớn hơn 0 và nhỏ hơn chiều dài tuyến {length:.2f} m."
+            )
+        if p.sta <= points[i - 1].sta:
+            raise ValueError(f"Lý trình đỉnh trắc dọc phải tăng dần: đỉnh {i} ở {p.sta:g} m không sau {points[i - 1].sta:g} m.")
+    for i, (a, b) in enumerate(itertools.pairwise(points)):
+        need = ((a.curve_length or 0) + (b.curve_length or 0)) / 2
+        if need > b.sta - a.sta + 1e-6:
+            pair = (
+                f"đầu tuyến và đỉnh {i + 1}" if i == 0
+                else f"đỉnh {i} và cuối tuyến" if i == len(points) - 2
+                else f"đỉnh {i} và đỉnh {i + 1}"
+            )
+            raise ValueError(
+                f"Đường cong đứng chồng nhau hoặc vượt đầu tuyến giữa {pair}: "
+                f"cần {need:g} m nhưng chỉ có {b.sta - a.sta:.2f} m."
+            )
+    return points
 
 
 def require_metric_crs(project: Project) -> None:
@@ -82,10 +121,7 @@ def build_sketch(sketch: Sketch, project: Project) -> RoadModel:
         alignment=Alignment(
             start_station=0,
             horizontal=elements,
-            vertical=[
-                VerticalPoint(sta=0, elev=sketch.z_start),
-                VerticalPoint(sta=length, elev=sketch.z_end),
-            ],
+            vertical=_vertical(sketch, length),
             superelevation=[],
         ),
         typical_sections=[flat_section(length, sketch.lanes, sketch.lane_width)],
@@ -95,7 +131,12 @@ def build_sketch(sketch: Sketch, project: Project) -> RoadModel:
             warnings=[
                 "Phác thảo từ "
                 + ("ảnh" if sketch.source == "image" else "bản đồ")
-                + ". Cao độ nội suy thẳng, mặt đường phẳng, mái đào 1:1 và đắp 1:1,5 giả định. Chỉ dùng minh họa.",
+                + (
+                    f". Trắc dọc theo {len(sketch.profile)} đỉnh người dùng nhập"
+                    if sketch.profile
+                    else ". Cao độ nội suy thẳng"
+                )
+                + ", mặt đường phẳng, mái đào 1:1 và đắp 1:1,5 giả định. Chỉ dùng minh họa.",
                 "Chưa xác định bán kính, chuyển tiếp, siêu cao, lề, dải phân cách hoặc kết cấu cầu. Không dùng để thi công.",
             ],
         ),

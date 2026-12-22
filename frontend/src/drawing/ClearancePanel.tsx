@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { request } from "../api";
+import type { BridgeFile } from "./bridge";
 import type { Pair, Picker } from "./PlacementPanel";
 
 export type Obstacle = { id:string; footprint:Pair[]; z_min:number|null; z_max:number|null };
@@ -27,7 +28,7 @@ function optional(value:string, name:string) {
 }
 
 export function ClearancePanel({id, active, placed, onPicker, onObstacles, onFindings, onFocus}: {
-  id:string; active:boolean; placed:unknown; onPicker:(picker:Picker|null)=>void; onObstacles:(items:Obstacle[])=>void;
+  id:string; active:boolean; placed:BridgeFile|null; onPicker:(picker:Picker|null)=>void; onObstacles:(items:Obstacle[])=>void;
   onFindings:(items:ClearanceFinding[])=>void; onFocus:(point:Pair)=>void;
 }) {
   const [items,setItems] = useState<Obstacle[]>([]);
@@ -48,6 +49,8 @@ export function ClearancePanel({id, active, placed, onPicker, onObstacles, onFin
   useEffect(()=>{ if (!active) { setDraft(null); onPicker(null); } },[active,onPicker]);
   // Đặt lại cầu thì kết quả cũ không còn đúng.
   useEffect(()=>{ call.current?.abort(); setBusy(false); setReport(undefined); onFindings([]); },[placed,onFindings]);
+  // Trụ, mố chỉ được kiểm khi có cao độ nền, nên lấy sẵn giá trị đã dùng để dựng cầu.
+  useEffect(()=>{ if (placed?.ground !== undefined) setGround(String(placed.ground)); },[placed]);
 
   function stale() { call.current?.abort(); setBusy(false); setReport(undefined); onFindings([]); }
   function replace(next:Obstacle[]) { setItems(next); onObstacles(next); stale(); }

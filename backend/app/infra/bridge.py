@@ -14,6 +14,7 @@ Giản lược đã biết (ghi trong báo cáo):
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from itertools import pairwise
 from math import cos, radians, sin
 
 import numpy as np
@@ -150,7 +151,7 @@ def _column(
 def _approach(road: RoadModel, ground: Ground, start: float, end: float, step: float) -> trimesh.Trimesh:
     """Khối đắp dưới mặt đường, hai mặt bên thẳng đứng thay cho tường chắn."""
     rings: list[list[Point]] = []
-    for sta in _stations(start, end, step):
+    for sta in _stations(road, start, end, step):
         center, _, side = _frame(road, sta)
         section = _section_at(road, sta)
         (lw, ld), (rw, rd) = _half(road, section, sta, "left"), _half(road, section, sta, "right")
@@ -171,9 +172,18 @@ def _ground_at(ground: Ground, road: RoadModel, x: float, y: float) -> float:
     return value
 
 
-def _stations(start: float, end: float, step: float) -> list[float]:
-    count = max(1, int(np.ceil((end - start) / step - 1e-9)))
-    return [start + (end - start) * i / count for i in range(count + 1)]
+def _stations(road: RoadModel, start: float, end: float, step: float) -> list[float]:
+    """Chia đều giữa các điểm gãy (đỉnh bình đồ, đỉnh trắc dọc) để mặt cầu không cắt góc qua đỉnh."""
+    breaks = {e.sta_start for e in road.alignment.horizontal}
+    for point in road.alignment.vertical:
+        half = (point.curve_length or 0) / 2
+        breaks.update((point.sta - half, point.sta + half))
+    knots = [start, *sorted(b for b in breaks if start + _TOLERANCE < b < end - _TOLERANCE), end]
+    result = [start]
+    for a, b in pairwise(knots):
+        count = max(1, int(np.ceil((b - a) / step - 1e-9)))
+        result += [a + (b - a) * i / count for i in range(1, count + 1)]
+    return result
 
 
 def bridge_meshes(infra: InfraModel, bridge_id: str, *, ground: Ground = None, step: float = 5.0) -> BridgeMeshes:
@@ -211,7 +221,7 @@ def bridge_meshes(infra: InfraModel, bridge_id: str, *, ground: Ground = None, s
     underside: list[tuple[float, float, float]] = []
     for i, span in enumerate(bridge.spans):
         end = start + span.length
-        rings = [deck_ring(s, span.deck_depth) for s in _stations(start, end, step)]
+        rings = [deck_ring(s, span.deck_depth) for s in _stations(road, start, end, step)]
         pieces.append(BridgePiece("deck", i, _prism(rings)))
         underside.append((start, end, span.deck_depth))
         start = end

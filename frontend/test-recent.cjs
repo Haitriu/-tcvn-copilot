@@ -43,6 +43,8 @@ const { chromium } = require("../e2e/node_modules/playwright");
             })) });
         case "/api/drawing/projects/sample/legal": return reply({ at_date: "2026-01-01", source: null, text_items: 0, cited: [],
           rule_basis: [], conclusion: "no_basis", message: "Chưa đủ căn cứ", not_checked: [] });
+        case "/api/drawing/projects/sample/infra/bridge":
+          return reply({ bridges: [], placed: false, declaration: null, road_changed: false, note: null });
         default: blocked.push(url.pathname); return route.abort();
       }
     });
