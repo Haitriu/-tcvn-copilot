@@ -2,10 +2,11 @@
 
 import copy
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime
 from typing import Literal
 
-from app.traffic.formulas import SignalPlanSpec, TrafficInputError
+from app.traffic.formulas import SignalPlanSpec, TrafficInputError, decimal_comma, free_flow_time
+from app.traffic.limits import check_turn_count
 from app.traffic.schemas import (
     CountRow,
     Demand,
@@ -49,6 +50,8 @@ class Graph:
     out_turns: dict[str, list[str]]
     signals: dict[str, SignalPlanSpec]
     uncontrolled: list[str]
+    edges_from: dict[str, list[str]]
+    edges_to: dict[str, list[str]]
     notes: list[str] = field(default_factory=list)
 
 
@@ -71,7 +74,9 @@ def build_graph(network: Network, operations: list[Operation] | None = None) -> 
                 raise TrafficInputError(f"Cạnh {e.id} tham chiếu nút không có: {end}.")
         if e.from_ == e.to:
             raise TrafficInputError(f"Cạnh {e.id} có hai đầu trùng nhau.")
-        edges[e.id] = EdgeSpec(e.id, e.from_, e.to, e.length_m / e.free_flow_speed_mps, e.capacity_veh_h)
+        edges[e.id] = EdgeSpec(
+            e.id, e.from_, e.to, free_flow_time(e.length_m, e.free_flow_speed_mps, f"Cạnh {e.id}"), e.capacity_veh_h
+        )
 
     junctions = {j.id: j for j in network.junctions}
     if len(junctions) != len(network.junctions):
@@ -101,11 +106,19 @@ def build_graph(network: Network, operations: list[Operation] | None = None) -> 
         if jid not in explicit_nodes:
             raise TrafficInputError(f"Nút giao {jid} chưa khai báo hướng rẽ nào (connections).")
     # Nút không khai báo hướng rẽ: cho mọi hướng đi tiếp trừ quay đầu, không có độ trễ nút.
+    edges_from: dict[str, list[str]] = {}
+    edges_to: dict[str, list[str]] = {}
+    for e in edges.values():
+        edges_from.setdefault(e.from_node, []).append(e.id)
+        edges_to.setdefault(e.to_node, []).append(e.id)
+    check_turn_count(len(turns) + sum(
+        len(ids) * len(edges_from.get(node, [])) for node, ids in edges_to.items() if node not in explicit_nodes
+    ))
     for a in edges.values():
         if a.to_node in explicit_nodes:
             continue
-        for b in edges.values():
-            if b.from_node == a.to_node and b.to_node != a.from_node:
+        for b in (edges[eid] for eid in edges_from.get(a.to_node, [])):
+            if b.to_node != a.from_node:
                 tid = f"{a.id}->{b.id}"
                 turns.setdefault(tid, TurnSpec(tid, a.id, b.id, a.to_node, "free"))
 
@@ -123,9 +136,13 @@ def build_graph(network: Network, operations: list[Operation] | None = None) -> 
         notes.extend(_apply(op, edges, turns, phases))
 
     signals: dict[str, SignalPlanSpec] = {}
+    signal_turns: dict[str, list[TurnSpec]] = {}
+    for t in turns.values():
+        if t.kind == "signal":
+            signal_turns.setdefault(t.node, []).append(t)
     for jid, plan in phases.items():
         plan = [(pid, members) for pid, members in plan if members]
-        signalized = [t for t in turns.values() if t.node == jid and t.kind == "signal"]
+        signalized = signal_turns.get(jid, [])
         if not plan:
             if signalized:
                 raise TrafficInputError(f"Nút {jid} không còn pha nào nhưng vẫn còn hướng rẽ mặt đất có đèn.")
@@ -152,7 +169,7 @@ def build_graph(network: Network, operations: list[Operation] | None = None) -> 
     out_turns: dict[str, list[str]] = {eid: [] for eid in edges}
     for t in turns.values():
         out_turns[t.from_edge].append(t.id)
-    return Graph(network.revision, edges, turns, out_turns, signals, uncontrolled, notes)
+    return Graph(network.revision, edges, turns, out_turns, signals, uncontrolled, edges_from, edges_to, notes)
 
 
 def _apply(op: Operation, edges, turns, phases) -> list[str]:
@@ -161,7 +178,7 @@ def _apply(op: Operation, edges, turns, phases) -> list[str]:
         if turn is None or turn.kind not in ("signal", "uncontrolled"):
             raise TrafficInputError(f"Không tách được hướng rẽ {op.connection}: không phải hướng rẽ tại nút giao.")
         turn.kind = "bridge"
-        turn.bridge_t0_s = op.bridge.length_m / op.bridge.free_flow_speed_mps
+        turn.bridge_t0_s = free_flow_time(op.bridge.length_m, op.bridge.free_flow_speed_mps, f"Cầu vượt {turn.id}")
         turn.bridge_capacity = op.bridge.capacity_veh_h
         notes = [f"Hướng rẽ {turn.id} chuyển lên cầu vượt: không xung đột, bỏ khỏi pha đèn."]
         for pid, members in phases.get(turn.node, []):
@@ -194,8 +211,11 @@ def _apply(op: Operation, edges, turns, phases) -> list[str]:
     raise TrafficInputError("Thao tác công trình không hỗ trợ.")  # pragma: no cover
 
 
-def hourly_volumes(demand: Demand, revision: str) -> tuple[dict[tuple[str, str], float], list[str]]:
-    """Lưu lượng giờ theo cặp vào–ra (xe hoặc xe quy đổi/giờ), trước khi chia hệ số giờ cao điểm."""
+def hourly_volumes(demand: Demand, revision: str) -> tuple[dict[tuple[str, str], float], list[str], float | None]:
+    """Lưu lượng giờ theo cặp vào–ra (xe hoặc xe quy đổi/giờ), trước khi chia hệ số giờ cao điểm.
+
+    Trả kèm ghi chú và tổng thời gian đã đếm (giờ), None khi người dùng nhập thẳng lưu lượng giờ.
+    """
     notes: list[str] = []
     volumes: dict[tuple[str, str], float] = {}
     if demand.volumes is not None:
@@ -204,27 +224,29 @@ def hourly_volumes(demand: Demand, revision: str) -> tuple[dict[tuple[str, str],
             if key in volumes:
                 raise TrafficInputError(f"Cặp vào–ra {v.entry} → {v.exit} bị khai báo hai lần.")
             volumes[key] = v.volume_veh_h
-        return volumes, notes
+        return volumes, notes, None
     assert demand.counts is not None and demand.pcu_factors is not None
     return _volumes_from_counts(demand.counts, demand.pcu_factors, revision)
 
 
 def _volumes_from_counts(rows: list[CountRow], pcu: dict[str, float], revision: str):
-    seen: set[tuple[str, str, str, str]] = set()
+    seen: set[tuple[datetime, str, str, str]] = set()
     sums: dict[tuple[str, str], float] = {}
-    intervals: dict[tuple[str, str], set[str]] = {}
+    intervals: dict[tuple[str, str], set[datetime]] = {}
     for line, row in enumerate(rows, 1):
         if row.network_revision is not None and row.network_revision != revision:
             raise TrafficInputError(f"Số đếm dòng {line}: sai phiên bản mạng ({row.network_revision}).")
         try:
             stamp = datetime.fromisoformat(row.interval_start)
-        except ValueError as error:
+            # Quy về UTC để cùng một khoảng giờ viết khác kiểu hoặc khác múi giờ vẫn nhận ra là trùng.
+            start = stamp.astimezone(UTC) if stamp.utcoffset() is not None else None
+        except (ValueError, OverflowError) as error:
             raise TrafficInputError(f"Số đếm dòng {line}: khoảng giờ không hợp lệ.") from error
-        if stamp.utcoffset() is None or stamp.minute % 15 or stamp.second or stamp.microsecond:
+        if start is None or start.minute % 15 or start.second or start.microsecond:
             raise TrafficInputError(f"Số đếm dòng {line}: khoảng giờ phải ở mốc 15 phút và có múi giờ.")
-        key = (row.interval_start, row.entry, row.exit, row.vehicle_class)
+        key = (start, row.entry, row.exit, row.vehicle_class)
         if key in seen:
-            raise TrafficInputError(f"Số đếm dòng {line}: trùng khóa khoảng giờ, hướng và loại xe.")
+            raise TrafficInputError(f"Số đếm dòng {line}: trùng khóa khoảng giờ, hướng và loại xe với dòng trước.")
         seen.add(key)
         if row.count is None:
             raise TrafficInputError(
@@ -235,12 +257,11 @@ def _volumes_from_counts(rows: list[CountRow], pcu: dict[str, float], revision: 
             raise TrafficInputError(f"Thiếu hệ số quy đổi pcu_factors cho loại xe {row.vehicle_class}.")
         od = (row.entry, row.exit)
         sums[od] = sums.get(od, 0.0) + row.count * pcu[row.vehicle_class]
-        intervals.setdefault(od, set()).add(stamp.astimezone(stamp.tzinfo).isoformat())
+        intervals.setdefault(od, set()).add(start)
     windows = {frozenset(v) for v in intervals.values()}
     if len(windows) != 1:
         raise TrafficInputError("Các cặp vào–ra không có cùng tập khoảng giờ đếm; không gộp được thành một giờ.")
     n = len(next(iter(windows)))
-    starts = sorted(datetime.fromisoformat(s) for s in next(iter(windows)))
-    span = starts[-1] - starts[0] + timedelta(minutes=15)
-    notes = [f"Lưu lượng giờ quy đổi từ {n} khoảng 15 phút (tổng {span.total_seconds() / 3600:g} giờ đếm)."]
-    return {od: total / (n * 0.25) for od, total in sums.items()}, notes
+    hours = n * 0.25
+    notes = [f"Lưu lượng giờ quy đổi từ {n} khoảng 15 phút (tổng {decimal_comma(hours)} giờ đếm)."]
+    return {od: total / hours for od, total in sums.items()}, notes, hours

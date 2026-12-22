@@ -13,7 +13,7 @@
 | 1. Đạt chuẩn kỹ thuật không | 16 luật đường cao tốc, chạy ở chế độ minh họa; giao cắt hình học giữa cầu và vật cản | Luật đường đô thị (TCVN 13592:2022), luật cầu (TCVN 11823:2017), tính kết cấu, tầm nhìn |
 | 2. Có vi phạm pháp luật không | Hiệu lực của tiêu chuẩn và văn bản ghi trong bản vẽ; vùng mặt bằng do người dùng khoanh | Thành phần hồ sơ, thẩm quyền, quy hoạch, chỉ giới; nội dung từng điều khoản |
 | 3. Phương án tối ưu hơn | Tự tìm phương án giảm vi phạm, so sánh vi phạm và đào đắp sơ bộ, áp dụng thành phiên bản mới, quay lại bản cũ | Đổi hướng tuyến, chi phí, tối ưu theo giao thông |
-| Luồng giao thông | So sánh trước và sau cho một nút có đèn bằng công thức Webster và BPR | Hiệu chỉnh theo số đếm thật, mô phỏng vi mô, mạng nhiều nút trên giao diện |
+| Luồng giao thông | So sánh trước và sau cho một nút có đèn: định thời Webster, độ trễ HCM 2000, đoạn đường BPR | Hiệu chỉnh theo số đếm thật, mô phỏng vi mô, mạng nhiều nút trên giao diện |
 | Xuất kết quả | DXF, GLB, IFC 4.3, phiếu Excel (sai phạm, độ phủ luật, văn bản viện dẫn) | Hồ sơ bản vẽ thi công |
 
 ## Giới hạn cần nhớ khi xem kết quả

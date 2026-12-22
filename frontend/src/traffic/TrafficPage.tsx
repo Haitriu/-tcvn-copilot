@@ -83,7 +83,7 @@ export default function TrafficPage({ userId }: { userId: number }) {
           {problems.length > SHOWN && <p>Và {problems.length - SHOWN} ô khác, đã viền đỏ trong bảng.</p>}</div>}
         {run ? <Results data={run.data} form={run.form} origin={run.origin} stale={run.sent !== sent} />
           : problems.length === 0 && <div className="card traffic-empty"><h2>Chưa có kết quả</h2>
-            <p>Nhập số liệu ở các bảng bên trái rồi bấm “Chạy ước tính”. Các ô trống không có trị số mặc định; kỹ sư tự nhập và ghi nguồn.</p>
+            <p>Nhập số liệu ở các bảng bên trái rồi bấm “Chạy ước tính”. Trừ các ô ghi rõ “để trống thì…”, ô trống không có trị số mặc định; kỹ sư tự nhập và ghi nguồn.</p>
             <p>Muốn xem thử cách dùng, bấm “Nạp ví dụ giả”. Số trong ví dụ chỉ để minh họa.</p>
             <p className="muted">Kết quả là ước tính sơ bộ, chưa hiệu chỉnh với số đếm thực.</p></div>}
       </div>
