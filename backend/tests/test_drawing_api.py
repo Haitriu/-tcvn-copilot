@@ -124,6 +124,7 @@ def test_drawing_openapi_describes_stub_endpoints() -> None:
         _ROOT,
         "/drawing/references",
         "/drawing/placement",
+        "/drawing/projects/{id}/clearance",
         f"{_ROOT}/{{id}}/sketch",
         f"{_ROOT}/{{id}}/infra",
         f"{_ROOT}/{{id}}/infra/placement",

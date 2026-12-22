@@ -46,7 +46,7 @@ _NO_TALUY = "Chưa xuất mái taluy: bề rộng mái khi thiếu DEM là giá 
 _ROAD_GROUPS = {
     "mat_duong": ("IFCPAVEMENT", "Mặt đường"),
     "le": ("IFCPAVEMENT", "Lề"),
-    "dai_phan_cach": ("IFCBUILTELEMENTPROXY", "Dải phân cách"),
+    "dai_phan_cach": ("IFCBUILDINGELEMENTPROXY", "Dải phân cách"),
 }
 
 
@@ -480,9 +480,18 @@ class _Builder:
             self.warnings.append(f"Tuyến {key} thiếu trắc dọc, chưa xuất IfcAlignmentVertical.")
         self.rel("IFCRELNESTS", f"{base}/layouts", ref, layouts)
 
+        # Quy tắc HasPlacement của IfcPositioningElement: mốc lý trình phải có vị trí, đặt đúng đầu tuyến.
+        # Tuyến thiếu trắc dọc (đã cảnh báo ở trên) chỉ có vị trí mặt bằng, nên để ở cao độ gốc chung.
+        if vertical:
+            shift = self._shift(road)
+        else:
+            shift = np.array((*point_at(road, start_station), self.origin[2])) - self.origin
+        axes = self.identity
+        if shift is not None:
+            axes = w.add("IFCAXIS2PLACEMENT3D", w.add("IFCCARTESIANPOINT", tuple(map(float, shift))), None, None)
         referent = w.add(
-            "IFCREFERENT", self.gid(f"{base}/referent/start"), None, "Lý trình đầu tuyến", *[None] * 4,
-            Enum("STATION"),
+            "IFCREFERENT", self.gid(f"{base}/referent/start"), None, "Lý trình đầu tuyến", None, None,
+            w.add("IFCLOCALPLACEMENT", None, axes), None, Enum("STATION"),
         )
         self.rel("IFCRELNESTS", f"{base}/referents", ref, [referent])
         self.pset(f"{base}/referent/start", [referent], "Pset_Stationing",
@@ -625,7 +634,7 @@ class _Builder:
                 abutment = bridge.abutments[piece.index]
                 part_ref, part_place = part(f"abutment/{piece.index}", f"Mố {piece.index + 1}", "ABUTMENT")
                 kind = ("USERDEFINED", abutment.type) if abutment.type.strip() else ("NOTDEFINED", None)
-                item = element(piece, part_place, "IFCBUILTELEMENTPROXY", f"Thân mố {piece.index + 1}",
+                item = element(piece, part_place, "IFCBUILDINGELEMENTPROXY", f"Thân mố {piece.index + 1}",
                                kind[1], kind[0])
                 self.pset(f"{base}/abutment/{piece.index}", [item], _PSET, [
                     ("Lý trình", Typed("IFCLENGTHMEASURE", abutment.sta)),

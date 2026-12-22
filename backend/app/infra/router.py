@@ -19,6 +19,8 @@ from app.infra import store
 from app.infra.bridge import BridgeBuildError, build_bridge
 from app.infra.ifc import MEDIA_TYPE, IfcExportError, build_ifc
 from app.infra.models import Bridge, InfraModel
+from app.infra.site_check import ClearanceReport, ClearanceRequest, check_site
+from app.site import LocalSiteProvider
 
 router = APIRouter(prefix="/drawing", tags=["drawing"])
 _VIEW = [Depends(require_role("viewer"))]
@@ -238,3 +240,20 @@ def get_infra_ifc(id: str, settings: _SETTINGS, placed: bool = False, ground_m: 
             "Access-Control-Expose-Headers": "X-Build-Warnings",
         },
     )
+
+
+@router.post("/projects/{id}/clearance", dependencies=_VIEW)
+def check_clearance(id: str, request: ClearanceRequest, settings: _SETTINGS) -> ClearanceReport:
+    """Đo giao cắt giữa cầu (bản đã đặt) và hiện trạng. Chỉ là số đo hình học, không lưu gì."""
+    local = _store(settings, id)
+    infra = _infra(local, id)
+    if not any(isinstance(s, Bridge) for s in infra.structures):
+        raise HTTPException(409, "Mô hình hạ tầng chưa có cầu.")
+    if not store.has_placement(local, id):
+        raise HTTPException(409, "Hãy đặt cầu lên bản đồ trước khi kiểm giao cắt.")
+    manifest = settings.drawing_site_manifest
+    try:
+        site = LocalSiteProvider(manifest) if manifest and request.use_site else None
+        return check_site(_infra(local, id, placed=True), request, site)
+    except (BridgeBuildError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc

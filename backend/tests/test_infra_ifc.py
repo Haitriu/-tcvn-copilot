@@ -32,9 +32,9 @@ _GUID = re.compile(r"[0-3][0-9A-Za-z_$]{21}")
 _ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$"
 _ROOTED = re.compile(
     r"IFC(PROJECT|SITE|ROAD|BRIDGE|BRIDGEPART|ALIGNMENT|ALIGNMENTHORIZONTAL|ALIGNMENTVERTICAL|ALIGNMENTSEGMENT"
-    r"|REFERENT|SLAB|COLUMN|BUILTELEMENTPROXY|PAVEMENT|EARTHWORKSFILL|PROPERTYSET|REL[A-Z]+)"
+    r"|REFERENT|SLAB|COLUMN|BUILDINGELEMENTPROXY|PAVEMENT|EARTHWORKSFILL|PROPERTYSET|REL[A-Z]+)"
 )
-_ELEMENTS = {"IFCSLAB", "IFCCOLUMN", "IFCBUILTELEMENTPROXY", "IFCPAVEMENT", "IFCEARTHWORKSFILL"}
+_ELEMENTS = {"IFCSLAB", "IFCCOLUMN", "IFCBUILDINGELEMENTPROXY", "IFCPAVEMENT", "IFCEARTHWORKSFILL"}
 
 
 # --- Trình đọc STEP tối thiểu ------------------------------------------------------------------
@@ -349,7 +349,7 @@ def test_spatial_tree_project_site_road_bridge(s204: tuple[InfraModel, StepFile,
     contents = {p.args[10].value: [c.name for c in _children(step, "IFCRELCONTAINEDINSPATIALSTRUCTURE", p)]
                 for p in parts}
     assert contents == {"SUPERSTRUCTURE": ["IFCSLAB", "IFCSLAB"], "PIER": ["IFCCOLUMN"],
-                        "ABUTMENT": ["IFCBUILTELEMENTPROXY"]}
+                        "ABUTMENT": ["IFCBUILDINGELEMENTPROXY"]}
     # Mỗi phần tử nằm trong đúng một cấu trúc không gian, và vị trí đặt nối theo cây.
     contained = [r.id for e in step.of("IFCRELCONTAINEDINSPATIALSTRUCTURE") for r in e.args[4]]
     elements = [e.id for e in step.entities.values() if e.name in _ELEMENTS]
@@ -430,7 +430,7 @@ def test_vertical_segments_match_the_profile(s204: tuple[InfraModel, StepFile, b
 def test_bridge_coordinates_equal_the_glb_mesh(s204: tuple[InfraModel, StepFile, bytes]) -> None:
     infra, step, _ = s204
     pieces = bridge_meshes(infra, "C1", ground=GROUND).pieces
-    entity = {"deck": "IFCSLAB", "pier": "IFCCOLUMN", "abutment": "IFCBUILTELEMENTPROXY"}
+    entity = {"deck": "IFCSLAB", "pier": "IFCCOLUMN", "abutment": "IFCBUILDINGELEMENTPROXY"}
     by_kind: dict[str, list[np.ndarray]] = {}
     for kind, name in entity.items():
         products = [e for e in step.of(name) if e.args[2] != "Dải phân cách"]  # bỏ phần tử của thân đường
@@ -495,7 +495,7 @@ def test_ngatu_so_sample_exports_a_deck_without_inventing_substructure() -> None
     built = build_ifc(infra, project_key="ngatu-so")
     step = read_step(built.data)
     assert [s.args[2] for s in step.of("IFCSLAB")] == ["Bản mặt cầu nhịp 1"]
-    assert not step.of("IFCCOLUMN") and not step.of("IFCBUILTELEMENTPROXY")[1:]
+    assert not step.of("IFCCOLUMN") and not step.of("IFCBUILDINGELEMENTPROXY")[1:]
     (slab,) = step.of("IFCSLAB")
     vertices, _ = _vertices(step, slab)
     piece = bridge_meshes(infra, "HN01-DEMO-BRIDGE").pieces[0]
@@ -561,6 +561,26 @@ def test_second_alignment_meshes_move_to_the_common_origin() -> None:
     assert step.get(step.get(horizontal[0].args[7]).args[2]).args[0] == pytest.approx([100.0, 50.0], abs=1e-9)
     vertical = _children(step, "IFCRELNESTS", step.of("IFCALIGNMENTVERTICAL")[1])
     assert step.get(vertical[0].args[7]).args[4] == pytest.approx(3.0, abs=1e-12)
+    # Mốc lý trình đầu tuyến phải có vị trí (IfcPositioningElement.HasPlacement) và nằm đúng đầu từng tuyến.
+    starts = []
+    for referent in step.of("IFCREFERENT"):
+        axes = step.get(step.get(referent.args[5]).args[1])
+        starts.append(step.get(axes.args[0]).args[0])
+    assert starts[0] == [0.0, 0.0, 0.0]
+    assert starts[1] == pytest.approx([100.0, 50.0, 3.0], abs=1e-9)
+
+
+def test_second_alignment_without_profile_keeps_a_placed_referent() -> None:
+    base = _ngatu_so()
+    second = _shifted(base.alignments[0], 10.0, 20.0, 0.0, "A2").model_dump()
+    second["alignment"]["vertical"] = []
+    data = base.model_dump()
+    data["alignments"].append(second)
+    built = build_ifc(InfraModel.model_validate(data), corridor=False)
+    step = read_step(built.data)
+    assert any("A2 thiếu trắc dọc" in w for w in built.warnings)
+    axes = step.get(step.get(step.of("IFCREFERENT")[1].args[5]).args[1])
+    assert step.get(axes.args[0]).args[0] == pytest.approx([10.0, 20.0, 0.0], abs=1e-9)
 
 
 def test_bridge_that_cannot_be_built_is_kept_with_a_warning() -> None:

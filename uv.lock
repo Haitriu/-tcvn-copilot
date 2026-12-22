@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
@@ -2513,6 +2513,7 @@ dependencies = [
     { name = "rank-bm25" },
     { name = "rasterio" },
     { name = "scikit-learn" },
+    { name = "scipy" },
     { name = "shapely" },
     { name = "sqlalchemy" },
     { name = "trimesh" },
@@ -2552,6 +2553,7 @@ requires-dist = [
     { name = "rank-bm25" },
     { name = "rasterio", specifier = ">=1.5.2" },
     { name = "scikit-learn", specifier = ">=1.9.1" },
+    { name = "scipy", specifier = ">=1.18.1" },
     { name = "shapely", specifier = ">=2.2.0" },
     { name = "sqlalchemy", specifier = ">=2" },
     { name = "trimesh", specifier = ">=5.2.5" },
