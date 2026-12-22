@@ -1,6 +1,6 @@
 # Kế hoạch hoàn thiện Duyệt Đường Drawing
 
-Ngày lập 15/12/2026 · [Khôi phục trên máy khác](../../BAT_DAU.md) · [Tiến độ](STATUS.md) · [Nhiệm vụ Anti](ANTI.md)
+Ngày lập 15/12/2026 · [Khôi phục trên máy khác](BAN_GIAO_2026-12-15.md) · [Tiến độ](STATUS.md) · [Nhiệm vụ Anti](ANTI.md)
 
 ## Đích bàn giao
 
@@ -40,7 +40,7 @@ Tổng 27,5–49 ngày công nếu làm tuần tự, chưa tính chờ tài li�
 
 ### M0 • Chốt trạng thái trên máy mới
 
-1. Làm theo BAT_DAU.md. Ghi ngày, nền tảng, phiên bản Python, Node, SHA của ZIP, kết quả kiểm tra tệp và trạng thái Git nếu có. Không chép đè thư mục đang phát triển.
+1. Làm theo BAN_GIAO_2026-12-15.md. Ghi ngày, nền tảng, phiên bản Python, Node, SHA của ZIP, kết quả kiểm tra tệp và trạng thái Git nếu có. Không chép đè thư mục đang phát triển.
 2. Kiểm tra manifest, đối chiếu 520 đường, 78 thủy hệ, 25 khu dân cư, 57 dòng nghiên cứu và 6 mâu thuẫn. Không cộng 686 thành số hồ sơ độc lập.
 3. Chạy toàn bộ pytest, lint, build và E2E XML/DXF. Kiểm tra đăng nhập, tạo dự án, upload, job, chọn lỗi, 3D và Excel. Lưu ảnh, log đã bỏ bí mật, số ca đạt và lỗi môi trường vào STATUS.md.
 4. Chạy tuyen_sach.xml, xác nhận không có lỗi gài. Tách riêng cảnh báo địa lý và thiếu dữ liệu. So từng mã, lý trình, đơn vị với expected_violations.json cho tuyến mẫu, tránh chỉ so tổng.
