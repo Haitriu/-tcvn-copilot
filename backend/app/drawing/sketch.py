@@ -35,12 +35,27 @@ class Sketch(BaseModel):
     confirmed: Literal[True]
 
 
-def build_sketch(sketch: Sketch, project: Project) -> RoadModel:
+def require_metric_crs(project: Project) -> None:
     if not project.crs.startswith("EPSG:") or not project.crs[5:].isdigit():
         raise ValueError("Cần mã EPSG hợp lệ.")
     crs = CRS.from_epsg(int(project.crs[5:]))
     if not crs.is_projected or crs.axis_info[0].unit_name != "metre":
         raise ValueError("Hệ tọa độ phẳng phải dùng mét.")
+
+
+def flat_section(length: float, lanes: int, lane_width: float) -> TypicalSection:
+    """Mặt cắt sơ bộ: chỉ có làn xe mỗi chiều, mặt phẳng; mái đào 1:1 và đắp 1:1,5 là giả định minh họa."""
+    return TypicalSection(
+        sta_from=0,
+        sta_to=length,
+        elements=[SectionElement(name="lan_xe", side="both", count=lanes, width=lane_width)],
+        cut_slope="1:1",
+        fill_slope="1:1.5",
+    )
+
+
+def build_sketch(sketch: Sketch, project: Project) -> RoadModel:
+    require_metric_crs(project)
     if not all(in_vietnam(*p) for p in sketch.points):
         raise ValueError("Tuyến nằm ngoài vùng hỗ trợ, hãy kiểm tra hai điểm định vị.")
     xy = [from_wgs84(project.crs, p) for p in sketch.points]
@@ -73,17 +88,7 @@ def build_sketch(sketch: Sketch, project: Project) -> RoadModel:
             ],
             superelevation=[],
         ),
-        typical_sections=[
-            TypicalSection(
-                sta_from=0,
-                sta_to=length,
-                elements=[
-                    SectionElement(name="lan_xe", side="both", count=sketch.lanes, width=sketch.lane_width)
-                ],
-                cut_slope="1:1",
-                fill_slope="1:1.5",
-            )
-        ],
+        typical_sections=[flat_section(length, sketch.lanes, sketch.lane_width)],
         source=Source(
             file="phac-thao.json",
             format="sketch",

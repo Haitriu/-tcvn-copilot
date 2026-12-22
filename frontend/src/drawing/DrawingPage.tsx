@@ -8,6 +8,7 @@ import { ClearancePanel, type ClearanceFinding, type Obstacle } from "./Clearanc
 import { ViolationPanel } from "./ViolationPanel";
 import {SiteMap} from "./SiteMap";
 import {ImageTrace} from "./ImageTrace";
+import {PdfPlan,submitPdf,type PdfDraft} from "./PdfPlan";
 import {Library} from "./Library";
 import {locate, type XY} from "./trace";
 import "./drawing.css";
@@ -43,7 +44,10 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
   useEffect(()=>{setBridge(null);setAnchor(null);onPicker(null);setObstacles([]);setFindings([]);setTab("rules");},[id,onPicker]);
   const [result, setResult] = useState<Awaited<ReturnType<typeof processProject>>>();
   const [selection, setSelection] = useState<{ id?: string; at?: Pair }>({});
-  const [mode,setMode]=useState<"file"|"map"|"image">("file");
+  const [mode,setMode]=useState<"file"|"map"|"image"|"pdf">("file");
+  const [pdfFile,setPdfFile]=useState<File>();
+  const [pdf,setPdf]=useState<PdfDraft|null>(null);
+  const onPdf=useCallback((next:PdfDraft|null)=>{setPdf(next);setConfirmed(false);},[]);
   const [area,setArea]=useState<XY[]>([]);
   const [anchors,setAnchors]=useState<XY[]>([]);
   const [trace,setTrace]=useState<XY[]>([]);
@@ -55,10 +59,11 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
     if(busy||tool==="pan")return;
     setConfirmed(false);
     if(tool==="boundary")setArea(a=>[...a,point]);
-    else setAnchors(a=>mode==="image"&&a.length>=2?[point]:[...a,point]);
+    else setAnchors(a=>(mode==="image"||mode==="pdf")&&a.length>=2?[point]:[...a,point]);
   }
   function switchMode(next:typeof mode){
-    if(mode!==next)setFilename("");setMode(next);setAnchors([]);setTrace([]);setConfirmed(false);setTool(next==="file"?"pan":"route");setError("");
+    if(mode!==next)setFilename("");if(next!=="pdf")setPdfFile(undefined);
+    setMode(next);setAnchors([]);setTrace([]);setConfirmed(false);setTool(next==="file"?"pan":"route");setError("");
   }
   const controller = useRef<AbortController>();
   useEffect(() => () => controller.current?.abort(), []);
@@ -83,10 +88,12 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
   function upload(file?: File) {
     if (!file || busy) return;
     setFilename("");
+    if (/\.pdf$/i.test(file.name)) { switchMode("pdf"); setPdfFile(file); return; }
     if (!/\.(xml|dxf)$/i.test(file.name)) {
-      setError("Hãy chọn tệp .xml hoặc .dxf.");
+      setError("Hãy chọn tệp .xml, .dxf hoặc bình đồ .pdf.");
       return;
     }
+    if (mode === "pdf") switchMode("file");
     return run("Đang tải bản vẽ lên…", async () => {
       const uploaded = await uploadFile(id, file);
       setFilename(uploaded.filename);
@@ -96,7 +103,10 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
 
   function process(prepare = true) {
     return run("Đang gửi yêu cầu kiểm tra…", async () => {
-      if(prepare && mode!=="file"){
+      if(prepare && mode==="pdf"){
+        const info=await submitPdf(id,pdf!,confirmed);
+        setFilename(info.filename);
+      }else if(prepare && mode!=="file"){
         const info=await sendSketch(id,{source:mode,points:route,lanes:Number(dims.lanes),lane_width:Number(dims.lane_width),
           z_start:Number(dims.z_start),z_end:Number(dims.z_end),confirmed});
         setFilename(info.filename);
@@ -180,23 +190,27 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
         {id&&<div className="row tools">
           <button className={tool==="pan"?"p":"s"} onClick={()=>setTool("pan")}>Di chuyển</button>
           <button className={tool==="boundary"?"p":"s"} onClick={()=>setTool("boundary")}>Khoanh vùng · {area.length}</button>
-          {mode!=="file"&&<button className={tool==="route"?"p":"s"} onClick={()=>setTool("route")}>{mode==="image"?"Đặt hai mốc":"Vẽ tuyến"} · {anchors.length}</button>}
+          {mode!=="file"&&<button className={tool==="route"?"p":"s"} onClick={()=>setTool("route")}>{mode==="map"?"Vẽ tuyến":"Đặt hai mốc"} · {anchors.length}</button>}
           {tool!=="pan"&&<><button className="s" onClick={()=>{setConfirmed(false);(tool==="route"?setAnchors:setArea)(a=>a.slice(0,-1));}}>Hoàn tác</button>
-          <button className="s" onClick={()=>{setConfirmed(false);(tool==="route"?setAnchors:setArea)([]);}}>Xóa {tool==="route"?"tuyến":"vùng"}</button></>}
+          <button className="s" onClick={()=>{setConfirmed(false);(tool==="route"?setAnchors:setArea)([]);}}>Xóa {tool==="boundary"?"vùng":mode==="map"?"tuyến":"mốc"}</button></>}
         </div>}
-        <SiteMap province={province} area={area} points={route} onPoint={pick}/>
+        <SiteMap province={province} area={area} points={route} line={mode==="pdf"?pdf?.line??[]:undefined} onPoint={pick}/>
         <p className="muted">{id?"Kéo để di chuyển, cuộn để phóng to. Vùng cam tự khép từ 3 điểm. Tim tuyến màu xanh.":"Chọn khu vực để xem bản đồ. Kiểm tra lại mã EPSG của hồ sơ trước khi tạo dự án."}</p>
       </div>
       {id&&<fieldset disabled={!!busy} className="site-form"><h2>2. Phương án tuyến</h2>
-        <div className="row tools">{(["file","map","image"] as const).map((k,i)=><button key={k} className={mode===k?"p":"s"} onClick={()=>switchMode(k)}>{["Tệp CAD","Tự vẽ","Dò ảnh"][i]}</button>)}</div>
+        <div className="row tools">{(["file","pdf","map","image"] as const).map((k,i)=><button key={k} className={mode===k?"p":"s"} onClick={()=>switchMode(k)}>{["Tệp CAD","Bình đồ PDF","Tự vẽ","Dò ảnh"][i]}</button>)}</div>
         {mode==="file"?<>
         <label className="drawing-drop" onDragOver={e => e.preventDefault()}
           onDrop={e => { e.preventDefault(); void upload(e.dataTransfer.files[0]); }}>
-          <strong>Kéo thả hoặc chọn tệp .xml, .dxf</strong>
-          <input type="file" accept=".xml,.dxf" data-testid="drawing-upload" disabled={!!busy}
+          <strong>Kéo thả hoặc chọn tệp .xml, .dxf, .pdf</strong>
+          <input type="file" accept=".xml,.dxf,.pdf" data-testid="drawing-upload" disabled={!!busy}
             onChange={e => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
-          LandXML hoặc DXF bình đồ lớp TIM_TUYEN.
+          LandXML, DXF bình đồ lớp TIM_TUYEN hoặc bình đồ PDF.
         </label>
+        </>:mode==="pdf"?<>
+        <PdfPlan key={pdfFile?pdfFile.name+pdfFile.size+pdfFile.lastModified:""} id={id} file={pdfFile} onFile={file=>void upload(file)}
+          anchors={anchors} onAnchors={setAnchors} onDraft={onPdf} onImage={()=>switchMode("image")}/>
+        {pdf&&<label><input type="checkbox" checked={confirmed} disabled={!pdf.body} onChange={e=>setConfirmed(e.target.checked)}/> Tôi đã đối chiếu nét tuyến, tỉ lệ, vị trí và thông số với bản vẽ.</label>}
         </>:<>
         {mode==="image"?<ImageTrace onTrace={p=>{setTrace(p);setConfirmed(false);}}/>:<p>Bấm các điểm theo thứ tự từ đầu đến cuối tuyến. Tối đa 120 điểm, chiều dài 50 km.</p>}
         <div className="site-dims">
@@ -211,7 +225,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
         {area.length>0&&area.length<3&&<p>Chọn thêm điểm để khép vùng hoặc xóa vùng.</p>}
         <RuleModeSelect value={ruleMode} onChange={setRuleMode}/>
         <button className="p" data-testid="drawing-process" disabled={!!busy||(area.length>0&&area.length<3)||
-          (mode==="file"?!filename:(!confirmed||route.length<2||Object.values(dims).some(v=>!v.trim())||
+          (mode==="file"?!filename:mode==="pdf"?!pdf?.body||!confirmed:(!confirmed||route.length<2||Object.values(dims).some(v=>!v.trim())||
           (mode==="image"&&(trace.length<2||anchors.length!==2))))} onClick={()=>void process()}>{mode==="file"?"Xử lý bản vẽ":"Dựng 2D, 3D và rà soát"}</button>
       </fieldset>}
     </div>}

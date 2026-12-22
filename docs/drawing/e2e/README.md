@@ -14,3 +14,7 @@ Fixture `tuyen_mau.xml` và `tuyen_mau.dxf` phải hiện đúng 8 và 3 dòng v
 Vẫn kiểm các nhóm vi phạm, lý trình, trình xem 2D/3D và tệp Excel.
 Đặt `E2E_OUTPUT_DIR` là đường dẫn tuyệt đối nếu muốn giữ ảnh và báo cáo mẫu;
 mỗi định dạng có thư mục riêng. CI không tải các ảnh lên.
+
+`pdf.cjs` đi hết luồng bình đồ PDF: báo bản quét, đọc cung tròn, đặt hai điểm, nhập trắc dọc, xác nhận
+rồi thấy vi phạm bán kính. Dùng `samples/drawing/binh_do_mau_gia.pdf` (mẫu giả, sinh lại bằng `make_pdf_sample.py`).
+Đặt `E2E_BASE_URL` khi web không chạy ở `http://127.0.0.1:5173`.

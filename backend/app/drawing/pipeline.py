@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
@@ -126,9 +127,19 @@ def project_for(store: Storage, key: str) -> Project:
 
 
 def upload(
-    store: Storage, key: str, name: str, data: bytes, *, sketch: bool = False, road_model: bool = False
+    store: Storage,
+    key: str,
+    name: str,
+    data: bytes,
+    *,
+    sketch: bool = False,
+    road_model: bool = False,
+    attachments: Mapping[str, bytes] | None = None,
 ) -> str:
+    """Ghi phiên bản mới rồi mới đặt làm hiện hành. `attachments` là tệp truy vết đi kèm (bản gốc, phiếu xác nhận)."""
     revision = uuid4().hex
+    for extra, content in (attachments or {}).items():
+        store.write(f"{key}/{revision}/{extra}", content)
     info = Upload(filename=name, sketch=sketch, road_model=road_model, contains_xml_markup=b"<" in data)
     store.write(f"{key}/{revision}/{info.input_name}", data)
     store.write(f"{key}/{revision}/upload.json", info.model_dump_json().encode())

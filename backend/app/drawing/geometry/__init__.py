@@ -43,8 +43,9 @@ def _state(model: RoadModel, sta: float) -> tuple[complex, float, float]:
         end = e.sta_start + e.length
         if sta < e.sta_start:
             break
-        # Polyline DXF có thể gãy hướng tại đỉnh, lấy lại phương vị từng đoạn thẳng.
-        if i and isinstance(e, Line) and model.source.format in {"dxf", "sketch"}:
+        # Polyline DXF có thể gãy hướng tại đỉnh, lấy lại phương vị từng đoạn thẳng. Tuyến khớp từ nét PDF
+        # cũng vậy, để sai số khớp không cộng dồn dọc tuyến.
+        if i and isinstance(e, Line) and model.source.format in {"dxf", "sketch", "pdf"}:
             position = complex(*e.start)
             angle = radians(90 - e.bearing_deg)
         # Tại điểm nối, dùng độ cong của yếu tố sau.
