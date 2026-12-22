@@ -6,3 +6,4 @@
 - Sửa: danh sách vi phạm rỗng từng hiện khung xanh kể cả khi không luật nào chạy. Giờ phân biệt "chưa có phát hiện" và "chưa kiểm được".
 - Sửa `Dockerfile.api`: image thiếu `rules/` và `samples/drawing/`, nên bản Docker chạy được nhưng mọi lần kiểm bản vẽ hỏng. `compose-smoke.sh` giờ kiểm một bản vẽ thật qua nginx, Postgres và worker thay vì chỉ hỏi `/health`.
 - Sửa nạp PDF dài: nhả bộ nhớ từng trang (trước đó khoảng 7 MB mỗi trang có bảng, phụ lục 403 trang làm worker chết mã 137).
+- G3-07 (phần hiệu lực): `GET …/legal` đọc chữ trong DXF (kể cả khung tên dạng block lồng nhau), LandXML, PDF, tra hiệu lực từng văn bản được ghi và cả những tiêu chuẩn bộ luật đang dựa vào. Có thẻ "Pháp lý" và trang tính trong phiếu Excel. Không kết luận hồ sơ hợp pháp.

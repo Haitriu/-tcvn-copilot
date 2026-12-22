@@ -5,6 +5,7 @@ import { RecentProjects } from "./RecentProjects";
 import { MapViewer } from "./MapViewer";
 import { PlacementPanel, type BridgeFile, type Pair, type Picker } from "./PlacementPanel";
 import { ClearancePanel, type ClearanceFinding, type Obstacle } from "./ClearancePanel";
+import { LegalPanel } from "./LegalPanel";
 import { VariantsPanel } from "./VariantsPanel";
 import type { Pvi } from "./ProfileCompare";
 import { ViolationPanel } from "./ViolationPanel";
@@ -20,8 +21,8 @@ const provinces: Record<string, string> = {
   "Bắc Ninh": "EPSG:9209", "Nghệ An": "EPSG:9208",
 };
 
-type Tab = "rules" | "variants" | "place" | "clearance";
-const tabs: [Tab, string][] = [["rules","Kiểm tiêu chuẩn"],["variants","Phương án"],["place","Đặt cầu"],["clearance","Giao cắt"]];
+type Tab = "rules" | "legal" | "variants" | "place" | "clearance";
+const tabs: [Tab, string][] = [["rules","Kiểm tiêu chuẩn"],["legal","Pháp lý"],["variants","Phương án"],["place","Đặt cầu"],["clearance","Giao cắt"]];
 
 const roadClasses = {
   cao_toc: { label: "Đường cao tốc", speeds: [100, 120, 80] },
@@ -277,6 +278,9 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
         <div role="tabpanel" id="panel-rules" aria-labelledby="tab-rules" hidden={tab!=="rules"}>
           <ViolationPanel id={id} violations={result.violations} evaluated={!!result.coverage && result.coverage.conclusion !== "no_basis"} selected={selection.id} onSelect={id => setSelection({ id })} />
           <RuleCoverage coverage={result.coverage}/>
+        </div>
+        <div role="tabpanel" id="panel-legal" aria-labelledby="tab-legal" hidden={tab!=="legal"}>
+          <LegalPanel key={id} id={id} active={tab==="legal"} version={result}/>
         </div>
         <div role="tabpanel" id="panel-variants" aria-labelledby="tab-variants" hidden={tab!=="variants"}>
           <VariantsPanel key={id} id={id} mode={ruleMode} busy={!!busy} profile={result.drawing.model.alignment.vertical as Pvi[]}

@@ -1,5 +1,6 @@
 import json
 import struct
+from datetime import date
 from io import BytesIO
 from pathlib import PurePath
 from typing import Annotated, Literal
@@ -18,6 +19,7 @@ from app.core.db import get_db
 from app.drawing import index, pipeline
 from app.drawing.checks.geographic import row_polygon
 from app.drawing.geo import KmPost
+from app.drawing.legal_router import project_legal
 from app.drawing.models import Conclusion, LineString, Project, RoadModel, RuleMode, RuleOutcome, Violation
 from app.drawing.parsers.dxf import parse_dxf
 from app.drawing.report import build_report_xlsx
@@ -385,7 +387,7 @@ def get_violations(id: str, settings: _SETTINGS, include_info: bool = False) -> 
     response_class=Response,
     responses={200: {"content": {_XLSX_TYPE: {"schema": {"type": "string", "format": "binary"}}}}},
 )
-def get_report(id: str, settings: _SETTINGS, include_info: bool = False) -> Response:
+def get_report(id: str, settings: _SETTINGS, db: Annotated[Session, Depends(get_db)], include_info: bool = False) -> Response:
     if id != "mau":
         result = _result(settings, id)
         return Response(
@@ -395,6 +397,7 @@ def get_report(id: str, settings: _SETTINGS, include_info: bool = False) -> Resp
                 outcomes=result.outcomes,
                 mode=result.mode,
                 conclusion=result.conclusion,
+                legal=project_legal(db, settings, id, date.today()),
             ),
             media_type=_XLSX_TYPE,
             headers={"Content-Disposition": 'attachment; filename="bao-cao.xlsx"'},

@@ -52,6 +52,13 @@ const out = process.env.E2E_OUT;
     await list.locator('li', {hasText:'tuyen_mau.xml'}).getByText('đang dùng').waitFor();
     await page.getByRole('tab', {name:'Kiểm tiêu chuẩn'}).click();
     assert.deepEqual(await ids(), original);
+    // Pháp lý: tra hiệu lực các tiêu chuẩn bộ luật đang dựa vào, không bao giờ báo "đạt".
+    await page.getByRole('tab', {name:'Pháp lý'}).click();
+    const legal = page.getByTestId('legal-panel');
+    await legal.getByRole('row', {name:/QCVN 117:2024\/BGTVT/}).getByText('Chưa tra được').waitFor();
+    await legal.getByText('Phần pháp lý chưa kiểm').waitFor();
+    if (out) await page.screenshot({path:path.join(out, 'phap-ly.png')});
+
     // Đường đô thị chưa có bộ luật: danh sách rỗng không được trông như "đạt".
     await page.getByRole('button', {name:'Dự án mới'}).click();
     await page.getByPlaceholder('Tên tuyến đường').fill('Đường đô thị');
