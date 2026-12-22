@@ -18,6 +18,7 @@ import {SiteMap} from "./SiteMap";
 import {ImageTrace} from "./ImageTrace";
 import {PdfPlan,submitPdf,type PdfDraft} from "./PdfPlan";
 import {Library} from "./Library";
+import { buildSample, samples, type Sample } from "./samples";
 import {locate, type XY} from "./trace";
 import "./drawing.css";
 
@@ -83,6 +84,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
     setMode(next);setAnchors([]);setTrace([]);setProfile([]);setConfirmed(false);setTool(next==="file"?"pan":"route");setError("");
   }
   const controller = useRef<AbortController>();
+  const heading = useRef<HTMLDivElement>(null);
   useEffect(() => () => controller.current?.abort(), []);
 
   async function run(message: string, action: () => Promise<void>) {
@@ -163,20 +165,33 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
     });
   }
 
+  function openSample(sample: Sample) {
+    return run("Đang tạo dự án mẫu…", async () => {
+      controller.current = new AbortController();
+      const { signal } = controller.current;
+      await show({ id: await buildSample(sample, signal, setBusy), name: sample.name }, signal);
+    });
+  }
+
   function openSaved(r: RecentProject){
     return run("Đang mở kết quả…",async()=>{
       controller.current=new AbortController();
-      const data=await loadProject(r.id,controller.current.signal);
-      setName(r.name);
-      setId(r.id);
-      setRestored(true);
-      setRuleMode(data.coverage?.mode ?? "demo");
-      setFilename("");
-      setArea([]);
-      setSelection({});
-      setResult(data);
-      setWarnings([data.warning,...data.drawing.model.source.warnings,...data.drawing.advisories.map(v=>v.explanation)]);
+      await show(r,controller.current.signal);
     });
+  }
+
+  async function show(r: { id: string; name: string }, signal: AbortSignal){
+    const data=await loadProject(r.id,signal);
+    setName(r.name);
+    setId(r.id);
+    setRestored(true);
+    setRuleMode(data.coverage?.mode ?? "demo");
+    setFilename("");
+    setArea([]);
+    setSelection({});
+    setResult(data);
+    setWarnings([data.warning,...data.drawing.model.source.warnings,...data.drawing.advisories.map(v=>v.explanation)]);
+    setTimeout(()=>heading.current?.scrollIntoView({block:"start"}));
   }
 
   function reset() {
@@ -196,6 +211,13 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
 
   return <section className="drawing">
     <Library/>
+    {!id && <section className="card" aria-labelledby="samples-title">
+      <h2 id="samples-title">Xem thử bằng dự án mẫu</h2>
+      <ul className="recent-projects samples">{samples.map(s => <li key={s.key}>
+        <div><strong>{s.title}</strong><div className="muted">{s.note}</div></div>
+        <button className="s" type="button" disabled={!!busy} data-testid={"sample-" + s.key} onClick={() => void openSample(s)}>Mở mẫu</button>
+      </li>)}</ul>
+    </section>}
     {!id && <RecentProjects key={userId} userId={userId} disabled={!!busy} onOpen={openSaved} />}
     {!id ? <form className="card" onSubmit={e => { e.preventDefault(); void create(); }}>
       <h2>1. Dự án mới</h2>
@@ -231,7 +253,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
           của TCVN 13592:2022. Vẫn dựng 3D, đặt cầu và kiểm giao cắt được, nhưng sẽ không kiểm được tiêu chuẩn.</p>}
       </fieldset>
     </form> : <>
-      <div className="drawing-heading">
+      <div className="drawing-heading" ref={heading}>
         <div><strong>{name}</strong>{restored ? " · Kết quả đã lưu" : ` · ${province} · ${provinces[province]} · ${speed} km/h`}
           {filename && <div className="muted">{filename} · {result ? "Đã xử lý" : "Đã tải lên"}</div>}
         </div>

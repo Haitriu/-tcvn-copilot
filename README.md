@@ -172,7 +172,9 @@ uv run ruff check backend
 bash bat-drawing.sh
 ```
 
-Mở tab **Duyệt bản vẽ** rồi đi theo thứ tự:
+**Xem nhanh nhất:** mở tab **Duyệt bản vẽ**, bấm **Mở mẫu** ở một trong hai dự án mẫu (cầu vượt gần Ngã Tư Sở, tuyến cao tốc có 8 lỗi). Mọi số liệu trong mẫu là giả định.
+
+Với bản vẽ của bạn, đi theo thứ tự:
 1. **Tạo dự án:** tên, khu vực (chọn sẵn hệ VN-2000), loại đường, tốc độ thiết kế.
 2. **Đưa bản vẽ vào:** LandXML, DXF (lớp `TIM_TUYEN`, hoặc người dùng chọn nét trên lớp khác), bình đồ PDF vector, ảnh (dò tay) hoặc tự vẽ. Với PDF, hệ thống đọc nét, bạn đối chiếu, bấm hai điểm trên bản đồ và nhập trắc dọc.
 3. **Kiểm tiêu chuẩn:** danh sách vi phạm theo lý trình; bấm một dòng thì bản đồ bay tới đoạn đó.
@@ -190,7 +192,7 @@ Thử nhanh bằng `samples/drawing/tuyen_mau.xml` (8 lỗi gài sẵn) hoặc `
 `cp deploy/.env.example .env`, điền giá trị, rồi `docker compose up -d --build` (dịch vụ: `db` postgres, `api`, `worker`, `web` nginx). Tạo admin đầu tiên:
 `docker compose exec -e ADMIN_PASSWORD=... api python -m app.auth.create_admin --username admin`.
 
-**Chưa được chạy thử trên Docker thật** (máy phát triển không có Docker) — kiểm tra lần đầu trên VPS.
+CI dựng ảnh Docker thật và chạy thử cả cụm ở mỗi PR. **Chưa triển khai lên VPS thật lần nào.**
 **TLS:** cổng web (80) chỉ phục vụ HTTP — bắt buộc đặt sau lớp TLS (Caddy/Cloudflare/nginx-ssl) trước khi người dùng thật đăng nhập; không mở cổng 80 trực tiếp ra Internet.
 
 ---

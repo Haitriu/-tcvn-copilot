@@ -14,7 +14,7 @@ const metres = (a, b) => Math.hypot((a[0] - b[0]) * M_LON, (a[1] - b[1]) * M_LAT
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.E2E_CHROMIUM,
     args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block', acceptDownloads: true });
+  const page = await browser.newPage({ viewport: out ? { width: 1440, height: 900 } : { width: 1180, height: 700 }, serviceWorkers: 'block', acceptDownloads: true });
   const unexpected = [], errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.route(/^https?:/, route => {
@@ -38,6 +38,17 @@ const metres = (a, b) => Math.hypot((a[0] - b[0]) * M_LON, (a[1] - b[1]) * M_LAT
     await page.locator('input[type=password]').fill(process.env.E2E_PASSWORD);
     await page.getByRole('button', { name: 'Đăng nhập' }).click();
     await page.getByRole('button', { name: 'Duyệt bản vẽ' }).click();
+
+    // Hai dự án mẫu: một lần bấm là có kết quả.
+    await page.getByTestId('sample-highway').click();
+    await page.getByTestId('review-summary').getByText('8 phát hiện', { exact: false }).waitFor({ timeout: 60000 });
+    await shot('0-mau-cao-toc');
+    await page.getByRole('button', { name: 'Dự án mới' }).click();
+    await page.getByTestId('sample-flyover').click();
+    await page.getByText('Đã hiển thị cầu 3D.', { exact: true }).waitFor({ timeout: 60000 });
+    await shot('0-mau-cau-vuot');
+    await page.getByRole('button', { name: 'Dự án mới' }).click();
+
     const name = 'Cầu vượt Ngã Tư Sở (giả định) ' + Date.now().toString(36);
     await page.getByPlaceholder('Tên tuyến đường').fill(name);
     await page.getByLabel('Khu vực và hệ tọa độ dự án').selectOption('Hà Nội');
@@ -61,7 +72,9 @@ const metres = (a, b) => Math.hypot((a[0] - b[0]) * M_LON, (a[1] - b[1]) * M_LAT
       destination: window.cesiumForTest.Rectangle.fromDegrees(lon - 0.004, lat - 0.0033, lon + 0.004, lat + 0.0033) }), junction);
     await page.getByRole('button', { name: 'Xóa tuyến' }).click();
     await page.waitForTimeout(500);
-    for (const [x, y] of [[-155, -122], [0, 0], [135, 122]]) await page.mouse.click(at.x + x, at.y + y, { delay: 20 });
+    const degrees = Math.max(0.008 / box.width, 0.0066 / box.height); // mỗi điểm ảnh, theo khung vừa đặt
+    for (const [lon, lat] of [[-0.00193, 0.00152], [0, 0], [0.00168, -0.00152]])
+      await page.mouse.click(at.x + lon / degrees, at.y - lat / degrees, { delay: 20 });
     const length = Number((await page.getByTestId('route-length').textContent()).replace(/\./g, '').replace(',', '.'));
     assert.ok(length > 400 && length < 600, 'Tuyến dài 400 đến 600 m, đang là ' + length);
 
