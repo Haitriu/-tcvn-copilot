@@ -39,6 +39,11 @@ const out = process.env.E2E_OUT;
     await page.getByText(/Lý trình .* m → /).waitFor();
     if (out) { fs.mkdirSync(out, {recursive:true}); await page.screenshot({path:path.join(out, 'variants.png')}); }
 
+    // Có khối lượng đào đắp để thấy cái giá của phương án, kèm giới hạn.
+    const volumes = await page.getByTestId('variant-earthwork').innerText();
+    assert.match(volumes, /Đào\s+[\d.]+ m³\s+[\d.]+ m³/);
+    assert.match(volumes, /không dùng lập dự toán/);
+
     // Dải tóm tắt: nêu phát hiện và phần chưa làm, không có nhãn "đạt".
     const strip = page.getByTestId('review-summary');
     assert.match(await strip.innerText(), new RegExp(`${before} phát hiện`));

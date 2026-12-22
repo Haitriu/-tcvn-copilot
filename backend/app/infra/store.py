@@ -7,11 +7,13 @@ sửa. Phép đặt lên bản đồ được tính lại từ bản thiết k�
 from uuid import uuid4
 
 from app.drawing.pipeline import Storage
+from app.infra.declare import BridgeRecord
 from app.infra.models import InfraModel
 
 DESIGN = "design.json"
 PLACED = "placed.json"
 PLACEMENT = "placement.json"
+DECLARED = "declared.json"
 
 
 def save_design(store: Storage, key: str, infra: InfraModel) -> str:
@@ -48,3 +50,16 @@ def save_placement(store: Storage, key: str, placement_json: bytes, placed: Infr
     revision = current(store, key)
     store.write(f"{key}/infra/{revision}/{PLACEMENT}", placement_json)
     store.write(f"{key}/infra/{revision}/{PLACED}", placed.model_dump_json().encode())
+
+
+def save_declaration(store: Storage, key: str, record: BridgeRecord) -> None:
+    """Ghi bản khai báo biểu mẫu cạnh bản thiết kế hiện hành."""
+    store.write(f"{key}/infra/{current(store, key)}/{DECLARED}", record.model_dump_json().encode())
+
+
+def declaration(store: Storage, key: str) -> BridgeRecord | None:
+    """None khi chưa có mô hình hoặc mô hình hiện hành là tệp JSON tải lên."""
+    try:
+        return BridgeRecord.model_validate_json(store.read(f"{key}/infra/{current(store, key)}/{DECLARED}"))
+    except FileNotFoundError:
+        return None

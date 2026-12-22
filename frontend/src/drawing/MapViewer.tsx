@@ -2,13 +2,14 @@
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Axis, BoundingSphere, Cartographic, Cartesian2, Cartesian3, Color, createWorldImageryAsync, createWorldTerrainAsync,
-  DistanceDisplayCondition, EllipsoidTerrainProvider, Math as CesiumMath, HeadingPitchRange, Ion, IonWorldImageryStyle,
+  CustomHeightmapTerrainProvider, DistanceDisplayCondition, EllipsoidTerrainProvider, HeadingPitchRoll, Math as CesiumMath, HeadingPitchRange, Ion, IonWorldImageryStyle,
   OpenStreetMapImageryProvider, SceneMode, ScreenSpaceEventHandler, ScreenSpaceEventType, Transforms, type Matrix4,
 } from "cesium";
 import { Entity, Model, useCesium, Viewer } from "resium";
 import { fetchCorridor, type Drawing, type Position, type Violation } from "./api";
 import type { XY } from "./trace";
-import type { BridgeFile, Pair, Picker } from "./PlacementPanel";
+import type { BridgeFile } from "./bridge";
+import type { Pair, Picker } from "./PlacementPanel";
 import type { ClearanceFinding, Obstacle } from "./ClearancePanel";
 import { DemoSiteControls, DemoSiteLayers, demoLayerBounds, type SiteLayerState } from "./SiteLayers";
 import { comparison } from "./ViolationPanel";
@@ -26,6 +27,8 @@ export function Boundary({area}:{area:XY[]}){
 const token = import.meta.env.VITE_CESIUM_ION_TOKEN?.trim();
 const ellipsoid = new EllipsoidTerrainProvider();
 const red = Color.fromCssColorString("#f32732");
+// Nhân màu bê tông cho sậm lại, nếu không thành cầu lẫn vào nền bản đồ sáng.
+const bridgeTint = Color.fromBytes(150, 157, 170);
 const darkRed = Color.fromCssColorString("#990023");
 
 function position([lon, lat, height]: Position): Cartesian3 {
@@ -71,7 +74,50 @@ export function Background({ onWarning }: { onWarning: (message: string) => void
   return null;
 }
 
-function Camera({ points, is3D, selection }: { points: Cartesian3[]; is3D: boolean; selection: Props["selection"] }) {
+// GLB dùng trục Đông, Bắc của lưới chiếu; xoay theo góc hội tụ để khớp Bắc thật của bản đồ.
+function gridFrame(lon: number, lat: number, height: number, convergence: number) {
+  return Transforms.headingPitchRollToFixedFrame(Cartesian3.fromDegrees(lon, lat, height),
+    new HeadingPitchRoll(CesiumMath.toRadians(convergence), 0, 0));
+}
+
+/** Đặt mặt bản đồ ở cao độ nền đã khai, để chân trụ chạm đất thay vì lơ lửng trên mặt elip 0 m. */
+function GroundPlane({ height }: { height?: number }) {
+  const { viewer } = useCesium();
+  useEffect(() => {
+    if (!viewer || height === undefined) return;
+    const { globe } = viewer.scene;
+    // Lưới 33 điểm: ô bản đồ thô hơn thì dây cung của mặt cong Trái Đất lõm xuống vài mét.
+    const flat = new CustomHeightmapTerrainProvider({ width: 33, height: 33, callback: () => new Float32Array(33 * 33).fill(height) });
+    let previous = viewer.terrainProvider;
+    viewer.terrainProvider = flat;
+    // Phần chân mái đất và móng nằm dưới nền thì bị đất che, không vẽ đè lên bản đồ.
+    globe.depthTestAgainstTerrain = true;
+    // Địa hình Cesium ion tải xong muộn hơn thì chỉ ghi nhớ để trả lại sau.
+    const stop = globe.terrainProviderChanged.addEventListener(() => {
+      if (viewer.terrainProvider === flat) return;
+      previous = viewer.terrainProvider;
+      viewer.terrainProvider = flat;
+    });
+    return () => {
+      stop();
+      if (viewer.isDestroyed()) return;
+      globe.depthTestAgainstTerrain = false;
+      viewer.terrainProvider = previous;
+    };
+  }, [viewer, height]);
+  return null;
+}
+
+/** Hướng nhìn chéo ngang thân cầu, để thấy trụ và khoảng trống bên dưới thay vì nhìn dọc mặt cầu. */
+function besideBridge(line: Position[]) {
+  const [a, b] = [line[0], line[line.length - 1]];
+  if (!a || !b || a === b) return undefined;
+  const along = Math.atan2((b[0] - a[0]) * Math.cos(CesiumMath.toRadians(a[1])), b[1] - a[1]);
+  // Chọn phía cho khung nhìn gần hướng Bắc hơn, để không đảo ngược bản đồ.
+  return [along - 1.2, along + 1.2].sort((p, q) => Math.cos(q) - Math.cos(p))[0];
+}
+
+function Camera({ points, is3D, selection, heading }: { points: Cartesian3[]; is3D: boolean; selection: Props["selection"]; heading?: number }) {
   const { viewer } = useCesium();
   useEffect(() => {
     if (!viewer || !points.length) return;
@@ -82,19 +128,26 @@ function Camera({ points, is3D, selection }: { points: Cartesian3[]; is3D: boole
     const bounds = BoundingSphere.fromPoints(points);
     const aspect = scene.canvas.clientWidth / scene.canvas.clientHeight;
     // 2D dùng bề rộng khung nhìn, 3D dùng khoảng cách từ camera đến tâm.
-    const scale = is3D ? 3.3 * Math.max(aspect, 1 / aspect) : 2.6 * Math.max(1, aspect);
+    const beside = is3D && heading !== undefined;
+    const scale = beside ? 2.5 * Math.max(1, 1 / aspect) : is3D ? 3.3 * Math.max(aspect, 1 / aspect) : 2.6 * Math.max(1, aspect);
     const range = Math.max(180, bounds.radius * scale);
     camera.flyToBoundingSphere(bounds, {
       duration: selection.id || selection.at ? 1 : 0,
-      offset: new HeadingPitchRange(0, -0.85, range),
+      offset: new HeadingPitchRange(beside ? heading : 0, beside ? -0.3 : -0.85, range),
     });
-  }, [viewer, points, is3D, selection]);
+  }, [viewer, points, is3D, selection, heading]);
   return null;
 }
 
-const Route = memo(function Route({ drawing, points }: { drawing: Drawing; points: Cartesian3[] }) {
+/** Nét bám mặt đất bị đứt quãng ở 2D. Nhìn thẳng từ trên xuống thì độ cao không đổi vị trí, chỉ quyết định nét nào nằm trên. */
+function flat(line: Position[], level: number) {
+  return line.map(([lon, lat]) => Cartesian3.fromDegrees(lon, lat, level));
+}
+
+const Route = memo(function Route({ drawing, points, is3D }: { drawing: Drawing; points: Cartesian3[]; is3D: boolean }) {
+  const plan = useMemo(() => flat(drawing.centerline.coordinates, 20), [drawing]);
   return <>
-    <Entity polyline={{ positions: points, width: 4, clampToGround: true, material: Color.DEEPSKYBLUE }} />
+    <Entity key={String(is3D)} polyline={{ positions: is3D ? points : plan, width: 4, clampToGround: is3D, material: Color.DEEPSKYBLUE }} />
     {drawing.km_posts.map(post => <Entity key={post.station} position={position(post.coordinates)}
       label={{
         text: post.label, font: "13px sans-serif", showBackground: true,
@@ -174,9 +227,9 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
   const [is3D, set3D] = useState(false);
   const [bridgeUrl,setBridgeUrl] = useState("");
   const [bridgeMessage,setBridgeMessage] = useState("");
-  const bridgeOrigin = useMemo(()=>bridge ? Cartesian3.fromDegrees(bridge.lon,bridge.lat,bridge.height) : null,[bridge]);
-  const bridgeMatrix = useMemo(()=>bridgeOrigin ? Transforms.eastNorthUpToFixedFrame(bridgeOrigin) : undefined,[bridgeOrigin]);
-  const bridgeFocus = useMemo(()=>bridgeOrigin?[bridgeOrigin]:null,[bridgeOrigin]);
+  const [bridgeRoadUrl,setBridgeRoadUrl] = useState("");
+  const bridgeMatrix = useMemo(()=>bridge ? gridFrame(bridge.lon,bridge.lat,bridge.height,bridge.convergence) : undefined,[bridge]);
+  const bridgeFocus = useMemo(()=>bridge && (bridge.line.length ? bridge.line : [[bridge.lon,bridge.lat,bridge.height] as Position]).map(position),[bridge]);
   const [focus, setFocus] = useState<{
     bridge: BridgeFile | null;
     kind: "bridge" | "site" | null;
@@ -189,10 +242,11 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
   // Mỗi lần chọn (kể cả cùng một dòng) tạo một đối tượng selection mới.
   const focusKind = focus.selection === selection ? focus.kind : null;
   useEffect(()=>{
-    if (!bridge) {setBridgeUrl("");setBridgeMessage("");return;}
-    const url = URL.createObjectURL(bridge.blob);
+    if (!bridge) {setBridgeUrl("");setBridgeRoadUrl("");setBridgeMessage("");return;}
+    const url = URL.createObjectURL(bridge.blob), roadUrl = bridge.road ? URL.createObjectURL(bridge.road) : "";
+    setBridgeRoadUrl(roadUrl);
     setBridgeUrl(url);setBridgeMessage("Đang hiển thị cầu 3D…");set3D(true);
-    return ()=>URL.revokeObjectURL(url);
+    return ()=>{URL.revokeObjectURL(url);if(roadUrl)URL.revokeObjectURL(roadUrl);};
   },[bridge]);
   const [siteLayers,setSiteLayers] = useState<SiteLayerState>({buildings:false,metro:false});
   const [mapWarning, setMapWarning] = useState("");
@@ -200,7 +254,7 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
   const [modelReady, setModelReady] = useState(false);
   const [corridor, setCorridor] = useState<{ url: string; matrix: Matrix4 }>();
   const points = useMemo(() => drawing.centerline.coordinates.map(position), [drawing]);
-  const comparePoints = useMemo(() => compare?.map(position), [compare]);
+  const comparePoints = useMemo(() => compare && (is3D ? compare.map(position) : flat(compare, 30)), [compare, is3D]);
   const segments = useMemo(() => violations.map(v => ({ v, line: v.geometry.coordinates.map(position) })), [violations]);
   const selected = segments.find(({ v }) => v.id === selection.id);
   const at = useMemo(() => selection.at ? [Cartesian3.fromDegrees(...selection.at)] : null, [selection]);
@@ -214,10 +268,10 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
     }
     const controller = new AbortController();
     let url: string | undefined;
-    void fetchCorridor(id, controller.signal).then(({ lon, lat, height, blob }) => {
+    void fetchCorridor(id, controller.signal).then(({ lon, lat, height, blob, convergence }) => {
       if (controller.signal.aborted) return;
       url = URL.createObjectURL(blob);
-      setCorridor({ url, matrix: Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(lon, lat, height)) });
+      setCorridor({ url, matrix: gridFrame(lon, lat, height, convergence) });
     }).catch(() => {
       if (!controller.signal.aborted) setModelWarning("Không tải được mô hình thân đường.");
     });
@@ -233,33 +287,35 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
       navigationHelpButton={false} fullscreenButton={false} sceneModePicker={false}
       selectionIndicator={false} infoBox={false}>
       <Background onWarning={setMapWarning} />
+      <GroundPlane height={bridge?.ground} />
       <DemoSiteLayers {...siteLayers} />
-      <Camera points={(focusKind === "bridge" ? bridgeFocus : null) ?? (focusKind === "site" ? demoLayerBounds : null) ?? at ?? selected?.line ?? points} is3D={is3D} selection={selection} />
+      <Camera points={(focusKind === "bridge" ? bridgeFocus : null) ?? (focusKind === "site" ? demoLayerBounds : null) ?? at ?? selected?.line ?? points} is3D={is3D} selection={selection}
+        heading={focusKind === "bridge" && bridge ? besideBridge(bridge.line) : undefined} />
       <PickPlacement picker={picker}/>
       <Boundary area={area}/>
       <Obstacles items={obstacles} />
-      {findings.map((f,i)=><Entity key={i} position={Cartesian3.fromDegrees(...f.lonlat)}
+      {findings.map((f,i)=><Entity key={i} position={Cartesian3.fromDegrees(...f.lonlat,bridge?.ground)}
         point={{pixelSize:f.geometric_result==="intersects"?16:10,color:findingColors[f.geometric_result],
           outlineColor:Color.BLACK,outlineWidth:1,disableDepthTestDistance:Infinity}} />)}
       {anchor && <Entity position={Cartesian3.fromDegrees(...anchor)}
         point={{pixelSize:12,color:Color.YELLOW,disableDepthTestDistance:Infinity}} />}
       {bridge && bridgeUrl && bridgeMatrix && <Model key={bridgeUrl} url={bridgeUrl} modelMatrix={bridgeMatrix}
-        upAxis={Axis.Z} forwardAxis={Axis.X} show={is3D}
+        upAxis={Axis.Z} forwardAxis={Axis.X} show={is3D} color={bridgeTint}
         onReady={()=>setBridgeMessage("Đã hiển thị cầu 3D.")}
         onError={()=>setBridgeMessage("Không hiển thị được mô hình cầu 3D.")} />}
-      <Route drawing={drawing} points={points} />
-      {comparePoints && <Entity polyline={{positions:comparePoints,width:4,clampToGround:true,zIndex:3,
+      <Route drawing={drawing} points={points} is3D={is3D} />
+      {comparePoints && <Entity key={"compare"+is3D} polyline={{positions:comparePoints,width:4,clampToGround:is3D,zIndex:is3D?3:undefined,
         material:Color.fromCssColorString("#f47230")}} />}
       {/* GLB của pipeline đã theo Đông, Bắc, cao độ. Giữ nguyên trục trong hệ ENU. */}
-      {corridor && <Model url={corridor.url} modelMatrix={corridor.matrix} show={is3D}
+      {corridor && <Model key={bridgeRoadUrl||corridor.url} url={bridgeRoadUrl||corridor.url} modelMatrix={corridor.matrix} show={is3D}
         upAxis={Axis.Z} forwardAxis={Axis.X} onError={modelFailed}
         onReady={() => setModelReady(true)} />}
       {segments.map(({ v, line }) => {
         const active = v.id === selection.id;
         const color = active ? darkRed : red;
-        return <Entity key={v.id} onClick={()=>{if (!picker) onSelect(v.id);}} position={line[Math.floor(line.length / 2)]}
-          polyline={{ positions: line, material: color, width: active ? 10 : 5,
-            clampToGround: !is3D, depthFailMaterial: color, zIndex: is3D ? undefined : active ? 2 : 1 }}
+        return <Entity key={v.id+is3D} onClick={()=>{if (!picker) onSelect(v.id);}} position={line[Math.floor(line.length / 2)]}
+          polyline={{ positions: is3D ? line : flat(v.geometry.coordinates, active ? 50 : 40), material: color, width: active ? 10 : 5,
+            depthFailMaterial: is3D ? color : undefined }}
           ellipse={active?{semiMajorAxis:16,semiMinorAxis:16,material:Color.RED.withAlpha(.15),
             outline:true,outlineColor:darkRed,height:is3D?(v.geometry.coordinates[Math.floor(line.length/2)][2]??0):0}:undefined}
           point={{ pixelSize: active ? 22 : 13, color, outlineColor: Color.WHITE, outlineWidth: 2, disableDepthTestDistance: Infinity }}
@@ -281,6 +337,7 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
       {picker && <span className="msg info">Đang chọn điểm đặt trên bản đồ.</span>}
       {is3D && bridge && bridgeMessage && <span className="msg info">{bridgeMessage}</span>}
       {is3D && bridge?.warnings && <span className="msg warning">{bridge.warnings}</span>}
+      {is3D && bridge?.ground !== undefined && <span className="msg info">Mặt bản đồ đặt ở cao độ nền giả định {bridge.ground} m.</span>}
       {mapWarning && <span className="msg warning">{mapWarning}</span>}
       {is3D && (modelWarning ? <span className="msg warning">{modelWarning}</span>
         : !modelReady && <span className="msg info">Đang tải thân đường 3D…</span>)}

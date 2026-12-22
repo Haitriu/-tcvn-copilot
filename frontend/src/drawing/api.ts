@@ -33,7 +33,11 @@ export interface Violation {
 export interface Drawing {
   model: {
     source: { file?: string; warnings: string[] };
-    alignment: { vertical: unknown[] };
+    alignment: {
+      start_station: number;
+      horizontal: { sta_start: number; length: number }[];
+      vertical: { sta: number; elev: number; curve_length?: number | null }[];
+    };
     typical_sections: unknown[];
   };
   centerline: Line;
@@ -125,7 +129,7 @@ export async function fetchCorridor(id: string, signal: AbortSignal) {
     if (!raw?.trim() || !Number.isFinite(Number(raw))) throw new Error("Thiếu tọa độ gốc mô hình.");
     return Number(raw);
   });
-  return { lon, lat, height, blob: await response.blob() };
+  return { lon, lat, height, blob: await response.blob(), convergence: Number(response.headers.get("X-Grid-Convergence")) || 0 };
 }
 
 export async function exportReport(id: string): Promise<void> {

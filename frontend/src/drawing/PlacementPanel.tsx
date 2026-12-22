@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { request, requestResponse } from "../api";
+import { request } from "../api";
+import { loadBridge, type BridgeFile } from "./bridge";
 
 export type Pair = [number, number];
-export type BridgeFile = { blob: Blob; lon: number; lat: number; height: number; warnings: string };
 type Method = "snap" | "two_anchors";
 type Infra = { project?: { crs?: string }; structures?: {id: string; kind?: string}[] };
 type Result = { residual_m: number; rotation_deg: number; anchor_lonlat: Pair; snapped?: { distance_m: number } | null };
@@ -28,11 +28,13 @@ function errorText(error: unknown) {
   return error.message.startsWith("[") ? "Dữ liệu chưa đúng định dạng API. Kiểm tra tệp JSON hoặc các tọa độ." : error.message;
 }
 
-export function PlacementPanel({id, active:open, onPicker, onAnchor, onBridge}: {
+export function PlacementPanel({id, active, onPicker, onAnchor, onBridge}: {
   id:string; active:boolean; onPicker:(picker:Picker|null)=>void; onAnchor:(point:Pair|null)=>void;
   onBridge:(file:BridgeFile|null)=>void;
 }) {
   const base = "/drawing/projects/" + encodeURIComponent(id);
+  const [expanded,setExpanded] = useState(false);
+  const open = active && expanded;
   const [model,setModel] = useState<Infra>();
   const [bridge,setBridge] = useState("");
   const [method,setMethod] = useState<Method>("two_anchors");
@@ -124,23 +126,15 @@ export function PlacementPanel({id, active:open, onPicker, onAnchor, onBridge}: 
     write.current = controller;
     setBusy(true); setError(""); setSaved("");
     try {
-      const query = ground.trim() ? "?ground_m=" + encodeURIComponent(number(ground)) : "";
+      const level = ground.trim() ? number(ground) : undefined;
       const position = await request<Result>(base+"/infra/placement",{method:"POST",body:key,signal:controller.signal});
       if (controller.signal.aborted) return;
       onAnchor(position.anchor_lonlat);
       onBridge(null);
       setSaved("Đã lưu vị trí. Đang tải cầu 3D…");
-      const response = await requestResponse(base+"/structures/"+encodeURIComponent(bridge)+"/bridge.glb"+query,{cache:"no-store",signal:controller.signal});
-      const [lon,lat,height] = ["Lon","Lat","Height"].map(k=>{
-        const value = response.headers.get("X-Origin-"+k);
-        if (!value?.trim() || !Number.isFinite(Number(value))) throw Error("Thiếu tọa độ gốc mô hình cầu.");
-        return Number(value);
-      });
-      let warnings = response.headers.get("X-Build-Warnings") ?? "";
-      try { warnings = decodeURIComponent(warnings); } catch { /* Hiện chuỗi gốc. */ }
-      const blob = await response.blob();
+      const file = await loadBridge(id,bridge,level,controller.signal);
       if (controller.signal.aborted) return;
-      onBridge({blob,lon,lat,height,warnings});
+      onBridge(file);
       setSaved("Đã lưu vị trí cầu.");
     } catch(e) { if (!controller.signal.aborted) setError(errorText(e)); }
     finally { if (!controller.signal.aborted) setBusy(false); }
@@ -154,8 +148,8 @@ export function PlacementPanel({id, active:open, onPicker, onAnchor, onBridge}: 
     });
   }
 
-  return <div className="placement-panel">
-    <h3>Đặt cầu lên bản đồ</h3>
+  return <details className="placement-panel" onToggle={e=>setExpanded(e.currentTarget.open)}>
+    <summary>Đã có tệp mô hình hạ tầng (JSON)</summary>
     <p>Chọn điểm trên bản đồ hoặc nhập tọa độ. Tải JSON mới sẽ thay bản thiết kế và xóa phép đặt cũ. Xem trước không lưu.</p>
     <fieldset disabled={busy}>
       <label>Mô hình hạ tầng JSON
@@ -194,5 +188,5 @@ export function PlacementPanel({id, active:open, onPicker, onAnchor, onBridge}: 
       {current.snapped && <> Khoảng cách tới tim đường: {current.snapped.distance_m.toFixed(2)} m.</>}</p>}
     {saved && <p role="status">{saved}</p>}
     {(preview && draft.error || error) && <p className="msg warning" role="alert">{preview && draft.error || error}</p>}
-  </div>;
+  </details>;
 }

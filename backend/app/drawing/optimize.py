@@ -5,8 +5,7 @@ cuối), cao độ PVI và chiều dài đường cong đứng. Cấp đường,
 cuối tuyến không đổi.
 
 Mục tiêu so sánh theo thứ tự: (1) tổng trọng số vi phạm `fail` theo mức độ, (2) độ lệch chuẩn hóa so với
-thiết kế gốc. Khối lượng đào đắp chưa dùng vì hệ thống chưa có hàm tính khối lượng (chỉ có chênh cao từng
-cọc), xem `EARTHWORK_NOTE`.
+thiết kế gốc. Khối lượng đào đắp không tham gia xếp hạng, chỉ ước tính riêng trong `earthwork.py`.
 
 Tìm kiếm: coordinate descent tất định trên lưới ứng viên, mỗi lần chạy bộ luật tính một đơn vị `budget`.
 Ứng viên lấy từ bội số của giá trị hiện tại và từ chính ngưỡng của bộ luật đang dùng (chỉ đọc, không đặt
@@ -57,7 +56,7 @@ from app.drawing.rules import Rule
 
 LABEL = "Đề xuất dựa trên bộ luật demo chưa duyệt; cần kỹ sư quyết định."
 EARTHWORK_NOTE = (
-    "Chưa xét khối lượng đào đắp: hệ thống chưa có hàm tính khối lượng sẵn (chỉ có chênh cao từng cọc với DEM)."
+    "Khối lượng đào đắp không tham gia xếp hạng phương án, chỉ được ước tính riêng để tham khảo."
 )
 GEO_NOTE = "Luật địa lý G-* (ranh giới, giao cắt, đào đắp) không được chạy lại cho biến thể; cần chạy xử lý lại."
 # Trọng số xếp hạng theo mức độ: giả định minh họa, chưa duyệt.

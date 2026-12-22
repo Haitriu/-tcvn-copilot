@@ -18,7 +18,7 @@ from app.core.config import Settings, get_settings
 from app.core.db import get_db
 from app.drawing import index, pipeline
 from app.drawing.checks.geographic import row_polygon
-from app.drawing.geo import KmPost
+from app.drawing.geo import KmPost, grid_convergence
 from app.drawing.legal_router import project_legal
 from app.drawing.models import Conclusion, LineString, Project, RoadModel, RuleMode, RuleOutcome, Violation
 from app.drawing.parsers.dxf import DEFAULT_LAYER, DxfPlan, parse_dxf, read_dxf_plan
@@ -340,6 +340,7 @@ def get_model(id: str, settings: _SETTINGS) -> ModelResult:
                 "X-Origin-Lon": {"schema": {"type": "number"}, "description": "Kinh độ WGS84."},
                 "X-Origin-Lat": {"schema": {"type": "number"}, "description": "Vĩ độ WGS84."},
                 "X-Origin-Height": {"schema": {"type": "number"}, "description": "Cao độ thiết kế (m)."},
+                "X-Grid-Convergence": {"schema": {"type": "number"}, "description": "Phương vị thật của trục Bắc lưới chiếu (độ)."},
             },
         }
     },
@@ -358,7 +359,8 @@ def get_corridor(id: str, settings: _SETTINGS) -> Response:
                 "X-Origin-Lon": str(lon),
                 "X-Origin-Lat": str(lat),
                 "X-Origin-Height": str(height),
-                "Access-Control-Expose-Headers": "X-Origin-Lon, X-Origin-Lat, X-Origin-Height",
+                "X-Grid-Convergence": str(grid_convergence(pipeline.project_for(store, id).crs, (lon, lat))),
+                "Access-Control-Expose-Headers": "X-Origin-Lon, X-Origin-Lat, X-Origin-Height, X-Grid-Convergence",
             },
         )
     scene = b'{"asset":{"version":"2.0"},"scene":0,"scenes":[{}]}'

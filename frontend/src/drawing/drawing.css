@@ -56,11 +56,11 @@ main:has(.drawing-results) { max-width: 1760px; }
 .recent-projects { display: grid; gap: .55rem; padding-left: 1.15rem; }
 .recent-projects li > * { margin-inline-end: .8rem; }
 
-.placement-panel h3 { margin: 14px 0 6px; font-size: 16px; }
-.placement-panel fieldset + fieldset { margin-top: 12px; }
-.placement-panel fieldset { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; min-width: 0; }
-.placement-panel label { display: grid; gap: 3px; min-width: 0; max-width: 100%; }
-.placement-panel input, .placement-panel textarea { max-width: 100%; }
+:is(.placement-panel, .bridge-form) h3 { margin: 14px 0 6px; font-size: 16px; }
+:is(.placement-panel, .bridge-form) fieldset + fieldset { margin-top: 12px; }
+:is(.placement-panel, .bridge-form) fieldset { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; min-width: 0; }
+:is(.placement-panel, .bridge-form) label { display: grid; gap: 3px; min-width: 0; max-width: 100%; }
+:is(.placement-panel, .bridge-form) input, :is(.placement-panel, .bridge-form) textarea { max-width: 100%; }
 .site-demo-controls { color: white; background: #26394d; border-radius: 6px; padding: 6px 8px; max-width: min(280px, 45vw); }
 .site-demo-controls summary { cursor: pointer; }
 .site-demo-controls label, .site-demo-controls small { display: block; margin: 4px 0; }
@@ -146,3 +146,38 @@ main:has(.pdf-plan) { max-width: 1500px; }
 .dxf-list :is(th,td):first-child { text-align: left; font-weight: 500; overflow-wrap: anywhere; }
 .dxf-list small { display: block; color: var(--muted); }
 .dxf-list label { margin: 0; color: inherit; }
+
+.placement-panel > summary { margin: 14px 0 6px; font-weight: 600; color: var(--brand); }
+.bridge-form { padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.bridge-form > p, .bridge-form > ul { margin: 8px 0; }
+.bridge-form ul.msg { padding-left: 26px; }
+.bridge-form .tools { margin: 12px 0 0; }
+:is(.bridge-form, .profile-table) table { width: 100%; border-collapse: collapse; }
+:is(.bridge-form, .profile-table) th { padding: 2px 6px 2px 0; text-align: left; font-size: 13px; font-weight: 500; color: var(--muted); border: 0; background: none; }
+:is(.bridge-form, .profile-table) td { padding: 2px 6px 2px 0; border: 0; }
+:is(.bridge-form, .profile-table) td input { display: block; width: 100%; min-width: 0; margin: 0; }
+.bridge-form fieldset > label input { width: 160px; }
+.bridge-form tbody th { white-space: nowrap; vertical-align: middle; }
+.bridge-form td { vertical-align: middle; }
+.bridge-form td.wide { width: 34%; }
+.bridge-form td.narrow { width: 76px; }
+:is(.bridge-form, .profile-table) td:has(button) { width: 40px; }
+:is(.bridge-form, .profile-table) td button { padding: 6px 9px; }
+.profile-table { margin: 12px 0; }
+.table-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; margin-bottom: 4px; }
+.profile-chart { margin-top: 10px; }
+.profile-chart svg { display: block; touch-action: pan-y; }
+.profile-readout { font-size: 13px; color: var(--muted); }
+.profile-readout b { color: var(--ink); }
+.profile-chart text { font-size: 12px; fill: var(--muted); }
+.profile-chart .slope { fill: var(--ink); font-weight: 600; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
+.profile-chart .grid { stroke: var(--line); }
+.profile-chart .grade { fill: none; stroke: var(--brand); stroke-width: 2; stroke-linejoin: round; }
+.profile-chart .vertex { fill: var(--brand); stroke: #fff; stroke-width: 2; }
+.profile-chart .cursor { stroke: var(--muted); stroke-dasharray: 3 3; }
+.profile-chart .ground { stroke: #8a5a33; stroke-width: 1.5; }
+.profile-chart .deck { fill: #a9adb3; stroke: #fff; }
+.profile-chart .pier { fill: #7d828a; }
+.profile-chart .approach { fill: #dcc3ab; }
+.profile-table > button { margin-top: 6px; }
+@media (max-width: 650px) { .bridge-form td input { padding: 7px 5px; } .bridge-form td.narrow { width: 48px; } .bridge-form td.wide { width: 28%; } }

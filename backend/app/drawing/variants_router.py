@@ -11,7 +11,8 @@ from app.auth.models import User
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
 from app.drawing import pipeline
-from app.drawing.geo import alignment_geojson
+from app.drawing.earthwork import EARTHWORK_NOTE, Earthwork, earthwork
+from app.drawing.geo import DEFAULT_DEM, DEM, alignment_geojson
 from app.drawing.models import LineString, RoadModel, RuleMode
 from app.drawing.optimize import Bounds, Proposal, search
 from app.drawing.router import record_upload
@@ -36,6 +37,9 @@ class VariantsResult(Proposal):
     revision: str
     filename: str
     centerlines: list[LineString]  # tim tuyến WGS84 của từng phương án, cùng thứ tự với `variants`
+    # Đào đắp sơ bộ của bản hiện tại và từng phương án; None khi thiếu địa hình hoặc mặt cắt.
+    earthwork: Earthwork | None
+    variant_earthworks: list[Earthwork | None]
 
 
 class ApplyRequest(BaseModel):
@@ -86,6 +90,19 @@ def _propose(model: RoadModel, request: VariantRequest) -> Proposal:
     )
 
 
+def _earthworks(
+    settings: Settings, model: RoadModel, variants: list[RoadModel]
+) -> tuple[Earthwork | None, list[Earthwork | None]]:
+    """Thiếu địa hình thì vẫn trả phương án, chỉ không có khối lượng."""
+    if not variants:
+        return None, []
+    try:
+        dem = DEM(settings.drawing_dem_path or DEFAULT_DEM)
+        return earthwork(model, dem), [earthwork(v, dem) for v in variants]
+    except (OSError, ValueError):
+        return None, [None] * len(variants)
+
+
 @router.post("/projects/{id}/variants", dependencies=[Depends(require_role("contributor"))])
 def propose_variants(
     id: str,
@@ -97,8 +114,17 @@ def propose_variants(
     _, revision, model = _current(settings, id)
     proposal = _propose(model, request)
     lines = [alignment_geojson(v.model, _step(v.model))[0] for v in proposal.variants]
+    before, after = _earthworks(settings, model, [v.model for v in proposal.variants])
+    if before:
+        proposal.notes.append(EARTHWORK_NOTE)
     return VariantsResult(
-        project_id=id, revision=revision, filename=model.source.file, centerlines=lines, **proposal.model_dump()
+        project_id=id,
+        revision=revision,
+        filename=model.source.file,
+        centerlines=lines,
+        earthwork=before,
+        variant_earthworks=after,
+        **proposal.model_dump(),
     )
 
 

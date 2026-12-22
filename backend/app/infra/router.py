@@ -4,19 +4,26 @@ Chỉ tính toán, không lưu gì. Giao diện dùng kết quả để đặt v
 chỉnh góc hoặc độ nâng.
 """
 
+import json
 from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field, FiniteFloat
 from pyproj.exceptions import CRSError, ProjError
+from rasterio.errors import RasterioIOError
 
-from app.auth.deps import require_role
+from app.auth.deps import get_current_user, require_role
+from app.auth.models import User
 from app.core.config import Settings, get_settings
+from app.core.db import utcnow
 from app.drawing import pipeline
+from app.drawing.geo import DEFAULT_DEM, DEM, grid_convergence
+from app.drawing.geometry import point_at
 from app.infra import placement as pl
 from app.infra import store
 from app.infra.bridge import BridgeBuildError, build_bridge
+from app.infra.declare import BridgeForm, BridgeRecord, centerline, declare, road_glb
 from app.infra.ifc import MEDIA_TYPE, IfcExportError, build_ifc
 from app.infra.models import Bridge, InfraModel
 from app.infra.site_check import ClearanceReport, ClearanceRequest, check_site
@@ -166,6 +173,122 @@ def place_infra(id: str, request: PlacementRequest, settings: _SETTINGS) -> Plac
     return result
 
 
+class BridgeState(BaseModel):
+    """Cầu hiện hành của dự án. Mọi trường rỗng khi dự án chưa có cầu."""
+
+    bridges: list[str] = []
+    placed: bool = False
+    declaration: BridgeRecord | None = None  # None: cầu đến từ tệp JSON
+    road_changed: bool = False  # tuyến đã có phiên bản khác với phiên bản lúc khai báo
+    note: str | None = None
+
+
+class BridgeDeclared(BridgeState):
+    revision: str
+    sta_from: float
+    sta_to: float
+    parts: dict[str, int]
+    warnings: list[str]
+
+
+def _road_revision(local: pipeline.LocalStorage, key: str) -> str | None:
+    try:
+        return pipeline.current(local, key)
+    except FileNotFoundError:
+        return None
+
+
+def _state(local: pipeline.LocalStorage, key: str) -> BridgeState:
+    try:
+        infra = store.load(local, key)
+    except FileNotFoundError:
+        return BridgeState()
+    record = store.declaration(local, key)
+    changed = record is not None and record.road_revision != _road_revision(local, key)
+    return BridgeState(
+        bridges=[s.id for s in infra.structures if isinstance(s, Bridge)],
+        placed=store.has_placement(local, key),
+        declaration=record,
+        road_changed=changed,
+        note=(
+            f"Tuyến đã đổi sau khi khai báo cầu. Cầu đang hiện thuộc phiên bản tuyến {record.road_revision[:8]} "
+            f"({record.road_file}). Hãy kiểm tra số liệu và dựng lại cầu trên tuyến hiện hành."
+            if changed
+            else None
+        ),
+    )
+
+
+@router.get("/projects/{id}/infra/bridge", dependencies=_VIEW)
+def get_bridge(id: str, settings: _SETTINGS) -> BridgeState:
+    """Cầu đang có, số liệu đã khai báo và việc tuyến có đổi từ lúc khai báo hay không."""
+    return _state(_store(settings, id), id)
+
+
+@router.post("/projects/{id}/infra/bridge", dependencies=_WRITE)
+def declare_bridge(
+    id: str, form: BridgeForm, settings: _SETTINGS, user: Annotated[User, Depends(get_current_user)]
+) -> BridgeDeclared:
+    """Dựng cầu trên tuyến của kết quả hiện hành và đặt luôn đúng tọa độ của tuyến.
+
+    Thay mô hình hạ tầng hiện hành của dự án; bản cũ vẫn còn trong kho. Không kích thước nào có giá trị
+    mặc định. Thiếu `ground_m` thì chỉ dựng được bản mặt cầu.
+    """
+    local = _store(settings, id)
+    try:
+        road_revision = pipeline.current(local, id)
+        road = pipeline.result_for(local, id).model
+    except FileNotFoundError:
+        raise HTTPException(409, "Chưa có kết quả xử lý bản vẽ. Hãy chạy kiểm tra tuyến trước.") from None
+    record = BridgeRecord(
+        form=form, declared_by=user.username, declared_at=utcnow(), road_revision=road_revision,
+        road_file=road.source.file,
+    )
+    note = (
+        f"do {user.username} khai báo bằng biểu mẫu lúc {record.declared_at:%Y-%m-%d %H:%M} UTC trên phiên bản tuyến "
+        f"{road_revision} ({road.source.file}). Chưa tính kết cấu, chưa kiểm khả năng chịu lực."
+    )
+    try:
+        infra, build = declare(road, form, note=note)
+    except (BridgeBuildError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    bridge = infra.structures[0]
+    placement = pl.Placement(infra.project.crs, 0.0, (0.0, 0.0))
+    result = PlacementResult(
+        crs=placement.crs, rotation_deg=0, translation=(0, 0), lift_m=0, residual_m=0,
+        anchor_lonlat=placement.to_lonlat(point_at(road, bridge.sta_from)),
+    )
+    revision = store.save_design(local, id, infra)
+    store.save_declaration(local, id, record)
+    store.save_placement(local, id, result.model_dump_json().encode(), pl.apply_placement(infra, placement))
+    return BridgeDeclared(
+        **_state(local, id).model_dump(), revision=revision, sta_from=bridge.sta_from, sta_to=bridge.sta_to,
+        parts=build.parts, warnings=build.warnings,
+    )
+
+
+@router.get("/projects/{id}/infra/road.glb", dependencies=_VIEW, response_class=Response,
+            responses={200: {"content": {"model/gltf-binary": {"schema": {"type": "string", "format": "binary"}}}}})
+def get_road_beside_bridge(id: str, settings: _SETTINGS) -> Response:
+    """Thân đường để xem cùng cầu đã khai báo, không có mái đất trong đoạn cầu. Cùng gốc với `bridge.glb`.
+
+    Mặt đường được nâng 2 cm để không trùng mặt cầu khi hiển thị; đừng dùng tệp này để đo cao độ.
+    """
+    local = _store(settings, id)
+    state = _state(local, id)
+    if state.declaration is None or state.road_changed:
+        raise HTTPException(409, "Dự án chưa có cầu khai báo trên tuyến hiện hành.")
+    infra = _infra(local, id)
+    bridge = infra.structures[0]
+    road = infra.road_view(bridge.alignment_id)
+    try:
+        dem = DEM(settings.drawing_dem_path or DEFAULT_DEM)
+    except (RasterioIOError, OSError, ValueError):
+        dem = None
+    step = max(5, sum(e.length for e in road.alignment.horizontal) / 50_000)
+    return Response(road_glb(road, bridge, dem, step), media_type="model/gltf-binary")
+
+
 @router.get(
     "/projects/{id}/structures/{structure_id}/bridge.glb",
     dependencies=_VIEW,
@@ -178,6 +301,8 @@ def place_infra(id: str, request: PlacementRequest, settings: _SETTINGS) -> Plac
                 "X-Origin-Lon": {"schema": {"type": "number"}, "description": "Kinh độ WGS84."},
                 "X-Origin-Lat": {"schema": {"type": "number"}, "description": "Vĩ độ WGS84."},
                 "X-Origin-Height": {"schema": {"type": "number"}, "description": "Cao độ thiết kế (m)."},
+                "X-Grid-Convergence": {"schema": {"type": "number"}, "description": "Phương vị thật của trục Bắc lưới chiếu (độ)."},
+                "X-Bridge-Line": {"schema": {"type": "string"}, "description": "Tim cầu, JSON gồm các điểm [kinh độ, vĩ độ, cao độ]."},
                 "X-Build-Warnings": {"schema": {"type": "string"}, "description": "Cảnh báo, ngăn bằng ' | ', mã hóa phần trăm UTF-8."},
             },
         }
@@ -194,6 +319,7 @@ def get_bridge_glb(id: str, structure_id: str, settings: _SETTINGS, ground_m: fl
     except BridgeBuildError as exc:
         raise HTTPException(422, str(exc)) from exc
     lon, lat, height = build.origin
+    bridge = next(s for s in infra.structures if s.id == structure_id)
     return Response(
         build.glb,
         media_type="model/gltf-binary",
@@ -201,8 +327,11 @@ def get_bridge_glb(id: str, structure_id: str, settings: _SETTINGS, ground_m: fl
             "X-Origin-Lon": str(lon),
             "X-Origin-Lat": str(lat),
             "X-Origin-Height": str(height),
+            "X-Grid-Convergence": str(grid_convergence(infra.project.crs, (lon, lat))),
+            "X-Bridge-Line": json.dumps(centerline(infra, bridge)),
             "X-Build-Warnings": quote(" | ".join(build.warnings)),
-            "Access-Control-Expose-Headers": "X-Origin-Lon, X-Origin-Lat, X-Origin-Height, X-Build-Warnings",
+            "Access-Control-Expose-Headers": "X-Origin-Lon, X-Origin-Lat, X-Origin-Height, X-Grid-Convergence, "
+            "X-Bridge-Line, X-Build-Warnings",
         },
     )
 

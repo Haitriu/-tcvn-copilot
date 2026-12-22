@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable
 from functools import lru_cache
-from math import ceil, floor, isfinite
+from math import atan2, ceil, cos, degrees, floor, isfinite, radians
 from pathlib import Path
 from typing import Protocol
 
@@ -41,6 +41,17 @@ def from_wgs84(crs: str | int, lonlat: XY) -> XY:
     lon, lat = lonlat
     back_lon, back_lat = to_wgs84(crs, xy)
     return inverse.transform(lon + (lon - back_lon), lat + (lat - back_lat), errcheck=True)
+
+
+def grid_convergence(crs: str | int, lonlat: XY) -> float:
+    """Phương vị thật (độ, theo chiều kim đồng hồ) của trục Bắc lưới chiếu tại một điểm.
+
+    GLB dùng trục Đông, Bắc của lưới chiếu, còn bản đồ dùng Bắc thật. Hà Nội lệch khoảng 0,3°, tức khoảng
+    0,5 m trên mỗi 100 m, nên trình xem phải xoay mô hình theo góc này.
+    """
+    x, y = from_wgs84(crs, lonlat)
+    lon, lat = to_wgs84(crs, (x, y + 100))
+    return degrees(atan2((lon - lonlat[0]) * cos(radians(lonlat[1])), lat - lonlat[1]))
 
 
 class KmPost(BaseModel):

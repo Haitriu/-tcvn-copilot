@@ -31,7 +31,7 @@ const { chromium } = require("../e2e/node_modules/playwright");
           return reply({ items, limit: 20, offset: 0, total: 21 });
         }
         case "/api/drawing/projects/sample/model": return reply({
-          model: { source: { warnings: [] }, alignment: { vertical: [] }, typical_sections: [] },
+          model: { source: { warnings: [] }, alignment: { start_station: 0, horizontal: [], vertical: [] }, typical_sections: [] },
           centerline: { type: "LineString", coordinates: [[105.82, 21.00, 0], [105.821, 21.001, 0]] },
           km_posts: [], advisories: [],
         });
@@ -43,6 +43,8 @@ const { chromium } = require("../e2e/node_modules/playwright");
             })) });
         case "/api/drawing/projects/sample/legal": return reply({ at_date: "2026-01-01", source: null, text_items: 0, cited: [],
           rule_basis: [], conclusion: "no_basis", message: "Chưa đủ căn cứ", not_checked: [] });
+        case "/api/drawing/projects/sample/infra/bridge":
+          return reply({ bridges: [], placed: false, declaration: null, road_changed: false, note: null });
         default: blocked.push(url.pathname); return route.abort();
       }
     });
