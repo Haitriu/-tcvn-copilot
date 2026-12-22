@@ -157,15 +157,24 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
   const bridgeOrigin = useMemo(()=>bridge ? Cartesian3.fromDegrees(bridge.lon,bridge.lat,bridge.height) : null,[bridge]);
   const bridgeMatrix = useMemo(()=>bridgeOrigin ? Transforms.eastNorthUpToFixedFrame(bridgeOrigin) : undefined,[bridgeOrigin]);
   const bridgeFocus = useMemo(()=>bridgeOrigin?[bridgeOrigin]:null,[bridgeOrigin]);
-  const [focusBridge,setFocusBridge] = useState(false);
+  const [focus, setFocus] = useState<{
+    bridge: BridgeFile | null;
+    kind: "bridge" | "site" | null;
+    selection: Props["selection"];
+  }>({ bridge: null, kind: null, selection });
+  if (focus.bridge !== bridge) {
+    setFocus(bridge ? { bridge, kind: "bridge", selection }
+      : { ...focus, bridge: null, kind: focus.kind === "site" ? "site" : null });
+  }
+  // Mỗi lần chọn (kể cả cùng một dòng) tạo một đối tượng selection mới.
+  const focusKind = focus.selection === selection ? focus.kind : null;
   useEffect(()=>{
-    if (!bridge) {setBridgeUrl("");setBridgeMessage("");setFocusBridge(false);return;}
+    if (!bridge) {setBridgeUrl("");setBridgeMessage("");return;}
     const url = URL.createObjectURL(bridge.blob);
-    setBridgeUrl(url);setBridgeMessage("Đang hiển thị cầu 3D…");set3D(true);setFocusBridge(true);setFocusSite(false);
+    setBridgeUrl(url);setBridgeMessage("Đang hiển thị cầu 3D…");set3D(true);
     return ()=>URL.revokeObjectURL(url);
   },[bridge]);
   const [siteLayers,setSiteLayers] = useState<SiteLayerState>({buildings:false,metro:false});
-  const [focusSite,setFocusSite] = useState(false);
   const [mapWarning, setMapWarning] = useState("");
   const [modelWarning, setModelWarning] = useState("");
   const [modelReady, setModelReady] = useState(false);
@@ -203,7 +212,7 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
       selectionIndicator={false} infoBox={false}>
       <Background onWarning={setMapWarning} />
       <DemoSiteLayers {...siteLayers} />
-      <Camera points={(focusBridge ? bridgeFocus : null) ?? (focusSite ? demoLayerBounds : null) ?? selected?.line ?? points} is3D={is3D} selection={selection} />
+      <Camera points={(focusKind === "bridge" ? bridgeFocus : null) ?? (focusKind === "site" ? demoLayerBounds : null) ?? selected?.line ?? points} is3D={is3D} selection={selection} />
       <PickPlacement picker={picker}/>
       <Boundary area={area}/>
       {anchor && <Entity position={Cartesian3.fromDegrees(...anchor)}
@@ -220,7 +229,7 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
       {segments.map(({ v, line }) => {
         const active = v.id === selection.id;
         const color = active ? darkRed : red;
-        return <Entity key={v.id} onClick={()=>{if (!picker) {setFocusBridge(false); setFocusSite(false); onSelect(v.id);}}} position={line[Math.floor(line.length / 2)]}
+        return <Entity key={v.id} onClick={()=>{if (!picker) onSelect(v.id);}} position={line[Math.floor(line.length / 2)]}
           polyline={{ positions: line, material: color, width: active ? 10 : 5,
             clampToGround: !is3D, depthFailMaterial: color, zIndex: is3D ? undefined : active ? 2 : 1 }}
           ellipse={active?{semiMajorAxis:16,semiMinorAxis:16,material:Color.RED.withAlpha(.15),
@@ -232,10 +241,10 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
     </Viewer>
     <div className="drawing-controls">
       <button className="p" data-testid="mode-toggle" onClick={() => set3D(!is3D)}>{is3D ? "2D" : "3D"}</button>
-      <button className="s" onClick={()=>{setFocusBridge(false); setFocusSite(false); onOverview();}}>Toàn tuyến</button>
+      <button className="s" onClick={onOverview}>Toàn tuyến</button>
       <DemoSiteControls state={siteLayers} onChange={next=>{
-        setSiteLayers(next);setFocusSite(next.buildings||next.metro);
-        if(next.buildings||next.metro)setFocusBridge(false);
+        setSiteLayers(next);
+        setFocus({ bridge, selection, kind: next.buildings || next.metro ? "site" : focusKind === "bridge" ? "bridge" : null });
         if(next.buildings&&!siteLayers.buildings)set3D(true);
       }} />
     </div>
