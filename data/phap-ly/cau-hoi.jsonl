@@ -1,0 +1,20 @@
+{"question": "Làn xe trên cao tốc cấp 100 phải rộng ít nhất bao nhiêu?", "expected": [{"doc_number": "57/2024/TT-BGTVT", "label": "Mục 2.2.1"}], "at_date": "2026-12-22"}
+{"question": "Làn dừng khẩn cấp của cao tốc 80 km/h rộng tối thiểu mấy mét?", "expected": [{"doc_number": "57/2024/TT-BGTVT", "label": "Mục 2.2.2"}], "at_date": "2026-12-22"}
+{"question": "Bán kính cong nằm nhỏ nhất của cao tốc 120 km/h là bao nhiêu?", "expected": [{"doc_number": "57/2024/TT-BGTVT", "label": "Bảng 1"}], "at_date": "2026-12-22"}
+{"question": "Dốc lên lớn nhất cho phép trên cao tốc cấp 80 là bao nhiêu?", "expected": [{"doc_number": "57/2024/TT-BGTVT", "label": "Bảng 1"}], "at_date": "2026-12-22"}
+{"question": "Cao tốc giao với đường khác có được làm nút giao cùng mức không?", "expected": [{"doc_number": "57/2024/TT-BGTVT", "label": "Mục 2.6.1 – Mục 2.6.2"}, {"doc_number": "35/2024/QH15", "label": "Điều 44 Khoản 1"}, {"doc_number": "49/VBHN-VPQH", "label": "Điều 44 Khoản 1"}], "at_date": "2026-12-22"}
+{"question": "Hai nút giao liên thông trên cao tốc phải cách nhau bao xa?", "expected": [{"doc_number": "57/2024/TT-BGTVT", "label": "Mục 2.6.3"}], "at_date": "2026-12-22"}
+{"question": "Dải an toàn cạnh dải phân cách giữa của cao tốc rộng bao nhiêu?", "expected": [{"doc_number": "57/2024/TT-BGTVT", "label": "Mục 2.2.3.1"}], "at_date": "2026-12-22"}
+{"question": "Khi nào cao tốc không cần làm chống chói đèn pha?", "expected": [{"doc_number": "57/2024/TT-BGTVT", "label": "Mục 2.8.4.3"}], "at_date": "2026-12-22"}
+{"question": "Cao tốc phải có ít nhất mấy làn xe?", "expected": [{"doc_number": "57/2024/TT-BGTVT", "label": "Mục 2.1.2"}, {"doc_number": "57/2024/TT-BGTVT", "label": "Mục 2.2.1"}], "at_date": "2026-12-22"}
+{"question": "Quy chuẩn cao tốc có áp dụng cho cao tốc trong đô thị không?", "expected": [{"doc_number": "57/2024/TT-BGTVT", "label": "Mục 1.1 – Mục 1.2"}], "at_date": "2026-12-22"}
+{"question": "Hầm dài trên một cây số thì chỗ dừng xe khẩn cấp bố trí thế nào?", "expected": [{"doc_number": "57/2024/TT-BGTVT", "label": "Mục 2.3.2.2"}], "at_date": "2026-12-22"}
+{"question": "Thông tư ban hành quy chuẩn cao tốc có hiệu lực từ ngày nào?", "expected": [{"doc_number": "57/2024/TT-BGTVT", "label": "Điều 2 Khoản 1 – Điều 2 Khoản 2"}], "at_date": "2026-12-22"}
+{"question": "Hành lang an toàn đường bộ là gì?", "expected": [{"doc_number": "35/2024/QH15", "label": "Điều 2 Khoản 5"}, {"doc_number": "49/VBHN-VPQH", "label": "Điều 2 Khoản 5"}], "at_date": "2026-12-22"}
+{"question": "Được dựng công trình gì trong phạm vi bảo vệ đường bộ?", "expected": [{"doc_number": "35/2024/QH15", "label": "Điều 19 Khoản 1"}, {"doc_number": "49/VBHN-VPQH", "label": "Điều 19 Khoản 1"}], "at_date": "2026-12-22"}
+{"question": "Phía trên mặt cầu phải chừa khoảng không bao nhiêu để bảo vệ cầu?", "expected": [{"doc_number": "35/2024/QH15", "label": "Điều 17 Khoản 2"}, {"doc_number": "49/VBHN-VPQH", "label": "Điều 17 Khoản 2"}], "at_date": "2026-12-22"}
+{"question": "Dây cáp viễn thông bắc qua đường phải cao tối thiểu bao nhiêu mét?", "expected": [{"doc_number": "35/2024/QH15", "label": "Điều 17 Khoản 4"}, {"doc_number": "49/VBHN-VPQH", "label": "Điều 17 Khoản 4"}], "at_date": "2026-12-22"}
+{"question": "Đất giao thông phải chiếm bao nhiêu phần trăm đất xây dựng đô thị?", "expected": [{"doc_number": "35/2024/QH15", "label": "Điều 12 Khoản 3"}, {"doc_number": "49/VBHN-VPQH", "label": "Điều 12 Khoản 3"}], "at_date": "2026-12-22"}
+{"question": "Sửa đường ở chỗ giao cắt đồng mức với đường sắt có phải xin phép không?", "expected": [{"doc_number": "35/2024/QH15", "label": "Điều 33 Khoản 1"}, {"doc_number": "49/VBHN-VPQH", "label": "Điều 33 Khoản 1"}], "at_date": "2026-12-22"}
+{"question": "Cơ quan nào công bố tải trọng và khổ giới hạn của đường bộ?", "expected": [{"doc_number": "49/VBHN-VPQH", "label": "Điều 27 Khoản 3"}], "at_date": "2026-12-22"}
+{"question": "Bộ nào quản lý quốc lộ?", "expected": [{"doc_number": "49/VBHN-VPQH", "label": "Điều 8 Khoản 2 – Điều 8 Khoản 3"}], "at_date": "2026-12-22"}

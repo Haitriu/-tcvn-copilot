@@ -19,6 +19,8 @@ _LEGAL = re.compile(
     r"(?P<suffix>QH\d{1,2}|[A-ZĐ]{1,5}(?:\s*-\s*[A-ZĐ]{1,8}){1,3})(?![\w])",
     re.IGNORECASE,
 )
+# Văn bản hợp nhất của Văn phòng Quốc hội trước đây không ghi năm trong số hiệu: "49/VBHN-VPQH".
+_MERGED = re.compile(r"(?<![\w/])(?P<num>\d{1,4})\s*/\s*(?P<suffix>VBHN\s*-\s*[A-ZĐ]{2,8})(?![\w])", re.IGNORECASE)
 _LAW_NAME = re.compile(
     r"(?<![\w])Luật\s+(?P<name>(?:[A-ZĐÀ-Ỹ][\wÀ-ỹ]*)(?:\s+[\wÀ-ỹ]+){0,6}?)\s+(?:năm\s+)?(?P<year>(?:19|20)\d{2})(?!\d)"
 )
@@ -105,6 +107,9 @@ def extract_refs(text: str) -> list[RefMention]:
         suffix = _legal_suffix(m["suffix"])
         key = f"{int(m['num'])}/{m['year']}/{suffix}"
         found.append(RefMention(m.group(0).strip(), key, _legal_type(suffix), m.start(), m.end()))
+    for m in _MERGED.finditer(text):
+        key = f"{int(m['num'])}/{_legal_suffix(m['suffix'])}"
+        found.append(RefMention(m.group(0), key, "KHAC", m.start(), m.end()))
     for m in _LAW_NAME.finditer(text):
         found.append(RefMention(m.group(0), law_alias_key(m["name"], m["year"]), "LUAT", m.start(), m.end()))
     # Bỏ mention chồng lấn: giữ cái bắt đầu sớm hơn, dài hơn.

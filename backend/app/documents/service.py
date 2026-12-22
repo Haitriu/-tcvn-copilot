@@ -10,6 +10,7 @@ from app.documents.models import AuditLog, Dataset, DatasetVersion, StoredFile
 from app.documents.storage import FileStorage, LocalFileStorage
 
 UPLOAD_BLOCK_SIZE = 1024 * 1024
+CORPUS = "Kho văn bản"
 
 
 class UploadTooLarge(ValueError):
@@ -85,3 +86,15 @@ def new_version(db: Session, dataset_id: int, user_id: int, note: str | None) ->
     db.add(version)
     db.flush()
     return version
+
+
+def draft_version(db: Session, name: str, kind: str, user_id: int) -> DatasetVersion:
+    """Phiên bản nháp mới nhất của bộ dữ liệu; tạo bộ dữ liệu hoặc phiên bản nếu chưa có."""
+    dataset = db.scalar(select(Dataset).where(Dataset.name == name))
+    if dataset is None:
+        dataset = Dataset(name=name, kind=kind, created_by=user_id)
+        db.add(dataset)
+        db.flush()
+    latest = db.scalar(select(DatasetVersion).where(DatasetVersion.dataset_id == dataset.id, DatasetVersion.status == "draft")
+                       .order_by(DatasetVersion.version.desc()))
+    return latest or new_version(db, dataset.id, user_id, None)

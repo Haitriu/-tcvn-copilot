@@ -1,0 +1,173 @@
+"""Tách văn bản pháp luật thật và nạp kho chính thức. Không gọi mạng: máy chủ được thay bằng MockTransport."""
+
+import hashlib
+import json
+from datetime import date
+from pathlib import Path
+
+import httpx
+import pytest
+from app.auth.models import User
+from app.auth.security import hash_password
+from app.core.config import get_settings
+from app.documents.models import DatasetFile
+from app.eval.runner import load_golden
+from app.ingest import official
+from app.ingest.chunker import parse
+from app.ingest.extract import Line, RawDocument, _is_broken, _is_grid, _notes_from
+from app.ingest.models import SourceDocument
+from app.qa.service import NO_MODEL, ask
+from app.retrieval.embed import FakeEmbedder
+from app.retrieval.index import build_index, promote_index
+from app.validity.importer import import_docs_csv, import_relations_csv
+from app.validity.refs import extract_refs, normalize_ref
+from app.validity.service import resolve
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+
+def _raw(*lines: str | Line) -> RawDocument:
+    return RawDocument([ln if isinstance(ln, Line) else Line(ln, 1) for ln in lines], page_count=1)
+
+
+def test_boxed_paragraph_is_not_a_table() -> None:
+    boxed = [["", "a) Quốc lộ là đường nối liền Thủ đô"], ["đường nối liền các trung tâm", ""], ["phát triển kinh tế", ""]]
+    assert not _is_grid(boxed)
+    assert _is_grid([["Cấp", "120", "100"], ["Rmin", "650", "450"], ["Ghi chú dài", "", ""]])
+    assert not _is_grid([["", None]])
+
+
+def test_garbled_text_layer_detected() -> None:
+    good = "Điều 86. Quy định chuyển tiếp đối với dự án đã phê duyệt theo Luật số 35/2024/QH15 và 3,75 m " * 3
+    bad = "Di~u 86. Quy djnh chuy@n ti~p d6i v6i d\\r an da phe duy~t theo Lu~t s6 cu cua Qu6c h(>i " * 3
+    assert not _is_broken([good]) and _is_broken([bad])
+    assert not _is_broken(["Di~u 86"])  # quá ít chữ để kết luận
+
+
+def test_footnotes_found_by_position_size_and_number() -> None:
+    page = [("Điều 27. Tải trọng", 14.0), ("3.13 Trách nhiệm công bố", 14.0), ("13 Khoản này được sửa đổi", 10.0), ("01 tháng 7 năm 2026.", 10.0)]
+    assert _notes_from(page) == 2
+    assert _notes_from(page[:2] + [("13 Khoản này", 14.0)]) == 3  # cùng cỡ chữ thân bài
+    assert _notes_from(page[:2] + [("Nơi nhận:", 10.0)]) == 3  # không đánh số
+
+
+def test_consolidated_law_keeps_clause_numbers_and_notes_apart() -> None:
+    parsed = parse(_raw(
+        "Điều 27. Tải trọng, khổ giới hạn của đường bộ",
+        "1. Tải trọng của đường bộ là khả năng chịu tải khai thác của đường bộ.",
+        "2. Khổ giới hạn của đường bộ là khoảng trống có kích thước giới hạn.",
+        "3.13 Trách nhiệm công bố tải trọng được quy định như sau:",
+        Line("13 Khoản này được sửa đổi theo khoản 4 Điều 8", 1, True),
+        Line("của Luật số 118/2025/QH15.", 1, True),
+        "a) Cơ quan quản lý đường bộ thuộc Bộ Xây dựng công bố;",
+        "Điều 83.40 (được bãi bỏ)",
+    ), {"doc_number": "49/VBHN-VPQH"}, min_chars=0)
+    chunks = {c.label: c.text for c in parsed.chunks}
+    assert "a) Cơ quan quản lý" in chunks["Điều 27 Khoản 3"] and "118/2025" not in chunks["Điều 27 Khoản 3"]
+    assert chunks["Chú thích 13"].endswith("Điều 8 của Luật số 118/2025/QH15.")
+    assert "(được bãi bỏ)" in chunks["Điều 83"]
+
+
+def test_number_inside_clause_is_not_a_clause_with_note() -> None:
+    parsed = parse(_raw("Điều 1. Kích thước", "1. Chiều rộng tối thiểu là", "3.50 Mét đối với đường cấp 80"), min_chars=0)
+    assert [c.label for c in parsed.chunks] == ["Điều 1 Khoản 1"]
+
+
+def test_regulation_attached_to_circular_gets_its_own_sections() -> None:
+    parsed = parse(_raw(
+        "THÔNG TƯ", "Số: 57/2024/TT-BGTVT",
+        "Điều 1. Ban hành kèm theo Thông tư này Quy chuẩn.", "Số hiệu: QCVN 117:2024/BGTVT.",
+        "Điều 2. Hiệu lực thi hành", "1. Thông tư này có hiệu lực từ ngày 01 tháng 01 năm 2025.",
+        "QUY CHUẨN KỸ THUẬT QUỐC GIA VỀ ĐƯỜNG BỘ CAO TỐC",
+        "1. QUY ĐỊNH CHUNG ............................ 3", "2. QUY ĐỊNH KỸ THUẬT ......................... 5",
+        "1. QUY ĐỊNH CHUNG", "1.1. Phạm vi điều chỉnh", "Quy chuẩn này quy định các yêu cầu kỹ thuật.",
+        "2. QUY ĐỊNH KỸ THUẬT", "2.1. Yêu cầu chung",
+        "2.1.1. Kết cấu công trình phải bảo đảm ổn định, bền vững, phù hợp với điều kiện tự nhiên.",
+    ), min_chars=0)
+    assert parsed.doc_number == "57/2024/TT-BGTVT"
+    by_label = {c.label: c for c in parsed.chunks}
+    assert by_label["Mục 1.1"].path[0] == "QCVN 117:2024/BGTVT" and by_label["Điều 1"].path[0] == "57/2024/TT-BGTVT"
+    assert "bền vững" in by_label["Mục 2.1.1"].text and by_label["Mục 2.1.1"].path[-1] == "Mục 2.1.1"
+    assert "Mục 3" not in by_label
+
+
+def test_consolidated_number_without_year() -> None:
+    assert [(r.key, r.doc_type) for r in extract_refs("Theo 49/VBHN-VPQH và 146/2026/VBHN-LQ-VPQH")] == [
+        ("49/VBHN-VPQH", "KHAC"), ("146/2026/VBHN-LQ-VPQH", "KHAC")]
+    assert normalize_ref("số 049 / vbhn - vpqh") == "49/VBHN-VPQH"
+
+
+def test_shipped_files_agree(db: Session) -> None:
+    for name, load in (("hieu-luc.csv", import_docs_csv), ("quan-he.csv", import_relations_csv)):
+        with (official.DATA / name).open("rb") as stream:
+            assert load(db, stream).errors == []
+    sources = json.loads((official.DATA / "nguon.json").read_text(encoding="utf-8"))
+    cases = load_golden((official.DATA / "cau-hoi.jsonl").read_text(encoding="utf-8"))
+    assert len(cases) == 20 and {d for c in cases for d, _ in c.expected} == {s["doc_number"] for s in sources}
+    assert all(resolve(db, s["doc_number"], date(2026, 12, 22)).found for s in sources)
+
+    def status(ref: str, at: date) -> str:
+        return resolve(db, ref, at).status_at_date
+
+    assert status("35/2024/QH15", date(2026, 6, 30)) == "in_force"
+    assert status("35/2024/QH15", date(2026, 7, 1)) == "partially_amended"
+    assert status("135/2025/QH15", date(2026, 6, 30)) == "not_yet_effective"
+    assert status("50/2014/QH13", date(2026, 7, 1)) == "expired"
+    assert resolve(db, "QCVN 115:2024/BGTVT", date(2025, 1, 1)).current_doc_key == "QCVN 117:2024/BGTVT"
+
+
+@pytest.fixture
+def shop(db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Kho nguồn nhỏ với một PDF hai điều và máy chủ giả đếm số lần tải."""
+    import pymupdf
+
+    monkeypatch.setattr(get_settings(), "upload_dir", tmp_path / "uploads")
+    pdf = pymupdf.open()
+    pdf.new_page().insert_text((72, 72), ["Article heading", "Lane width shall be at least 3.75 metres for class 120 roads.",
+                                          "Shoulders shall be paved and kept clear of obstacles."])
+    data = pdf.tobytes()
+    folder = tmp_path / "phap-ly"
+    folder.mkdir()
+    item = {"doc_number": "35/2024/QH15", "doc_type": "LUAT", "title": "Luật thử", "url": official.HOST + "a/b.pdf",
+            "sha256": hashlib.sha256(data).hexdigest(), "license": "thử"}
+    (folder / "nguon.json").write_text(json.dumps([item]))
+    for name in ("hieu-luc.csv", "quan-he.csv"):
+        (folder / name).write_bytes((official.DATA / name).read_bytes())
+    user = User(username="chu", password_hash=hash_password("mat-khau-an-toan-123"), role="admin")
+    db.add(user)
+    db.flush()
+    calls: list[str] = []
+    body = [data]
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        return httpx.Response(200, content=body[0])
+
+    return folder, user, httpx.Client(transport=httpx.MockTransport(serve)), calls, body
+
+
+def test_load_once_then_answers_warn_about_amended_law(db: Session, shop, tmp_path: Path) -> None:
+    folder, user, client, calls, _ = shop
+    added = official.load(db, client, user, folder)
+    assert [(d.doc_number, d.title) for d in added] == [("35/2024/QH15", "Luật thử")]
+    link = db.scalar(select(DatasetFile))
+    assert link.source.startswith(official.HOST) and link.license == "thử" and not link.confidential
+    assert official.load(db, client, user, folder) == [] and len(calls) == 1
+
+    promote_index(db, build_index(db, FakeEmbedder(), root=tmp_path / "index").id)
+    answer, sources = ask(db, get_settings(), "lane width class 120", date(2026, 12, 22))
+    assert answer.answer == NO_MODEL and not answer.grounded
+    assert sources[0]["doc_number"] == "35/2024/QH15" and "118/2025/QH15" in sources[0]["note"]
+    _, sources = ask(db, get_settings(), "lane width class 120", date(2026, 6, 30))
+    assert sources[0]["note"] is None
+
+
+def test_changed_file_or_foreign_host_is_refused(db: Session, shop) -> None:
+    folder, user, client, calls, body = shop
+    body[0] = body[0] + b"%doi"
+    with pytest.raises(ValueError, match="đã khác"):
+        official.load(db, client, user, folder)
+    assert db.scalar(select(SourceDocument)) is None
+    with pytest.raises(ValueError, match="ngoài kho"):
+        official.download(client, "https://datafiles.chinhphu.vn.example.com/a.pdf", "0" * 64)
+    assert len(calls) == 1

@@ -6,18 +6,24 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field
 from itertools import islice
 from pathlib import Path
+from statistics import median
 from zipfile import BadZipFile, ZipFile
 
 MAX_DOCX_UNCOMPRESSED_BYTES = 200 * 1024 * 1024
 MAX_DOCX_ENTRIES = 5_000
 MAX_DOCX_COMPRESSION_RATIO = 200
 MAX_PDF_PAGES = 2_000
+# Chữ cái lẫn chữ số hoặc ký hiệu ngay giữa từ ("Lu~t", "t6c"): dấu hiệu lớp chữ nhận dạng sai của bản quét.
+_BROKEN_WORD = re.compile(r"[^\W\d_][0-9~^\\@$|{}<>·•*]+[^\W\d_]")
+_BROKEN_SHARE = 0.05
+_NOTE_START = re.compile(r"^[1-9]\d{0,2}\s+\S")
 
 
 @dataclass
 class Line:
     text: str
     page: int
+    note: bool = False  # chú thích cuối trang
 
 
 @dataclass
@@ -44,7 +50,7 @@ Element = Line | Table
 class RawDocument:
     elements: list[Element] = field(default_factory=list)
     page_count: int = 0
-    ocr_pages: list[int] = field(default_factory=list)
+    ocr_pages: list[int] = field(default_factory=list)  # trang ảnh, hoặc lớp chữ hỏng nên đã bỏ chữ
 
     @property
     def needs_ocr(self) -> bool:
@@ -78,6 +84,27 @@ def _inside(obj: dict, bboxes: list[tuple[float, float, float, float]]) -> bool:
     return any(x0 <= cx <= x1 and top <= cy <= bottom for x0, top, x1, bottom in bboxes)
 
 
+def _is_grid(rows: list[list[str | None]]) -> bool:
+    """Bảng thật có ít nhất nửa số hàng từ hai ô trở lên. Đoạn văn đóng khung cũng bị nhận là bảng, nhưng mỗi hàng một ô."""
+    filled = [sum(bool((c or "").strip()) for c in row) for row in rows]
+    filled = [n for n in filled if n]
+    return bool(filled) and 2 * sum(n >= 2 for n in filled) >= len(filled)
+
+
+def _is_broken(lines: list[str]) -> bool:
+    words = " ".join(lines).split()
+    return len(words) >= 30 and sum(bool(_BROKEN_WORD.search(w)) for w in words) / len(words) > _BROKEN_SHARE
+
+
+def _notes_from(lines: list[tuple[str, float]]) -> int:
+    """Vị trí dòng đầu của khối chú thích cuối trang: mở đầu bằng số, và từ đó tới hết trang đều nhỏ hơn thân bài."""
+    for i, (text, _) in enumerate(lines[1:], start=1):
+        body = median(size for _, size in lines[:i])
+        if _NOTE_START.match(text) and all(size < 0.93 * body or t.isdigit() for t, size in lines[i:]):
+            return i
+    return len(lines)
+
+
 def _extract_pdf(path: Path) -> RawDocument:
     import pdfplumber
     from pdfminer.pdfpage import PDFPage
@@ -93,20 +120,19 @@ def _extract_pdf(path: Path) -> RawDocument:
         stack.enter_context(pdf)
         for number, page in enumerate(pdf.pages, start=1):
             items: list[tuple[float, Element]] = []
-            tables = page.find_tables()
-            bboxes = [t.bbox for t in tables]
+            tables = [(t, rows) for t in page.find_tables() if _is_grid(rows := t.extract())]
+            bboxes = [t.bbox for t, _ in tables]
             body = page.filter(lambda o, b=bboxes: not (o.get("object_type") == "char" and _inside(o, b)))
-            letters = 0
-            for ln in body.extract_text_lines():
-                text = clean(ln["text"])
-                if text:
-                    letters += sum(c.isalpha() for c in text)
-                    items.append((ln["top"], Line(text, number)))
-            for t in tables:
-                rows = [[clean(c or "") for c in row] for row in t.extract() if any((c or "").strip() for c in row)]
-                if rows:
+            lines = [(ln["top"], text, median(c["size"] for c in ln["chars"]))
+                     for ln in body.extract_text_lines() if (text := clean(ln["text"]))]
+            broken = _is_broken([text for _, text, _ in lines])
+            if not broken:
+                notes = _notes_from([(text, size) for _, text, size in lines])
+                items += [(top, Line(text, number, i >= notes)) for i, (top, text, _) in enumerate(lines)]
+                for t, cells in tables:
+                    rows = [[clean(c or "") for c in row] for row in cells if any((c or "").strip() for c in row)]
                     items.append((t.bbox[1], Table(rows, number, number)))
-            if letters < 20 and page.images:
+            if broken or (sum(c.isalpha() for _, text, _ in lines for c in text) < 20 and page.images):
                 doc.ocr_pages.append(number)
             pages.append(sorted(items, key=lambda it: it[0]))
             # pdfplumber giữ mọi đối tượng của trang đã đọc tới khi đóng tệp: tài liệu vài trăm trang sẽ hết bộ nhớ.

@@ -5,13 +5,16 @@ from datetime import date
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.ingest.models import Chunk
+from app.ingest.models import Chunk, SourceDocument
 from app.llm.base import get_provider
 from app.qa.answer import Answer, answer_question
 from app.qa.verifier import Passage
 from app.retrieval.embed import get_embedder
 from app.retrieval.hybrid import Retriever
 from app.retrieval.index import active_index
+from app.validity.service import resolve
+
+NO_MODEL = "Chưa nối mô hình ngôn ngữ nên hệ thống không tự viết câu trả lời. Các điều khoản gần nhất với câu hỏi ở bên dưới."
 
 
 def get_retriever(db: Session, settings: Settings) -> Retriever | None:
@@ -28,5 +31,16 @@ def ask(db: Session, settings: Settings, question: str, at_date: date | None = N
     chunks = {c.id: c for c in db.query(Chunk).filter(Chunk.id.in_([h.chunk_id for h in hits]))}
     passages = [Passage(h.chunk_id, chunks[h.chunk_id].text, chunks[h.chunk_id].label) for h in hits]
     answer = answer_question(get_provider(settings), question, passages, model=settings.llm_model_judge)
-    sources = [{"chunk_id": p.chunk_id, "label": p.label, "text": p.text} for p in passages]
+    numbers = {d.id: d.doc_number for d in db.query(SourceDocument).filter(
+        SourceDocument.id.in_({c.source_document_id for c in chunks.values()}))}
+    # Văn bản đã bị sửa đổi hoặc chưa rõ hiệu lực vẫn được trích, nhưng người đọc phải thấy điều đó.
+    checks = {i: resolve(db, n, at_date or date.today()) for i, n in numbers.items() if n}
+    sources = []
+    for p in passages:
+        document = chunks[p.chunk_id].source_document_id
+        check = checks.get(document)
+        sources.append({"chunk_id": p.chunk_id, "label": p.label, "text": p.text, "doc_number": numbers.get(document),
+                        "note": check.message if check and check.severity != "ok" else None})
+    if settings.llm_provider == "fake" and sources and not answer.grounded:
+        answer.answer = NO_MODEL
     return answer, sources

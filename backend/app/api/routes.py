@@ -16,7 +16,7 @@ from app.auth.models import User
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
 from app.documents.models import Dataset, DatasetFile, DatasetVersion, StoredFile
-from app.documents.service import UploadTooLarge, audit, new_version, save_upload
+from app.documents.service import CORPUS, UploadTooLarge, audit, draft_version, save_upload
 from app.eval.models import EvalRun
 from app.feedback.models import Feedback
 from app.ingest.models import Chunk, SourceDocument
@@ -38,19 +38,7 @@ Cfg = Annotated[Settings, Depends(get_settings)]
 Viewer = Annotated[User, Depends(require_role("viewer"))]
 Contributor = Annotated[User, Depends(require_role("contributor"))]
 Admin = Annotated[User, Depends(require_role("admin"))]
-CORPUS = "Kho văn bản"
 PROJECTS = "Hồ sơ dự án"
-
-
-def _dataset_version(db: Session, name: str, kind: str, user: User) -> DatasetVersion:
-    dataset = db.scalar(select(Dataset).where(Dataset.name == name))
-    if dataset is None:
-        dataset = Dataset(name=name, kind=kind, created_by=user.id)
-        db.add(dataset)
-        db.flush()
-    latest = db.scalar(select(DatasetVersion).where(DatasetVersion.dataset_id == dataset.id, DatasetVersion.status == "draft")
-                       .order_by(DatasetVersion.version.desc()))
-    return latest or new_version(db, dataset.id, user.id, None)
 
 
 async def _store(db: Session, file: UploadFile) -> StoredFile:
@@ -66,7 +54,7 @@ async def upload_document(user: Contributor, db: Db, file: Annotated[UploadFile,
                           license: Annotated[str | None, Form()] = None, confidential: Annotated[bool, Form()] = False,
                           doc_type: Annotated[str | None, Form()] = None, doc_number: Annotated[str | None, Form()] = None) -> dict:
     stored = await _store(db, file)
-    version = _dataset_version(db, CORPUS, "legal_corpus", user)
+    version = draft_version(db, CORPUS, "legal_corpus", user.id)
     db.add(DatasetFile(dataset_version_id=version.id, stored_file_id=stored.id, source=source, license=license,
                        confidential=confidential))
     overrides = {k: v for k, v in (("doc_type", doc_type), ("doc_number", doc_number)) if v}
@@ -203,7 +191,7 @@ def ask(data: AskIn, _: Viewer, db: Db, settings: Cfg) -> dict:
 async def create_review(user: Contributor, db: Db, file: Annotated[UploadFile, File()],
                         at_date: Annotated[date | None, Form()] = None, confidential: Annotated[bool, Form()] = False) -> dict:
     stored = await _store(db, file)
-    version = _dataset_version(db, PROJECTS, "project_file", user)
+    version = draft_version(db, PROJECTS, "project_file", user.id)
     job = queue.enqueue(db, "review_upload", {"stored_file_id": stored.id, "dataset_version_id": version.id,
                                               "at_date": (at_date or date.today()).isoformat(), "confidential": confidential,
                                               "user_id": user.id}, user.id)

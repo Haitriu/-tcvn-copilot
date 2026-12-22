@@ -9,10 +9,16 @@ from app.validity.refs import doc_type_of, extract_refs
 CHUONG = re.compile(r"^(?:Chương|CHƯƠNG)\s+([IVXLC]+|\d+)\b[.:]?\s*(.*)$")
 MUC = re.compile(r"^(?:Mục|MỤC)\s+(\d+|[IVXLC]+)\b[.:]?\s*(.*)$")
 DIEU = re.compile(r"^Điều\s+(\d+[a-zđ]?)\s*[.:]\s*(.*)$")
+LETTERHEAD = re.compile(r"^(?:CỘNG H[OÒ][AÀ] XÃ HỘI|CÔNG BÁO|ĐỘC LẬP|VĂN PHÒNG|BỘ |CHÍNH PHỦ|QUỐC HỘI|NƠI NHẬN)", re.IGNORECASE)
+ATTACHED = re.compile(r"^(?:QUY CHUẨN KỸ THUẬT QUỐC GIA|TIÊU CHUẨN QUỐC GIA)\b")
+CONTENTS = re.compile(r"\.{5,}\s*\d+$")  # dòng mục lục có dấu chấm dẫn
+NOTE = re.compile(r"^([1-9]\d{0,2})\s+\S")
 KHOAN = re.compile(r"^(\d{1,2})[.)]\s+(\S.*)$")
+KHOAN_NOTE = re.compile(r"^(\d{1,2})\.\d{1,3}\s+([A-ZÀ-ỸĐ].*)$")  # "3.13 Trách nhiệm": khoản 3, chỉ số chú thích 13
 DIEM = re.compile(r"^([a-zđ])\)\s+\S")
 PHULUC = re.compile(r"^(?:PHỤ LỤC|Phụ lục)\s+([A-ZĐ0-9]+)\b[.:]?\s*(.*)$")
 SECTION = re.compile(r"^(\d{1,2}(?:\.\d{1,2}){0,3})\.?\s+([A-ZÀ-ỸĐ][^\n]{2,150})$")
+CLAUSE = re.compile(r"^(\d{1,2}(?:\.\d{1,2}){1,3})\.\s+([A-ZÀ-ỸĐ][^\n]{2,})$")  # mục có nội dung ngay trên dòng đánh số
 TABLE_TITLE = re.compile(r"^(?:Bảng|BẢNG)\s+([A-ZĐ]?\.?\d+[\w.]*)\s*[-–—:.]?\s*(.*)$")
 SENTENCE_END = (".", ";", ":", "!", "?")
 
@@ -69,6 +75,17 @@ def _join_wrapped(lines: list[Line]) -> list[Line]:
     return out
 
 
+def _notes(lines: list[Line]) -> list[Line]:
+    """Ghép mỗi chú thích cuối trang thành một dòng."""
+    out: list[Line] = []
+    for ln in lines:
+        if out and out[-1].page == ln.page and not NOTE.match(ln.text):
+            out[-1] = Line(f"{out[-1].text} {ln.text}", ln.page, True)
+        else:
+            out.append(ln)
+    return out
+
+
 def detect_metadata(raw: RawDocument, overrides: dict | None) -> tuple[str, str | None, str | None]:
     overrides = overrides or {}
     head = " ".join(e.text for e in raw.elements[:25] if isinstance(e, Line))
@@ -85,7 +102,7 @@ def detect_metadata(raw: RawDocument, overrides: dict | None) -> tuple[str, str 
     title = overrides.get("title")
     if title is None:
         for e in raw.elements[:25]:
-            if isinstance(e, Line) and len(e.text) > 12 and sum(c.isupper() for c in e.text) / max(
+            if isinstance(e, Line) and len(e.text) > 12 and not LETTERHEAD.match(e.text) and sum(c.isupper() for c in e.text) / max(
                     sum(c.isalpha() for c in e.text), 1) > 0.6 and not extract_refs(e.text):
                 title = e.text
                 break
@@ -97,7 +114,10 @@ def parse(raw: RawDocument, overrides: dict | None = None, *, max_chars: int = 2
     # Gom dòng liên tiếp rồi nối dòng gãy; giữ nguyên thứ tự với bảng.
     elements: list = []
     buffer: list[Line] = []
+    notes = _notes([e for e in raw.elements if isinstance(e, Line) and e.note])
     for e in raw.elements:
+        if isinstance(e, Line) and e.note:
+            continue
         if isinstance(e, Line):
             buffer.append(e)
         else:
@@ -118,6 +138,8 @@ def parse(raw: RawDocument, overrides: dict | None = None, *, max_chars: int = 2
         offset += len(text) + 1
         return start
 
+    attached = _attached_number(elements)
+    clause = 0  # khoản gần nhất của điều đang đọc
     state = {"chuong": None, "muc": None, "dieu": None, "phuluc": None}
     section_stack: list[tuple[tuple[int, ...], str]] = []
     last_child: dict[tuple[int, ...], int] = {}
@@ -155,7 +177,16 @@ def parse(raw: RawDocument, overrides: dict | None = None, *, max_chars: int = 2
                 add_line(cur, text, page)
             continue
         pending_title = None
-        if m := PHULUC.match(text):
+        if state["dieu"] and ATTACHED.match(text):
+            # Quy chuẩn ban hành kèm thông tư: từ đây đánh số mục 1.1, 2.2.1 và trích theo số hiệu của quy chuẩn.
+            has_articles = False
+            state.update(phuluc=None, chuong=None, muc=None, dieu=None)
+            prefix = attached or prefix
+            section_stack, last_child = [], {}
+            cur = start(_Unit([prefix], "Mở đầu quy chuẩn", (prefix, "")), text, page)
+        elif cur is not None and CONTENTS.search(text):
+            add_line(cur, text, page)
+        elif m := PHULUC.match(text):
             state.update(phuluc=f"Phụ lục {m.group(1)}", chuong=None, muc=None, dieu=None)
             cur = start(_Unit(base_path(), f"Phụ lục {m.group(1)}", tuple(base_path())), text, page)
             section_stack, last_child = [], {}
@@ -166,28 +197,54 @@ def parse(raw: RawDocument, overrides: dict | None = None, *, max_chars: int = 2
             state.update(muc=f"Mục {m.group(1)}", dieu=None)
             cur = start(_Unit(base_path(), state["muc"], tuple(base_path())), text, page)
         elif m := DIEU.match(text):
-            state["dieu"] = f"Điều {m.group(1)}"
-            cur = start(_Unit(base_path() + [state["dieu"]], state["dieu"], tuple(base_path() + [state["dieu"]])), text, page)
-        elif has_articles and state["dieu"] and (m := KHOAN.match(text)):
+            state["dieu"], clause = f"Điều {m.group(1)}", 0
+            repealed = "(được bãi bỏ)" in text  # điều đã bãi bỏ chỉ còn tiêu đề, vẫn phải tra được
+            cur = start(_Unit(base_path() + [state["dieu"]], state["dieu"], tuple(base_path() + [state["dieu"]]),
+                              heading_lines=int(not repealed)), text, page)
+        elif has_articles and state["dieu"] and (m := _clause(text, clause)):
             path = base_path() + [state["dieu"], f"Khoản {m.group(1)}"]
             cur = start(_Unit(path, f"{state['dieu']} Khoản {m.group(1)}", tuple(base_path() + [state["dieu"]]), heading_lines=0),
                         text, page)
+            clause = int(m.group(1))
         elif has_articles and cur is not None and state["dieu"] and (m := DIEM.match(text)):
             add_line(cur, text, page)
-        elif not has_articles and (m := SECTION.match(text)) and _plausible(m.group(1), last_child, section_stack):
+        elif not has_articles and (m := CLAUSE.match(text) or SECTION.match(text)) and _plausible(m.group(1), last_child, section_stack):
             parts = tuple(int(p) for p in m.group(1).split("."))
             while section_stack and len(section_stack[-1][0]) >= len(parts):
                 section_stack.pop()
             section_stack.append((parts, f"Mục {m.group(1)}"))
             last_child[parts[:-1]] = parts[-1]
-            path = [prefix] + [f"{s[1]}" for s in section_stack[:-1]] + [f"Mục {m.group(1)} {m.group(2)}".strip()]
-            cur = start(_Unit(path, f"Mục {m.group(1)}", tuple(path[:-1])), text, page)
+            heading = len(m.group(2)) <= 150 and not m.group(2).endswith(SENTENCE_END)
+            path = [prefix] + [f"{s[1]}" for s in section_stack[:-1]] + [
+                f"Mục {m.group(1)} {m.group(2)}" if heading else f"Mục {m.group(1)}"]
+            cur = start(_Unit(path, f"Mục {m.group(1)}", tuple(path[:-1]), heading_lines=int(heading)), text, page)
         elif cur is not None:
             add_line(cur, text, page)
         else:
             cur = start(_Unit([prefix], "Mở đầu", (prefix,)), text, page)
 
+    for note in notes:
+        m = NOTE.match(note.text)
+        label = f"Chú thích {m.group(1)}" if m else "Chú thích"
+        start(_Unit([prefix, label], label, (prefix, label), heading_lines=0), note.text, note.page)
+
     return ParsedDocument(doc_type, number, title, "\n".join(full), _finalize(units, max_chars, min_chars))
+
+
+def _clause(text: str, previous: int) -> re.Match[str] | None:
+    if m := KHOAN.match(text):
+        return m
+    m = KHOAN_NOTE.match(text)
+    return m if m and int(m.group(1)) == previous + 1 else None
+
+
+def _attached_number(elements: list) -> str | None:
+    """Số hiệu quy chuẩn hoặc tiêu chuẩn đầu tiên được nêu đủ năm, dùng khi văn bản ban hành kèm quy chuẩn."""
+    for e in elements:
+        for ref in extract_refs(e.text) if isinstance(e, Line) else ():
+            if ref.doc_type in ("QCVN", "TCVN") and not ref.ambiguous:
+                return ref.key
+    return None
 
 
 def _plausible(num: str, last_child: dict, stack: list) -> bool:

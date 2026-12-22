@@ -39,3 +39,20 @@ nội bộ. Kiểm lại hash nguyên byte và hash JSONL sau khi chuẩn hóa, 
 
 Lô này chưa OCR, chưa duyệt hiệu lực, chưa đưa vào chỉ mục và không thay đổi
 quy tắc hay ngưỡng. Bàn giao S1-10 để xử lý các bước pháp lý và lập chỉ mục.
+
+## Nạp vào kho (S1-10, 23/12/2026)
+
+`bash nap-phap-ly.sh` (bản chạy thử) hoặc `python -m app.ingest.official` tải ba tệp có lớp chữ, kiểm SHA-256, tách đoạn, lập chỉ mục và đo truy xuất. Chỉ mục chỉ hoạt động khi quản trị viên đồng ý. Danh sách nguồn, bảng hiệu lực và bộ câu hỏi nằm ở `data/phap-ly`.
+
+| | Kết quả ngày 23/12 |
+|---|---|
+| Văn bản | 35/2024/QH15, 49/VBHN-VPQH, 57/2024/TT-BGTVT (kèm QCVN 117:2024/BGTVT) |
+| Số đoạn | 877 |
+| `hit@5` | 0,65 (13/20 câu) |
+| MRR | 0,50 |
+| Bộ nhúng | `fake-hash-256`, so theo từ. Chưa thử bge-m3 |
+
+- Câu hỏi được soạn trước khi đo và không sửa theo kết quả. Người soạn cũng là người viết bộ tách, nên cần người khác duyệt lại.
+- Ba bản quét chưa nạp: 135/2025/QH15, 146/2026/VBHN-LQ-VPQH và 15/2023/TT-BXD. Trong bảng hiệu lực, ngày của các bản này được đọc trên ảnh trang.
+- Trang 66 của 49/VBHN-VPQH (Điều 86, chuyển tiếp) có lớp chữ hỏng nên bị bỏ. Điều 86 vẫn tra được ở bản gốc 35/2024/QH15.
+- Bảng hiệu lực chỉ ghi điều nêu trong chính các văn bản này. Chưa rà văn bản sửa đổi ban hành sau đó.
