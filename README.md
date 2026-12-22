@@ -165,12 +165,26 @@ uv run ruff check backend
 | `DRAWING_DEM_PATH` | — | GeoTIFF độ cao cho tab Duyệt bản vẽ (mẫu: `samples/drawing/dem_demo.tif`) |
 | `VITE_CESIUM_ION_TOKEN` | — | (frontend, tuỳ chọn) ảnh vệ tinh/địa hình Cesium ion; không có thì dùng bản đồ OSM |
 
-### Duyệt bản vẽ (tuyến cao tốc)
-Chạy như trên, thêm `export DRAWING_DEM_PATH=samples/drawing/dem_demo.tif`, rồi mở tab **Duyệt bản vẽ**:
-1. Tạo dự án (tên, tỉnh → hệ VN-2000, tốc độ 120/100/80). 2. Chọn `samples/drawing/tuyen_mau.xml` (hoặc `.dxf`, chỉ bình đồ). 3. **Xử lý bản vẽ**.
-4. Panel phải liệt kê vi phạm (lý trình, đo được/yêu cầu, điều khoản). 5. Bấm một dòng: bản đồ bay tới đoạn đó, tô đỏ. 6. Nút **3D/2D** đổi chế độ, xem thân đường `corridor.glb`. 7. **Xuất phiếu** tải `report.xlsx`.
+### Duyệt bản vẽ
+**Chạy nhanh trên máy cá nhân** (cần `uv` và Node 22). Lệnh tự cài thư viện ở lần đầu, in địa chỉ, tài khoản và mật khẩu thử:
 
-Tuyến mẫu có 8 lỗi gài (`samples/drawing/expected_violations.json`). Ngưỡng trong `rules/cao_toc_v1.yaml` **chưa xác minh** (`verified_by: null`): phải dò bản gốc QCVN 117:2024 / TCVN 5729:2012 trước khi dùng thật. E2E tự động: `docs/drawing/e2e/e2e.cjs` (Playwright). Tiến độ: `docs/drawing/STATUS.md`.
+```bash
+bash bat-drawing.sh
+```
+
+Mở tab **Duyệt bản vẽ** rồi đi theo thứ tự:
+1. **Tạo dự án:** tên, khu vực (chọn sẵn hệ VN-2000), loại đường, tốc độ thiết kế.
+2. **Đưa bản vẽ vào:** LandXML, DXF (lớp `TIM_TUYEN`), bình đồ PDF vector, ảnh (dò tay) hoặc tự vẽ. Với PDF, hệ thống đọc nét, bạn đối chiếu, bấm hai điểm trên bản đồ và nhập trắc dọc.
+3. **Kiểm tiêu chuẩn:** danh sách vi phạm theo lý trình; bấm một dòng thì bản đồ bay tới đoạn đó.
+4. **Pháp lý:** tiêu chuẩn và văn bản ghi trong bản vẽ còn hiệu lực không.
+5. **Phương án:** tìm cách giảm vi phạm, so trước và sau, áp dụng thành phiên bản mới hoặc quay lại.
+6. **Đặt cầu** và **Giao cắt:** đặt cầu lên bản đồ, vẽ vật cản rồi kiểm giao nhau.
+7. Trang **Giao thông:** ước tính độ trễ tại một nút trước và sau khi có cầu.
+8. **Tải kết quả:** phiếu Excel, DXF, IFC, GLB.
+
+Thử nhanh bằng `samples/drawing/tuyen_mau.xml` (8 lỗi gài sẵn) hoặc `samples/drawing/binh_do_mau_gia.pdf`.
+
+**Kết quả chỉ để kiểm tra sơ bộ.** Ngưỡng trong `rules/cao_toc_v1.yaml` **chưa xác minh** (`verified_by: null`), chưa có bộ luật cho đường đô thị và cầu. Cái gì làm được và chưa được: [`docs/ke-hoach/TIEN_DO.md`](docs/ke-hoach/TIEN_DO.md). Bài kiểm trên trình duyệt: [`docs/drawing/e2e/README.md`](docs/drawing/e2e/README.md).
 
 ### Triển khai VPS
 `cp deploy/.env.example .env`, điền giá trị, rồi `docker compose up -d --build` (dịch vụ: `db` postgres, `api`, `worker`, `web` nginx). Tạo admin đầu tiên:
