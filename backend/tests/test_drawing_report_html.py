@@ -201,8 +201,9 @@ def test_conclusion_is_honest_for_partial_and_unverified_rules(client: TestClien
     text = _report(client, path).text
     assert "Mới kiểm được một phần, chưa thể kết luận cho cả tuyến." in text
     assert "Kết quả chỉ để minh họa" in text
-    # G-ROW chạy mà không có lớp ranh giới thì không được ghi là không thấy vi phạm.
-    assert "G-ROW Thân đường vượt ranh giới mặt bằng Kiểm chưa đầy đủ" in text
+    # Thiếu dữ liệu thì không được ghi là không thấy vi phạm.
+    assert "G-ROW Thân đường vượt ranh giới mặt bằng Không kiểm được" in text
+    assert "G-CRS" in text and "Kiểm chưa đầy đủ" in text
     assert "Giao cắt với hiện trạng: chưa kiểm trong báo cáo này." in text
     assert "Dự án chưa khai báo cầu." in text
     assert "đạt chuẩn" not in text.lower() and "hợp pháp" not in text.lower()

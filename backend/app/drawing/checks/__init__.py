@@ -275,6 +275,10 @@ def evaluate(
                     RuleOutcome(rule_id=rule.id, status="insufficient_data", reason="Thiếu dữ liệu địa lý.")
                 )
                 continue
+            if rule.id == "G-ROW" and geo_context.row is None:
+                reason = "Chưa có ranh giới mặt bằng. Hãy khoanh vùng hoặc tải lớp ranh giới."
+                outcomes.append(RuleOutcome(rule_id=rule.id, status="insufficient_data", reason=reason))
+                continue
             produce = lambda rule=rule: geo_findings(model, rule, geo_context)
         else:
             check = _CHECKS.get(rule.check)
