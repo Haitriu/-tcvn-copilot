@@ -121,13 +121,25 @@ class CorridorMeshes:
     warnings: set[str]
 
 
-def corridor_meshes(model: RoadModel, dem: HeightSource | None = None, step: float = 5) -> CorridorMeshes:
-    """Như `build_corridor` nhưng trả lưới thay cho GLB và không ghi cảnh báo vào mô hình."""
+def corridor_meshes(
+    model: RoadModel,
+    dem: HeightSource | None = None,
+    step: float = 5,
+    *,
+    no_taluy: tuple[float, float] | None = None,
+) -> CorridorMeshes:
+    """Như `build_corridor` nhưng trả lưới thay cho GLB và không ghi cảnh báo vào mô hình.
+
+    `no_taluy`: đoạn lý trình là cầu hoặc cầu dẫn, không có mái đất hai bên.
+    """
     stations = set(sample_stations(model, step))
     start, end = min(stations), max(stations)
     stations.update(p.sta for p in model.alignment.superelevation if start < p.sta < end)
     for section in model.typical_sections:
         stations.update(s for s in (section.sta_from, section.sta_to) if start < s < end)
+    if no_taluy:
+        # Thêm điểm giữa để mái đất hai đầu đoạn không bị nối liền qua cầu.
+        stations.update(s for s in (*no_taluy, sum(no_taluy) / 2) if start < s < end)
     crs = model.project.crs
     origin = corridor_origin(model)
     offset = np.array((*point_at(model, start), origin[2]))
@@ -180,6 +192,8 @@ def corridor_meshes(model: RoadModel, dem: HeightSource | None = None, step: flo
                 strip = strips.setdefault((side, _GROUPS[element.name]), _Strip())
                 strip.append(index, inner, outer)
                 inner = outer
+            if no_taluy and no_taluy[0] < sta < no_taluy[1]:
+                continue
             toe, lonlat = _taluy(inner, normal, section, crs, dem, warnings)
             strips.setdefault((side, "taluy"), _Strip()).append(index, inner, toe)
             if side == "left":

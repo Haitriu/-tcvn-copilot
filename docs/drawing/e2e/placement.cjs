@@ -75,6 +75,7 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
 
     const started = Date.now();
     await page.getByRole('tab',{name:'Đặt cầu'}).click({timeout:7000});
+    await page.getByText('Đã có tệp mô hình hạ tầng (JSON)',{exact:true}).click();
     await page.getByLabel('Mô hình hạ tầng JSON').setInputFiles(path.resolve(__dirname,'../../../samples/drawing/cau_mau_s204.json'));
     await page.getByLabel('Cầu cần hiển thị').selectOption('C1');
     await page.getByLabel('Phương pháp đặt').selectOption('snap');

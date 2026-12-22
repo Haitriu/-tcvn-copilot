@@ -3,7 +3,10 @@ import { createProject, processProject, uploadFile, sendArea, sendSketch, saveDr
 import { RuleCoverage, RuleModeSelect } from "./RuleCoverage";
 import { RecentProjects } from "./RecentProjects";
 import { MapViewer } from "./MapViewer";
-import { PlacementPanel, type BridgeFile, type Pair, type Picker } from "./PlacementPanel";
+import { PlacementPanel, type Pair, type Picker } from "./PlacementPanel";
+import { BridgeForm } from "./BridgeForm";
+import type { BridgeFile } from "./bridge";
+import { parseProfile, ProfileTable, profileError, routeLength, type ProfileRow } from "./ProfileTable";
 import { ClearancePanel, type ClearanceFinding, type Obstacle } from "./ClearancePanel";
 import { ReviewSummary } from "./ReviewSummary";
 import { LegalPanel } from "./LegalPanel";
@@ -64,6 +67,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
   const [trace,setTrace]=useState<XY[]>([]);
   const [tool,setTool]=useState<"pan"|"boundary"|"route">("pan");
   const [dims,setDims]=useState({lanes:"2",lane_width:"3.5",z_start:"",z_end:""});
+  const [profile,setProfile]=useState<ProfileRow[]>([]);
   const [confirmed,setConfirmed]=useState(false);
   const route=mode==="image"&&trace.length>=2&&anchors.length===2?locate(trace,anchors[0],anchors[1]):anchors;
   function pick(point:XY){
@@ -74,7 +78,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
   }
   function switchMode(next:typeof mode){
     if(mode!==next)setFilename("");if(next!=="pdf")setPdfFile(undefined);
-    setMode(next);setAnchors([]);setTrace([]);setConfirmed(false);setTool(next==="file"?"pan":"route");setError("");
+    setMode(next);setAnchors([]);setTrace([]);setProfile([]);setConfirmed(false);setTool(next==="file"?"pan":"route");setError("");
   }
   const controller = useRef<AbortController>();
   useEffect(() => () => controller.current?.abort(), []);
@@ -119,7 +123,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
         setFilename(info.filename);
       }else if(prepare && mode!=="file"){
         const info=await sendSketch(id,{source:mode,points:route,lanes:Number(dims.lanes),lane_width:Number(dims.lane_width),
-          z_start:Number(dims.z_start),z_end:Number(dims.z_end),confirmed});
+          z_start:Number(dims.z_start),z_end:Number(dims.z_end),profile:parseProfile(profile),confirmed});
         setFilename(info.filename);
       }
       if(prepare && area.length>=3)await sendArea(id,area);
@@ -253,13 +257,14 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
               <input type="number" step={i===0?1:0.01} value={dims[key]} onChange={e=>{setDims({...dims,[key]:e.target.value});setConfirmed(false);}}/>
             </label>)}
         </div>
-        <p className="msg warning">Mô hình sơ bộ, trắc dọc nối thẳng hai cao độ, mặt đường phẳng. Chưa thiết kế cong, lề hoặc kết cấu cầu.</p>
+        <ProfileTable points={route} zStart={dims.z_start} zEnd={dims.z_end} rows={profile} onChange={rows=>{setProfile(rows);setConfirmed(false);}}/>
+        <p className="msg warning">Mô hình sơ bộ, trắc dọc {profile.length?"theo các đỉnh bạn nhập":"nối thẳng hai cao độ"}, mặt đường phẳng. Chưa thiết kế cong nằm, lề. Cầu khai báo sau khi dựng tuyến, ở thẻ “Đặt cầu”.</p>
         <label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Tôi đã kiểm tra vị trí, nét tuyến và thông số.</label>
         </>}
         {area.length>0&&area.length<3&&<p>Chọn thêm điểm để khép vùng hoặc xóa vùng.</p>}
         <RuleModeSelect value={ruleMode} onChange={setRuleMode}/>
         <button className="p" data-testid="drawing-process" disabled={!!busy||(area.length>0&&area.length<3)||
-          (mode==="file"?!filename:mode==="pdf"?!pdf?.body||!confirmed:(!confirmed||route.length<2||Object.values(dims).some(v=>!v.trim())||
+          (mode==="file"?!filename:mode==="pdf"?!pdf?.body||!confirmed:(!confirmed||route.length<2||Object.values(dims).some(v=>!v.trim())||(profile.length>0&&!!profileError(profile,routeLength(route)))||
           (mode==="image"&&(trace.length<2||anchors.length!==2))))} onClick={()=>void process()}>{mode==="file"?"Xử lý bản vẽ":"Dựng 2D, 3D và rà soát"}</button>
       </fieldset>}
     </div>}
@@ -304,6 +309,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
             onPreview={setPreview} onChanged={reload}/>
         </div>
         <div role="tabpanel" id="panel-place" aria-labelledby="tab-place" hidden={tab!=="place"}>
+          <BridgeForm key={"bridge-"+id} id={id} drawing={result.drawing} bridge={bridge} onBridge={setBridge}/>
           <PlacementPanel key={id} id={id} active={tab==="place"} onPicker={onPicker} onBridge={setBridge} onAnchor={setAnchor} />
         </div>
         <div role="tabpanel" id="panel-clearance" aria-labelledby="tab-clearance" hidden={tab!=="clearance"}>

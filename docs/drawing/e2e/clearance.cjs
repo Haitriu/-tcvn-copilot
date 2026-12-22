@@ -34,6 +34,7 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     const fixture = path.resolve(__dirname,'../../../samples/drawing/s2-05-ngatu-so/bridge.infra.json');
     const tab = name => page.getByRole('tab',{name}).click();
     await tab('Đặt cầu');
+    await page.getByText('Đã có tệp mô hình hạ tầng (JSON)',{exact:true}).click();
     await page.getByLabel('Mô hình hạ tầng JSON').setInputFiles(fixture);
     const panel = page.locator('.clearance-panel');
     await page.getByLabel('Cầu cần hiển thị').selectOption('HN01-DEMO-BRIDGE');

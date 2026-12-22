@@ -128,6 +128,8 @@ def test_drawing_openapi_describes_stub_endpoints() -> None:
         f"{_ROOT}/{{id}}/sketch",
         f"{_ROOT}/{{id}}/infra",
         f"{_ROOT}/{{id}}/infra/placement",
+        f"{_ROOT}/{{id}}/infra/bridge",
+        f"{_ROOT}/{{id}}/infra/road.glb",
         f"{_ROOT}/{{id}}/infra.ifc",
         f"{_ROOT}/{{id}}/structures/{{structure_id}}/bridge.glb",
         f"{_ROOT}/{{id}}/plan.dxf",
