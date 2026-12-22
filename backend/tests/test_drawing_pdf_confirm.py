@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import threading
 from collections.abc import Iterator
 from math import atan2, cos, degrees, dist, radians, sin
 from pathlib import Path
@@ -14,6 +15,7 @@ from app.drawing import pipeline
 from app.drawing.geo import from_wgs84, to_wgs84
 from app.drawing.geometry import point_at
 from app.drawing.models import Arc, Line, Project
+from app.drawing.parsers import pdf
 from app.drawing.parsers.pdf import read_pdf_plan
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
@@ -315,3 +317,22 @@ def test_kink_that_still_follows_the_drawing_is_reported(client: TestClient, pro
     response = _send(client, project_id, data, _body(data, profile=profile, scale=SCALE))
     assert response.status_code == 201, response.text
     assert any("1 điểm gãy góc" in w and "60.0°" in w for w in response.json()["warnings"])
+
+
+def test_too_many_reads_at_once_say_busy_and_free_their_slot(
+    client: TestClient, project_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = _body(make_plan_pdf())
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(pdf, "_READ_SLOTS", slots)
+    monkeypatch.setattr(pdf, "_READ_SECONDS", 0.05)
+    url = f"/drawing/projects/{project_id}/pdf-plan"
+    files = {"file": ("a.pdf", b"%PDF-1.4 hong", "application/pdf")}
+    with slots:
+        for path, form in ((url, None), (url + "/confirm", {"confirmation": json.dumps(body)})):
+            busy = client.post(path, files=files, data=form)
+            assert busy.status_code == 503 and "thử lại" in busy.json()["detail"], busy.text
+    # Tệp hỏng cũng phải trả lại chỗ, nếu không lần sau sẽ báo bận mãi.
+    monkeypatch.setattr(pdf, "_READ_SECONDS", 10)
+    for _ in range(2):
+        assert client.post(url, files=files).status_code == 422

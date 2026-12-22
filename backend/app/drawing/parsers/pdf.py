@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import unicodedata
 from collections import defaultdict
 from collections.abc import Callable
@@ -48,6 +49,7 @@ _MAX_CANDIDATES = 5
 _MAX_CHAIN_ITEMS = 5_000  # giới hạn thời gian khớp tham lam O(n²) trên một chuỗi
 _READ_SECONDS = 10  # hạn đọc một tệp, tính cả khởi động tiến trình con
 _READ_MEMORY = 450 * 1024**2  # byte dữ liệu của tiến trình con, chưa kể chính tệp PDF
+_READ_SLOTS = threading.BoundedSemaphore(2)  # số tệp đọc cùng lúc trong một tiến trình máy chủ
 _TOO_HEAVY = (
     f"PDF quá nặng để đọc (quá {_READ_SECONDS} giây hoặc quá {_READ_MEMORY // 1024**2} MB bộ nhớ). "
     "Hãy chọn đúng trang bình đồ, hoặc xuất riêng lớp tim tuyến ra PDF rồi tải lại."
@@ -68,6 +70,10 @@ type Selection = Literal["layer", "style", "longest"]
 
 class PdfPlanError(ValueError):
     """PDF không đọc được hoặc tham số không hợp lệ."""
+
+
+class PdfBusyError(PdfPlanError):
+    """Máy chủ đang đọc đủ số tệp cho phép; tệp gửi lên không có lỗi."""
 
 
 class PdfLabel(BaseModel):
@@ -661,7 +667,13 @@ def read_pdf_plan(
         radius_tolerance_pct,
         bezier_samples,
     )
-    return _run_child(data, options)
+    # Chờ tối đa bằng hạn đọc một tệp, rồi báo bận thay vì giữ yêu cầu mãi.
+    if not _READ_SLOTS.acquire(timeout=_READ_SECONDS):
+        raise PdfBusyError("Máy chủ đang đọc nhiều tệp PDF khác. Hãy thử lại sau ít giây.")
+    try:
+        return _run_child(data, options)
+    finally:
+        _READ_SLOTS.release()
 
 
 def _run_child(data: bytes, options: _Options) -> PdfPlanResult:
