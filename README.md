@@ -176,7 +176,7 @@ bash bat-drawing.sh
 
 Với bản vẽ của bạn, đi theo thứ tự:
 1. **Tạo dự án:** tên, khu vực (chọn sẵn hệ VN-2000), loại đường, tốc độ thiết kế.
-2. **Đưa bản vẽ vào:** LandXML, DXF (lớp `TIM_TUYEN`, hoặc người dùng chọn nét trên lớp khác), bình đồ PDF vector, ảnh (dò tay) hoặc tự vẽ. Với PDF, hệ thống đọc nét, bạn đối chiếu, bấm hai điểm trên bản đồ và nhập trắc dọc.
+2. **Đưa bản vẽ vào:** LandXML, DXF (lớp `TIM_TUYEN`, hoặc người dùng chọn nét trên lớp khác), IFC 4.3 có tim tuyến (`IfcAlignment`), bình đồ PDF vector, ảnh (dò tay) hoặc tự vẽ. Với PDF, hệ thống đọc nét, bạn đối chiếu, bấm hai điểm trên bản đồ và nhập trắc dọc.
 3. **Kiểm tiêu chuẩn:** danh sách vi phạm theo lý trình; bấm một dòng thì bản đồ bay tới đoạn đó.
 4. **Pháp lý:** tiêu chuẩn và văn bản ghi trong bản vẽ còn hiệu lực không.
 5. **Phương án:** tìm cách giảm vi phạm, so trước và sau, áp dụng thành phiên bản mới hoặc quay lại.

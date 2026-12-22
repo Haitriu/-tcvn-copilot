@@ -90,7 +90,7 @@ export function Results({ data, form, origin, stale }: { data: Estimate; form: F
           <td>{r.name}{r.bridge && <span className="badge info">lên cầu</span>}</td>
           <td className="traffic-num">{fmt(r.a.flow, 0)}{Math.round(r.a.flow) !== Math.round(r.b.flow) && ` → ${fmt(r.b.flow, 0)}`}</td>
           <Pair a={r.a.vc} b={r.b.vc} digits={2} /><Pair a={r.a.delay} b={r.b.delay} digits={1} /></tr>)}</tbody></table>
-      <p className="muted">▲ là xấu hơn hiện trạng. Trễ trên cầu là phần tăng so với chạy tự do theo BPR.</p>
+      <p className="muted">▲ là xấu hơn hiện trạng. Trễ tại nút theo HCM 2000 với thời đoạn T = {data.demand.analysis_period_h.toLocaleString("vi-VN")} giờ. Trễ trên cầu là phần tăng so với chạy tự do theo BPR.</p>
 
       <h3>Đoạn đường</h3>
       <table className="traffic-result"><thead><tr><th>Đoạn</th><th className="traffic-num">Năng lực (xe/giờ)</th><th className="traffic-num">v/c trước</th><th className="traffic-num">v/c sau</th><th className="traffic-num">Giây trước</th><th className="traffic-num">Giây sau</th></tr></thead>
@@ -109,7 +109,7 @@ export function Results({ data, form, origin, stale }: { data: Estimate; form: F
         {signalRow("Chu kỳ", (s) => <><strong data-testid="traffic-cycle">{fmt(s.junctions[0].cycle_s, 1)} giây</strong> <span className="muted">{METHOD[s.junctions[0].cycle_method] ?? s.junctions[0].cycle_method}</span></>)}
         {signalRow("Trễ trung bình tại nút", (s) => `${fmt(s.junctions[0].average_delay_s, 1)} giây/xe`)}
         {signalRow("Tổng thời gian tổn thất", (s) => `${fmt(s.junctions[0].lost_time_s, 1)} giây`)}
-        {signalRow("Tổng tỷ số tới hạn Y", (s) => fmt(s.junctions[0].sum_critical_y, 3))}
+        {signalRow("Tổng tỷ số lưu lượng Y", (s) => fmt(s.junctions[0].sum_critical_y, 3))}
         {signalRow("Xanh hữu hiệu từng pha", (s) => <ul>{s.junctions[0].phases.map((p) => <li key={p.id}><strong>{p.id}: {fmt(p.green_s, 1)} giây</strong> <span className="muted">{p.connections.map((c) => humanize(c, form)).join("; ")}</span></li>)}</ul>)}
       </tbody></table>
       {project.modifications.length > 0 && <><h3>Thay đổi do công trình</h3>{list(project.modifications)}</>}

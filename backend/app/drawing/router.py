@@ -23,6 +23,7 @@ from app.drawing.geo import SAMPLE_DIR, KmPost, grid_convergence
 from app.drawing.legal_router import project_legal
 from app.drawing.models import Conclusion, LineString, Project, RoadModel, RuleMode, RuleOutcome, Violation
 from app.drawing.parsers.dxf import DEFAULT_LAYER, DxfPlan, parse_dxf, read_dxf_plan
+from app.drawing.parsers.ifc import parse_ifc, read_ifc_plan
 from app.drawing.report import build_report_xlsx
 from app.drawing.sketch import Sketch, build_sketch, plan_dxf
 from app.jobs.queue import enqueue
@@ -182,6 +183,19 @@ def read_dxf_plan_upload(id: str, file: _UPLOAD, settings: _SETTINGS) -> DxfPlan
         raise HTTPException(422, str(exc)) from exc
 
 
+@router.post("/projects/{id}/ifc-plan", dependencies=_WRITE)
+def read_ifc_plan_upload(id: str, file: _UPLOAD, settings: _SETTINGS) -> DxfPlan:
+    """Liệt kê các tim tuyến trong IFC 4.3 để người dùng chọn khi có nhiều tuyến. Không lưu tệp."""
+    info = _upload_result(id, file, settings, _DRAWING_FORMATS)
+    store = _store(settings, id)
+    if info.format != "ifc":
+        raise HTTPException(422, "Tệp không phải IFC.")
+    try:
+        return read_ifc_plan(file.file.read(), pipeline.project_for(store, id))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @router.post("/projects/{id}/files", dependencies=_WRITE)
 def upload_drawing(
     id: str,
@@ -189,22 +203,26 @@ def upload_drawing(
     settings: _SETTINGS,
     db: Annotated[Session, Depends(get_db)],
     layer: Annotated[str | None, Query(max_length=255, description="Lớp DXF chứa tim tuyến")] = None,
-    part: Annotated[int | None, Query(ge=1, description="Thứ tự nét liền trên lớp, theo dxf-plan")] = None,
+    part: Annotated[int | None, Query(ge=1, description="Thứ tự nét theo dxf-plan, hoặc tuyến theo ifc-plan")] = None,
 ) -> UploadResult:
     info = _upload_result(id, file, settings, _DRAWING_FORMATS)
     store = _store(settings, id)
-    if info.format not in {"landxml", "dxf"}:
-        raise HTTPException(422, "Hiện chỉ hỗ trợ kiểm tra LandXML và DXF.")
+    if info.format not in {"landxml", "dxf", "ifc"}:
+        raise HTTPException(422, "Hiện chỉ hỗ trợ kiểm tra LandXML, DXF và IFC 4.3.")
     data = file.file.read()
     info.warnings = ["Bộ luật có ngưỡng chưa xác minh."]
-    if info.format == "dxf":
+    if info.format != "landxml":
+        project = pipeline.project_for(store, id)
         try:
-            model = parse_dxf(data, pipeline.project_for(store, id), layer=layer or DEFAULT_LAYER, part=part)
+            if info.format == "ifc":
+                model = parse_ifc(data, project, part=part)
+            else:
+                model = parse_dxf(data, project, layer=layer or DEFAULT_LAYER, part=part)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         info.warnings.extend(model.source.warnings)
     name = PurePath(info.filename).name
-    chosen = {"layer": layer, "part": part} if info.format == "dxf" else {}
+    chosen = {"dxf": {"layer": layer, "part": part}, "ifc": {"part": part}}.get(info.format, {})
     record_upload(db, store, id, pipeline.upload(store, id, name, data, **chosen), name, data)
     return info
 

@@ -1,15 +1,19 @@
 from io import BytesIO, StringIO
-from math import dist, pi
+from math import cos, dist, pi, radians, sin, tan
+from time import perf_counter
 
 import ezdxf
 import pytest
 from app.api.main import create_app
 from app.core.config import Settings
+from app.drawing.checks import evaluate
 from app.drawing.geo import from_wgs84
 from app.drawing.geometry import point_at
 from app.drawing.models import Arc, Line, Spiral
-from app.drawing.parsers.dxf import parse_dxf, read_dxf_plan
+from app.drawing.parsers.dxf import _groups, _Segment, parse_dxf, read_dxf_plan
+from app.drawing.rules import load_rules
 from app.drawing.samples import DEFAULT_DIR, build_model
+from ezdxf.math import Vec2
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
@@ -209,3 +213,132 @@ def test_choose_layer_through_api(settings: Settings, db: Session) -> None:
         assert any("C-ROAD-CNTR" in w for w in client.get(url + "/model").json()["model"]["source"]["warnings"])
         assert client.post(url + "/dxf-plan", files={"file": ("a.xml", b"<a/>")}).status_code == 422
         assert client.post(url + "/dxf-plan", files={"file": ("a.dxf", b"?")}).status_code == 422
+
+
+_ORIGIN = (587000.0, 2322000.0)
+
+
+def _kinked(skew: float, turn: int = 1, scale: float = 1, swap: bool = False) -> tuple[bytes, list]:
+    """Thẳng 100 m, cung R=200 góc 45°, thẳng 80 m; đoạn đầu lệch `skew` độ so với tiếp tuyến của cung."""
+    a, s = radians(45), radians(skew)
+    x, y = _ORIGIN
+    end = (x + 200 * sin(a), y + turn * 200 * (1 - cos(a)))
+    points = [
+        (x - 100 * cos(s), y - 100 * sin(s), 0),
+        (x, y, turn * tan(a / 4)),
+        (*end, 0),
+        (end[0] + 80 * cos(a), end[1] + turn * 80 * sin(a), 0),
+    ]
+    drawn = [(100 + r * 200 * a, (x + 200 * sin(r * a), y + turn * 200 * (1 - cos(r * a)))) for r in (0, 0.5, 1)]
+    points = [(v * scale, u * scale, b) if swap else (u * scale, v * scale, b) for u, v, b in points]
+    return _dxf(lambda m: m.add_lwpolyline(points, format="xyb", dxfattribs={"layer": "TIM_TUYEN"})), drawn
+
+
+@pytest.mark.parametrize("turn", [1, -1])
+@pytest.mark.parametrize("skew", [0, 0.02, 1, 5, 20, -20])
+def test_arc_not_tangent_to_line_stays_on_drawing(skew: float, turn: int) -> None:
+    data, drawn = _kinked(skew, turn)
+    model = parse_dxf(data, build_model().project)
+    for sta, point in drawn:
+        for at in (sta - 1e-6, sta, sta + 1e-6):
+            assert dist(point_at(model, at), point) < 0.01
+    kinks = [w for w in model.source.warnings if "gãy góc" in w]
+    if abs(skew) < 0.1:
+        assert not kinks
+    else:
+        assert len(kinks) == 1 and f"{abs(skew):.2f}° tại lý trình 100.00 m" in kinks[0]
+    # Tuyến tiếp tuyến không được thêm yếu tố nào.
+    assert len(model.alignment.horizontal) == (3 if skew == 0 else 4)
+
+
+def test_second_arc_with_kink_stays_on_drawing() -> None:
+    data = _dxf(
+        lambda m: m.add_lwpolyline(
+            [(0, 0, 1), (100, 0, 0.5), (200, 0, 0), (300, 50, 0)], format="xyb", dxfattribs={"layer": "TIM_TUYEN"}
+        )
+    )
+    model = parse_dxf(data)
+    for part, end in zip([p for p in model.alignment.horizontal if p.length], [(100, 0), (200, 0), (300, 50)]):
+        assert point_at(model, part.sta_start + part.length - 1e-6) == pytest.approx(end, abs=0.01)
+    assert any("2 điểm gãy góc" in w for w in model.source.warnings)
+
+
+def test_short_tangent_between_kinked_arcs_is_still_a_finding() -> None:
+    vertices = [(0, 0, 0), (100, 0, 0.2), (200, 0, 0), (230, 0, 0.2), (330, 0, 0), (400, 0, 0)]
+    model = parse_dxf(
+        _dxf(lambda m: m.add_lwpolyline(vertices, format="xyb", dxfattribs={"layer": "TIM_TUYEN"}))
+    )
+    assert any(isinstance(e, Line) and not e.length for e in model.alignment.horizontal)
+    rules = [r for r in load_rules(allow_unverified=True) if r.id == "H-TANGENT"]
+    found = evaluate(model, rules).violations
+    # Chỉ đoạn thẳng 30 m thật, không báo đoạn 0 m đặt lại hướng.
+    assert [(v.sta_from, v.sta_to) for v in found] == [pytest.approx((202.65, 232.65), abs=0.01)]
+
+
+@pytest.mark.parametrize("with_arc", [True, False])
+def test_short_chords_that_are_not_a_spiral_stay_on_drawing(with_arc: bool) -> None:
+    # Dây cung 2 m đổi hướng đều 0,04 rad: là cung tròn chia nhỏ, không phải đường cong chuyển tiếp.
+    points, angle = [(0.0, 0.0), (100.0, 0.0)], 0.0
+    for _ in range(20):
+        angle += 0.04
+        points.append((points[-1][0] + 2 * cos(angle), points[-1][1] + 2 * sin(angle)))
+    end = (points[-1][0] + 50 * cos(angle), points[-1][1] + 50 * sin(angle))
+    vertices = [(*p, 0) for p in points] + [(*end, 0)]
+    if with_arc:
+        vertices[-2] = (*points[-1], 0.2)
+    model = parse_dxf(
+        _dxf(lambda m: m.add_lwpolyline(vertices, format="xyb", dxfattribs={"layer": "TIM_TUYEN"}))
+    )
+    for n in range(20):
+        assert dist(point_at(model, 100 + 2 * n), points[n + 1]) < 0.05
+    last = model.alignment.horizontal[-1]
+    assert dist(point_at(model, last.sta_start + last.length), end) < 0.05
+    assert any("giữ nguyên 20 dây cung" in w for w in model.source.warnings)
+
+
+def test_coordinates_outside_project_zone_are_reported() -> None:
+    project = build_model().project
+
+    def found(**kind) -> list[str]:
+        data, _ = _kinked(0, **kind)
+        plan = [w for w in read_dxf_plan(data, project).warnings if "vùng hợp lý" in w]
+        assert plan == [w for w in parse_dxf(data, project).source.warnings if "vùng hợp lý" in w]
+        return plan
+
+    assert found() == []
+    (warning,) = found(scale=1000)
+    assert "milimét" in warning and project.crs in warning
+    (warning,) = found(swap=True)
+    assert "đổi chỗ X và Y" in warning
+    (warning,) = found(scale=0.001)
+    assert "kiểm tra đơn vị" in warning
+
+
+@pytest.mark.parametrize("kind", ["dup", "cloud", "layers"])
+def test_dense_drawing_is_read_in_linear_time(kind: str) -> None:
+    project = build_model().project
+    x, y = _ORIGIN
+
+    def build(msp) -> None:
+        for i in range(6000):
+            a = (x + i % 80 * 1e-4, y + i // 80 * 1e-4) if kind == "cloud" else (x, y + i * (kind == "layers"))
+            msp.add_line(a, (x + 5, y + i), dxfattribs={"layer": f"L{i}" if kind == "layers" else "A"})
+
+    data = _dxf(build)
+    start = perf_counter()
+    plan = read_dxf_plan(data, project)
+    assert perf_counter() - start < 5
+    assert len(plan.candidates) == (20 if kind == "layers" else 0)
+
+
+def test_points_join_across_grid_cells_within_tolerance() -> None:
+    # Khe hở 9 mm nối, 11 mm không nối, ở mọi vị trí so với ô lưới.
+    for shift in range(12):
+        for gap, count in ((0.009, 1), (0.011, 2)):
+            groups = _groups(
+                [
+                    _Segment(Vec2(-5, 0), Vec2(shift / 1000, 0), 5),
+                    _Segment(Vec2(shift / 1000 + gap * 0.6, gap * 0.8), Vec2(9, 0), 9),
+                ]
+            )
+            assert len(groups) == count

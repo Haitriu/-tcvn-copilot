@@ -15,11 +15,22 @@ from lxml import etree
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.drawing.parsers.step import StepFile, Typed
 from app.validity.refs import RefMention, extract_refs
 from app.validity.service import Severity, Status, resolve
 
 MAX_PLACES = 5
 MAX_BLOCK_DEPTH = 10
+_IFC_TEXT = (
+    "IFCPROJECT",
+    "IFCPROPERTYSINGLEVALUE",
+    "IFCDOCUMENTINFORMATION",
+    "IFCDOCUMENTREFERENCE",
+    "IFCCLASSIFICATION",
+    "IFCCLASSIFICATIONREFERENCE",
+    "IFCTEXTLITERAL",
+    "IFCTEXTLITERALWITHEXTENT",
+)
 
 type TextItem = tuple[str, str]  # (nội dung, vị trí để người đọc tìm lại)
 type LegalConclusion = Literal["no_basis", "needs_review", "issues"]
@@ -96,7 +107,18 @@ def pdf_text(data: bytes) -> Iterator[TextItem]:
             yield page.get_text(), f"trang {number}"
 
 
-READERS = {".dxf": dxf_text, ".xml": xml_text, ".pdf": pdf_text}
+def ifc_text(data: bytes) -> Iterator[TextItem]:
+    """Chỉ đọc nơi hồ sơ IFC ghi chữ có nghĩa, bỏ qua tên và mã của hàng trăm nghìn đối tượng hình khối."""
+    step = StepFile(data)
+    for name in _IFC_TEXT:
+        for number in step.ids.get(name, ()):
+            for value in step.args(number):
+                value = value.value if isinstance(value, Typed) else value
+                if isinstance(value, str) and value.strip():
+                    yield value, f"{name} #{number}"
+
+
+READERS = {".dxf": dxf_text, ".xml": xml_text, ".pdf": pdf_text, ".ifc": ifc_text}
 
 
 def _reference(db: Session, mention: RefMention, places: list[str], at: date) -> Reference:

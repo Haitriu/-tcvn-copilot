@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createProject, processProject, uploadFile, readDxf, sendArea, sendSketch, saveDrawing, openReport, loadProject, type DxfCandidate, type DxfPlan, type Position, type RecentProject, type RuleMode } from "./api";
+import { createProject, processProject, uploadFile, readPlan, sendArea, sendSketch, saveDrawing, openReport, loadProject, type DxfCandidate, type DxfPlan, type Position, type RecentProject, type RuleMode } from "./api";
 import { RuleCoverage, RuleModeSelect } from "./RuleCoverage";
 import { RecentProjects } from "./RecentProjects";
 import { MapViewer } from "./MapViewer";
@@ -108,15 +108,15 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
     if (!file || busy) return;
     setFilename("");
     if (/\.pdf$/i.test(file.name)) { switchMode("pdf"); setPdfFile(file); return; }
-    if (!/\.(xml|dxf)$/i.test(file.name)) {
-      setError("Hãy chọn tệp .xml, .dxf hoặc bình đồ .pdf.");
+    if (!/\.(xml|dxf|ifc)$/i.test(file.name)) {
+      setError("Hãy chọn tệp .xml, .dxf, .ifc hoặc bình đồ .pdf.");
       return;
     }
     if (mode === "pdf") switchMode("file");
     setDxf(undefined);
     return run("Đang tải bản vẽ lên…", async () => {
-      if (/\.dxf$/i.test(file.name)) {
-        const plan = await readDxf(id, file);
+      if (/\.(dxf|ifc)$/i.test(file.name)) {
+        const plan = await readPlan(id, file);
         if (!plan.default_layer) {
           setDxf({ file, plan, chosen: null });
           return;
@@ -260,6 +260,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
         <button className="s" disabled={!!busy} onClick={reset}>Dự án mới</button>
       </div>
     </>}
+    {error && <div className="msg bad" role="alert">{error}</div>}
     {!result && <div className="site-work">
       <div>
         {id&&<div className="row tools">
@@ -277,10 +278,10 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
         {mode==="file"?<>
         <label className="drawing-drop" onDragOver={e => e.preventDefault()}
           onDrop={e => { e.preventDefault(); void upload(e.dataTransfer.files[0]); }}>
-          <strong>Kéo thả hoặc chọn tệp .xml, .dxf, .pdf</strong>
-          <input type="file" accept=".xml,.dxf,.pdf" data-testid="drawing-upload" disabled={!!busy}
+          <strong>Kéo thả hoặc chọn tệp .xml, .dxf, .ifc, .pdf</strong>
+          <input type="file" accept=".xml,.dxf,.ifc,.pdf" data-testid="drawing-upload" disabled={!!busy}
             onChange={e => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
-          LandXML, DXF bình đồ hoặc bình đồ PDF.
+          LandXML, DXF bình đồ, IFC 4.3 có tim tuyến hoặc bình đồ PDF.
         </label>
         {dxf&&<DxfPick plan={dxf.plan} file={dxf.file} chosen={dxf.chosen} onChoose={chosen=>setDxf({...dxf,chosen})}
           onUse={()=>void run("Đang tải bản vẽ lên…",()=>send(dxf.file,dxf.chosen!))}/>}
@@ -308,7 +309,6 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
       </fieldset>}
     </div>}
     <div role="status">{busy}</div>
-    {error && <div className="msg bad" role="alert">{error}</div>}
     {!!warnings.length && <div className="msg warning">
       {warnings[0]}
       {warnings.length > 1 && <details><summary>Cảnh báo khác ({warnings.length - 1})</summary>

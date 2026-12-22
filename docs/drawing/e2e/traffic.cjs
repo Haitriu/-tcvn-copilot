@@ -99,6 +99,19 @@ const vi = (v, d) => v.toLocaleString('vi-VN', { minimumFractionDigits: d, maxim
     assert.match(await page.getByTestId('traffic-warnings').innerText(), /Nhánh A → Nhánh B: v\/c = \d+\.\d+ ≥ 1/);
     await page.getByTestId('traffic-overload').getByText('Nhánh A → Nhánh B').waitFor();
 
+    // Công thức hiển thị phải là công thức đang dùng; để trống T thì giả định được nói rõ, không báo lỗi.
+    const notes = page.getByTestId('traffic-notes');
+    assert.match(await notes.innerText(), /HCM 2000/);
+    assert.doesNotMatch(await notes.innerText(), /tất định|độ trễ Webster/);
+    await page.getByText('Trễ tại nút theo HCM 2000 với thời đoạn T = 1 giờ', { exact: false }).waitFor();
+    const period = page.getByLabel('Thời đoạn phân tích');
+    await period.fill('');
+    result = await runEstimate(page);
+    assert.equal(result.status, 200);
+    assert.equal(result.sent.demand.analysis_period_h, undefined);
+    assert.match(await notes.innerText(), /giả định T = 1 giờ/);
+    await period.fill('1');
+
     // Cầu quá dài và hẹp: phải nói rõ là xấu hơn.
     await volume.fill('900');
     await page.getByLabel('Cầu vượt Nhánh A → Nhánh C: năng lực').fill('100');

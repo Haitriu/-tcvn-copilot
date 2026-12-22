@@ -16,10 +16,13 @@ Vẫn kiểm các nhóm vi phạm, lý trình, trình xem 2D/3D và tệp Excel.
 mỗi định dạng có thư mục riêng. CI không tải các ảnh lên.
 
 `traffic.cjs` kiểm trang Giao thông: nạp ví dụ giả, đối chiếu số trên màn hình với phản hồi
-`POST /traffic/estimate`, quá tải, phương án xấu hơn, ô trống, tệp JSON và vai viewer.
+`POST /traffic/estimate`, tên công thức độ trễ và thời đoạn T giả định, quá tải, phương án xấu hơn, ô trống, tệp JSON và vai viewer.
 Chạy riêng với máy chủ đang mở ở cổng khác: đặt `E2E_BASE_URL` (mặc định `http://127.0.0.1:5173`).
 
 `dxf.cjs` tải bản vẽ có tên lớp lạ, chọn tim tuyến trong các nét, rồi chạy kiểm.
+
+`ifc.cjs` tải IFC chỉ có hình khối (bị từ chối), IFC hai tuyến (người dùng chọn) và IFC do dự án xuất (dựng 3D).
+Sinh tệp giả trước: `PYTHONPATH=backend uv run python docs/drawing/e2e/make_ifc_sample.py <thư mục>`, rồi đặt `E2E_IFC` là thư mục đó.
 
 `report.cjs` mở báo cáo kiểm tra sơ bộ của hai dự án mẫu, đối chiếu số phát hiện, thử chèn script và thử khi thẻ mới bị chặn.
 Đặt `E2E_OUT` để giữ bản PDF.
