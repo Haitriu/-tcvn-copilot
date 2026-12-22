@@ -15,7 +15,7 @@ from app.core.config import Settings, get_settings
 from app.core.db import get_db, utcnow
 from app.drawing import pipeline
 from app.drawing.models import Project
-from app.drawing.parsers.pdf import PdfPlanError, PdfPlanResult, draft_infra, read_pdf_plan
+from app.drawing.parsers.pdf import PdfBusyError, PdfPlanError, PdfPlanResult, draft_infra, read_pdf_plan
 from app.drawing.pdf_confirm import PdfConfirmation, PlacedPlan, build_confirmed
 from app.drawing.router import record_upload
 from app.infra.models import InfraModel
@@ -77,6 +77,8 @@ def read_pdf_plan_upload(
             width=width,
             fit_tolerance_pt=fit_tolerance_pt,
         )
+    except PdfBusyError as exc:
+        raise HTTPException(503, str(exc)) from exc
     except PdfPlanError as exc:
         raise HTTPException(422, str(exc)) from exc
     draft = draft_infra(
@@ -141,6 +143,8 @@ def confirm_pdf_plan(
         model, placed, plan, provenance = build_confirmed(
             data, request, project, filename=filename, user=user.username, at=now
         )
+    except PdfBusyError as exc:
+        raise HTTPException(503, str(exc)) from exc
     except (ValueError, ProjError, OverflowError) as exc:
         raise HTTPException(422, f"Không dựng được tuyến. {exc}") from exc
     record = {
