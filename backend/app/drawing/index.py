@@ -111,7 +111,7 @@ class RunItem(BaseModel):
 def _format_of(filename: str, *, sketch: bool = False) -> str:
     if sketch:
         return "sketch"
-    return {".xml": "landxml", ".dxf": "dxf"}.get(Path(filename).suffix.lower(), "unknown")
+    return {".xml": "landxml", ".dxf": "dxf", ".json": "road_model"}.get(Path(filename).suffix.lower(), "unknown")
 
 
 def record_project(db: Session, key: str, name: str, road_class: str, owner_id: int | None) -> None:
@@ -148,6 +148,14 @@ def rules_sha256(path: Path = DEFAULT_RULES_PATH) -> str | None:
         return hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError:
         return None
+
+
+def set_current(db: Session, key: str, revision: str) -> None:
+    """Dự án hoặc phiên bản cũ chưa có trong chỉ mục thì bỏ qua: kho tệp mới là nơi quyết định bản hiện hành."""
+    project = db.get(DrawingProject, key)
+    if project is not None and db.get(DrawingRevision, revision) is not None:
+        project.current_revision_id = revision
+        db.commit()
 
 
 def record_run(
@@ -308,7 +316,7 @@ def import_legacy(db: Session, root: Path, *, apply: bool = False) -> ImportRepo
                 info = json.loads((revision_dir / "upload.json").read_text(encoding="utf-8"))
                 filename = str(info["filename"])
                 sketch = bool(info.get("sketch"))
-                input_name = "input.json" if sketch else (
+                input_name = "input.json" if sketch or info.get("road_model") else (
                     "input.dxf" if filename.lower().endswith(".dxf") else "input.xml"
                 )
                 data = (revision_dir / input_name).read_bytes()

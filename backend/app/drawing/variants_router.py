@@ -1,19 +1,21 @@
-"""API đề xuất biến thể tuyến (G5). Chỉ tính và trả kết quả, không ghi đè thiết kế gốc hay kết quả xử lý."""
+"""API đề xuất biến thể tuyến (G5). Tìm phương án không ghi gì; áp dụng thì tạo phiên bản mới."""
 
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.orm import Session
 
-from app.auth.deps import require_role
+from app.auth.deps import get_current_user, require_role
+from app.auth.models import User
 from app.core.config import Settings, get_settings
+from app.core.db import get_db
 from app.drawing import pipeline
-from app.drawing.models import RoadModel, RuleMode
+from app.drawing.geo import alignment_geojson
+from app.drawing.models import LineString, RoadModel, RuleMode
 from app.drawing.optimize import Bounds, Proposal, search
-from app.drawing.parsers.dxf import parse_dxf
-from app.drawing.parsers.landxml import parse_landxml
+from app.drawing.router import record_upload
 from app.drawing.rules import load_rules
-from app.drawing.sketch import Sketch, build_sketch
 
 router = APIRouter(prefix="/drawing", tags=["drawing"])
 _SETTINGS = Annotated[Settings, Depends(get_settings)]
@@ -33,24 +35,55 @@ class VariantsResult(Proposal):
     project_id: str
     revision: str
     filename: str
+    centerlines: list[LineString]  # tim tuyến WGS84 của từng phương án, cùng thứ tự với `variants`
 
 
-def _model(store: pipeline.LocalStorage, key: str, revision: str) -> tuple[RoadModel, str]:
-    """Đọc bản vẽ của phiên bản như bước xử lý, không ghi gì vào kho."""
-    info = pipeline.upload_info(store, key, revision)
-    if not info.sketch and not info.is_dxf and not info.contains_xml_markup:
-        raise HTTPException(422, "Tệp minh họa không chứa XML. Không tạo được biến thể.")
-    project = pipeline.project_for(store, key)
-    data = store.read(f"{key}/{revision}/{info.input_name}")
+class ApplyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    revision: str = Field(description="Phiên bản đã dùng khi tìm phương án.")
+    rank: int = Field(ge=1, le=10)
+    request: VariantRequest = Field(default_factory=VariantRequest)
+
+
+class VariantApplied(BaseModel):
+    project_id: str
+    revision: str
+    previous_revision: str
+    filename: str
+
+
+def _step(model: RoadModel) -> float:
+    return max(5, sum(e.length for e in model.alignment.horizontal) / 50_000)
+
+
+def _current(settings: Settings, key: str) -> tuple[pipeline.LocalStorage, str, RoadModel]:
+    store = pipeline.LocalStorage(settings.data_dir / "drawing")
     try:
-        if info.sketch:
-            model = build_sketch(Sketch.model_validate_json(data), project)
-        else:
-            model = (parse_dxf if info.is_dxf else parse_landxml)(data, project)
+        pipeline.project_for(store, key)
+    except FileNotFoundError:
+        raise HTTPException(404, "Không tìm thấy dự án.") from None
+    try:
+        revision = pipeline.current(store, key)
+    except FileNotFoundError:
+        raise HTTPException(409, "Chưa tải lên bản vẽ.") from None
+    if not pipeline.upload_info(store, key, revision).processable:
+        raise HTTPException(422, "Tệp minh họa không chứa XML. Không tạo được biến thể.")
+    try:
+        return store, revision, pipeline.read_model(store, key, revision)
     except ValueError as exc:
         raise HTTPException(422, f"Không đọc được bản vẽ: {exc}") from exc
-    model.source.file = info.filename
-    return model, info.filename
+
+
+def _propose(model: RoadModel, request: VariantRequest) -> Proposal:
+    return search(
+        model,
+        load_rules(allow_unverified=True),
+        budget=request.budget,
+        bounds=request.bounds,
+        mode=request.mode,
+        max_variants=request.max_variants,
+    )
 
 
 @router.post("/projects/{id}/variants", dependencies=[Depends(require_role("contributor"))])
@@ -61,22 +94,40 @@ def propose_variants(
 ) -> VariantsResult:
     """Tìm biến thể giảm vi phạm trên phiên bản bản vẽ mới nhất. Đề xuất để kỹ sư quyết định."""
     request = request or VariantRequest()
-    store = pipeline.LocalStorage(settings.data_dir / "drawing")
-    try:
-        pipeline.project_for(store, id)
-    except FileNotFoundError:
-        raise HTTPException(404, "Không tìm thấy dự án.") from None
-    try:
-        revision = pipeline.current(store, id)
-    except FileNotFoundError:
-        raise HTTPException(409, "Chưa tải lên bản vẽ.") from None
-    model, filename = _model(store, id, revision)
-    proposal = search(
-        model,
-        load_rules(allow_unverified=True),
-        budget=request.budget,
-        bounds=request.bounds,
-        mode=request.mode,
-        max_variants=request.max_variants,
+    _, revision, model = _current(settings, id)
+    proposal = _propose(model, request)
+    lines = [alignment_geojson(v.model, _step(v.model))[0] for v in proposal.variants]
+    return VariantsResult(
+        project_id=id, revision=revision, filename=model.source.file, centerlines=lines, **proposal.model_dump()
     )
-    return VariantsResult(project_id=id, revision=revision, filename=filename, **proposal.model_dump())
+
+
+@router.post("/projects/{id}/variants/apply", status_code=201, dependencies=[Depends(require_role("contributor"))])
+def apply_variant(
+    id: str,
+    body: ApplyRequest,
+    settings: _SETTINGS,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+) -> VariantApplied:
+    """Tạo phiên bản bản vẽ mới từ phương án người dùng chọn. Phiên bản cũ giữ nguyên, có thể quay lại.
+
+    Máy chủ tính lại phương án từ bản gốc (tìm kiếm tất định) thay vì nhận hình học do trình duyệt gửi lên.
+    """
+    store, revision, model = _current(settings, id)
+    if revision != body.revision:
+        raise HTTPException(409, "Bản vẽ đã đổi sau khi tìm phương án. Hãy tìm lại phương án.")
+    chosen = next((v for v in _propose(model, body.request).variants if v.rank == body.rank), None)
+    if chosen is None:
+        raise HTTPException(404, "Không có phương án với thứ hạng này.")
+    name = f"phuong-an-{body.rank}.json"
+    applied = chosen.model.model_copy(deep=True)
+    applied.source.file = name
+    applied.source.warnings.append(
+        f"Phương án {body.rank} do hệ thống đề xuất từ {model.source.file}, {user.username} chọn áp dụng. "
+        "Đề xuất dựa trên bộ luật demo chưa duyệt, cần kỹ sư kiểm tra."
+    )
+    data = applied.model_dump_json().encode()
+    created = pipeline.upload(store, id, name, data, road_model=True)
+    record_upload(db, store, id, created, name, data)
+    return VariantApplied(project_id=id, revision=created, previous_revision=revision, filename=name)

@@ -92,6 +92,20 @@ def list_revisions(id: str, db: Annotated[Session, Depends(get_db)]) -> list[ind
     return items
 
 
+@router.post("/projects/{id}/revisions/{revision}/restore", status_code=204, dependencies=_WRITE)
+def restore_revision(
+    id: str, revision: str, settings: _SETTINGS, db: Annotated[Session, Depends(get_db)]
+) -> Response:
+    """Quay lại một phiên bản cũ. Kết quả đã tính của phiên bản đó dùng lại ngay, không phiên bản nào bị xóa."""
+    store = _store(settings, id)
+    try:
+        pipeline.restore(store, id, revision)
+    except FileNotFoundError:
+        raise HTTPException(404, "Không tìm thấy phiên bản.") from None
+    index.set_current(db, id, revision)
+    return Response(status_code=204)
+
+
 @router.get("/projects/{id}/runs", dependencies=_VIEW)
 def list_runs(id: str, db: Annotated[Session, Depends(get_db)]) -> list[index.RunItem]:
     items = index.list_runs(db, id)
@@ -129,7 +143,7 @@ def _result(settings: Settings, key: str) -> pipeline.Result:
         raise HTTPException(409, "Chưa có kết quả xử lý bản vẽ.") from None
 
 
-def _record_revision(
+def record_upload(
     db: Session, store: pipeline.LocalStorage, key: str, revision: str, name: str, data: bytes, *, sketch: bool = False
 ) -> None:
     """Dự án tạo trước khi có chỉ mục được nhập lười: ghi dự án rồi ghi phiên bản."""
@@ -169,7 +183,7 @@ def upload_drawing(
             raise HTTPException(422, str(exc)) from exc
         info.warnings.extend(model.source.warnings)
     name = PurePath(info.filename).name
-    _record_revision(db, store, id, pipeline.upload(store, id, name, data), name, data)
+    record_upload(db, store, id, pipeline.upload(store, id, name, data), name, data)
     return info
 
 
@@ -189,7 +203,7 @@ def process_project(
         raise HTTPException(409, "Chưa tải lên bản vẽ.") from None
     # Dữ liệu văn bản minh họa của API cũ không có tài liệu XML để kiểm tra.
     info = pipeline.upload_info(store, id, revision)
-    if not info.sketch and not info.is_dxf and not info.contains_xml_markup:
+    if not info.processable:
         return ProcessResult(
             project_id=id,
             status="completed",
@@ -454,7 +468,7 @@ def upload_sketch(
         raise HTTPException(422, "Không dựng được tuyến. " + str(exc)) from exc
     data = sketch.model_dump_json().encode()
     revision = pipeline.upload(store, id, model.source.file, data, sketch=True)
-    _record_revision(db, store, id, revision, model.source.file, data, sketch=True)
+    record_upload(db, store, id, revision, model.source.file, data, sketch=True)
     return UploadResult(
         project_id=id, filename=model.source.file, format="sketch", warnings=model.source.warnings
     )
