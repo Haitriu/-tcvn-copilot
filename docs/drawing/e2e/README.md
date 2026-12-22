@@ -21,6 +21,9 @@ Chạy riêng với máy chủ đang mở ở cổng khác: đặt `E2E_BASE_URL
 
 `dxf.cjs` tải bản vẽ có tên lớp lạ, chọn tim tuyến trong các nét, rồi chạy kiểm.
 
+`report.cjs` mở báo cáo kiểm tra sơ bộ của hai dự án mẫu, đối chiếu số phát hiện, thử chèn script và thử khi thẻ mới bị chặn.
+Đặt `E2E_OUT` để giữ bản PDF.
+
 `pdf.cjs` đi hết luồng bình đồ PDF: báo bản quét, đọc cung tròn, đặt hai điểm, nhập trắc dọc, xác nhận
 rồi thấy vi phạm bán kính. Dùng `samples/drawing/binh_do_mau_gia.pdf` (mẫu giả, sinh lại bằng `make_pdf_sample.py`).
 Đặt `E2E_BASE_URL` khi web không chạy ở `http://127.0.0.1:5173`.

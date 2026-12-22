@@ -19,6 +19,7 @@ from app.core.config import Settings, get_settings
 from app.core.db import engine, get_db, init_db, make_engine
 from app.drawing.legal_router import router as legal_router
 from app.drawing.pdf_router import router as pdf_plan_router
+from app.drawing.report_html import router as report_html_router
 from app.drawing.router import router as drawing_router
 from app.drawing.variants_router import router as variants_router
 from app.infra.router import router as placement_router
@@ -93,6 +94,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(drawing_router)
     application.include_router(variants_router)
     application.include_router(legal_router)
+    application.include_router(report_html_router)
     application.include_router(placement_router)
     application.include_router(traffic_router)
     application.include_router(pdf_plan_router)
