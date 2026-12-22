@@ -86,3 +86,5 @@ main:has(.drawing-results) { max-width: 1760px; }
 .profile-compare path.after { stroke: var(--after); }
 .profile-compare circle { fill: var(--before); stroke: white; stroke-width: 2; }
 .profile-compare circle.after { fill: var(--after); }
+
+.legal-panel th[scope=row] { white-space: nowrap; }

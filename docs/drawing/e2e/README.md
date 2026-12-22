@@ -14,3 +14,7 @@ Fixture `tuyen_mau.xml` và `tuyen_mau.dxf` phải hiện đúng 8 và 3 dòng v
 Vẫn kiểm các nhóm vi phạm, lý trình, trình xem 2D/3D và tệp Excel.
 Đặt `E2E_OUTPUT_DIR` là đường dẫn tuyệt đối nếu muốn giữ ảnh và báo cáo mẫu;
 mỗi định dạng có thư mục riêng. CI không tải các ảnh lên.
+
+`traffic.cjs` kiểm trang Giao thông: nạp ví dụ giả, đối chiếu số trên màn hình với phản hồi
+`POST /traffic/estimate`, quá tải, phương án xấu hơn, ô trống, tệp JSON và vai viewer.
+Chạy riêng với máy chủ đang mở ở cổng khác: đặt `E2E_BASE_URL` (mặc định `http://127.0.0.1:5173`).
