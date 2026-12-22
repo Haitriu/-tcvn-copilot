@@ -35,6 +35,10 @@ def get_current_user(
         raise unauthorized() from None
 
 
+def has_role(user: User, role: str) -> bool:
+    return _role_rank.get(user.role, -1) >= _role_rank[role]
+
+
 def require_role(*roles: str) -> Callable[..., User]:
     if not roles or any(role not in _role_rank for role in roles):
         raise ValueError("Cần chỉ định vai trò hợp lệ.")

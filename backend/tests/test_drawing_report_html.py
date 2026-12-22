@@ -204,7 +204,6 @@ def test_conclusion_is_honest_for_partial_and_unverified_rules(client: TestClien
     # Thiếu dữ liệu thì không được ghi là không thấy vi phạm.
     assert "G-ROW Thân đường vượt ranh giới mặt bằng Không kiểm được" in text
     assert "G-CRS" in text and "Kiểm chưa đầy đủ" in text
-    assert "Giao cắt với hiện trạng: chưa kiểm trong báo cáo này." in text
     assert "Dự án chưa khai báo cầu." in text
     assert "đạt chuẩn" not in text.lower() and "hợp pháp" not in text.lower()
 
@@ -249,6 +248,72 @@ def test_bridge_is_drawn_only_on_the_route_it_was_declared_on(client: TestClient
     page = _report(client, path)
     assert "Tuyến đã đổi sau khi khai báo cầu." in page.text
     assert not [a for t, a in page.tags if t == "polygon" and a["fill"] == "#d0d0d0"]
+
+
+def _flyover(client: TestClient) -> str:
+    path = _project(client, road_class="do_thi", design_speed_kmh=40)
+    assert client.post(path + "/sketch", json=SKETCH).status_code == 200
+    assert client.post(path + "/process").status_code == 200
+    assert client.post(path + "/infra/bridge", json=BRIDGE).status_code == 200
+    return path
+
+
+def _obstacle(name: str, low: float | None, high: float | None) -> dict:
+    """Ô vuông khoảng 20 m quanh giữa cầu, chắc chắn nằm dưới hoặc trên mặt cầu."""
+    lon, lat, half = 105.82013, 21.00358, 0.0001
+    ring = [[lon - half, lat - half], [lon + half, lat - half], [lon + half, lat + half], [lon - half, lat + half]]
+    return {"id": name, "footprint": ring, "z_min": low, "z_max": high}
+
+
+def test_clearance_result_is_printed_with_its_inputs(client: TestClient) -> None:
+    path = _flyover(client)
+    assert "Chưa kiểm giao cắt cho cầu hiện tại." in _report(client, path).text
+    need = {"value_m": 4.5, "source": EVIL}
+    body = {"use_site": False, "ground_m": 6, "required_clearance": need,
+            "obstructions": [_obstacle("Xe " + EVIL, 6, 8), _obstacle("Cột", 6, 40), _obstacle("Chưa rõ", None, None)]}
+    sent = client.post(path + "/clearance", json=body)
+    assert sent.status_code == 200, sent.text
+    assert sent.json()["saved"] is True and sent.json()["counts"]["intersects"] >= 1
+    page = _report(client, path)
+    counts = sent.json()["counts"]
+    assert (f"{counts['intersects']} giao nhau, {counts['insufficient_data']} thiếu dữ liệu, "
+            f"{counts['no_intersection']} không giao") in page.text
+    assert "3 vật cản tự khai, không dùng gói hiện trạng" in page.text
+    assert f"4,5 m, theo người kiểm nhập: {EVIL}" in page.text
+    assert "chưa phải kết luận" in page.text
+    # Chỗ giao nhau đứng đầu bảng.
+    rows = re.findall(r"\((?:Vật cản tự khai)\) \S.*? (Giao nhau|Thiếu dữ liệu|Không giao)", page.text)
+    order = ["Giao nhau", "Thiếu dữ liệu", "Không giao"]
+    assert len(rows) == len(sent.json()["findings"]) and rows == sorted(rows, key=order.index)
+    assert "script" not in {t for t, _ in page.tags}
+
+
+def test_clearance_of_a_moved_or_replaced_bridge_is_not_printed(client: TestClient) -> None:
+    path = _flyover(client)
+    body = {"use_site": False, "ground_m": 6, "obstructions": [_obstacle("Cột", 6, 40)]}
+    assert client.post(path + "/clearance", json=body).json()["counts"]["intersects"] >= 1
+    assert "Người kiểm ky-su" in _report(client, path).text
+
+    moved = {"kind": "two_anchors", "crs": "EPSG:5897", "local": [[0, 0], [1, 0]], "world": [[105.0, 21.0], [105.0000096, 21.0]],
+             "tolerance_m": 1}
+    placed = client.post(path + "/infra/placement", json=moved)
+    assert placed.status_code == 200, placed.text
+    text = _report(client, path).text
+    assert "Cầu đã được đặt lại sau lần kiểm giao cắt gần nhất" in text and "Giao nhau" not in text
+
+    assert client.post(path + "/clearance", json=body).status_code == 200
+    assert "Người kiểm ky-su" in _report(client, path).text
+    assert client.post(path + "/infra/bridge", json={**BRIDGE, "sta_from": 250}).status_code == 200
+    text = _report(client, path).text
+    assert "Chưa kiểm giao cắt cho cầu hiện tại." in text and "Người kiểm ky-su" not in text
+
+
+def test_viewer_can_measure_but_not_change_the_report(client: TestClient) -> None:
+    path = _flyover(client)
+    sent = client.post(path + "/clearance", json={"use_site": False}, headers=login_headers(client, "nguoi-xem"))
+    assert sent.status_code == 200, sent.text
+    assert sent.json()["saved"] is False
+    assert "Chưa kiểm giao cắt cho cầu hiện tại." in _report(client, path).text
 
 
 def test_signature_cells_are_blank(client: TestClient) -> None:

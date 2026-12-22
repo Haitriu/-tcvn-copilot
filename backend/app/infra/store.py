@@ -4,16 +4,19 @@ Mỗi lần tải lên là một phiên bản riêng `<dự án>/infra/<phiên b
 sửa. Phép đặt lên bản đồ được tính lại từ bản thiết kế và ghi riêng, nên đặt lại nhiều lần không cộng dồn.
 """
 
+from hashlib import sha256
 from uuid import uuid4
 
 from app.drawing.pipeline import Storage
 from app.infra.declare import BridgeRecord
 from app.infra.models import InfraModel
+from app.infra.site_check import ClearanceRecord
 
 DESIGN = "design.json"
 PLACED = "placed.json"
 PLACEMENT = "placement.json"
 DECLARED = "declared.json"
+CLEARANCE = "clearance.json"
 
 
 def save_design(
@@ -65,3 +68,25 @@ def declaration(store: Storage, key: str) -> BridgeRecord | None:
         return BridgeRecord.model_validate_json(store.read(f"{key}/infra/{current(store, key)}/{DECLARED}"))
     except FileNotFoundError:
         return None
+
+
+def load_placed(store: Storage, key: str) -> tuple[str, str, InfraModel]:
+    """Phiên bản hiện hành, mã băm và nội dung bản đã đặt, đọc cùng một lần để không lẫn hai lần đặt."""
+    revision = current(store, key)
+    raw = store.read(f"{key}/infra/{revision}/{PLACED}")
+    return revision, sha256(raw).hexdigest(), InfraModel.model_validate_json(raw)
+
+
+def save_clearance(store: Storage, key: str, revision: str, record: ClearanceRecord) -> None:
+    store.write(f"{key}/infra/{revision}/{CLEARANCE}", record.model_dump_json().encode())
+
+
+def last_clearance(store: Storage, key: str) -> tuple[ClearanceRecord, bool] | None:
+    """Lần kiểm gần nhất của bản cầu hiện hành và việc nó còn khớp vị trí đặt hiện tại hay không."""
+    try:
+        revision = current(store, key)
+        record = ClearanceRecord.model_validate_json(store.read(f"{key}/infra/{revision}/{CLEARANCE}"))
+        placed = store.read(f"{key}/infra/{revision}/{PLACED}")
+    except FileNotFoundError:
+        return None
+    return record, record.placed_sha256 == sha256(placed).hexdigest()

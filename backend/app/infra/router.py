@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, FiniteFloat
 from pyproj.exceptions import CRSError, ProjError
 from rasterio.errors import RasterioIOError
 
-from app.auth.deps import get_current_user, require_role
+from app.auth.deps import get_current_user, has_role, require_role
 from app.auth.models import User
 from app.core.config import Settings, get_settings
 from app.core.db import utcnow
@@ -27,7 +27,7 @@ from app.infra.bridge import BridgeBuildError, build_bridge
 from app.infra.declare import BridgeForm, BridgeRecord, centerline, declare, road_glb
 from app.infra.ifc import MEDIA_TYPE, IfcExportError, build_ifc
 from app.infra.models import Bridge, InfraModel
-from app.infra.site_check import ClearanceReport, ClearanceRequest, check_site
+from app.infra.site_check import ClearanceRecord, ClearanceReport, ClearanceRequest, check_site
 from app.site import LocalSiteProvider
 
 router = APIRouter(prefix="/drawing", tags=["drawing"])
@@ -388,20 +388,32 @@ def get_infra_ifc(id: str, settings: _SETTINGS, placed: bool = False, ground_m: 
     )
 
 
-@router.post("/projects/{id}/clearance", dependencies=_VIEW)
-def check_clearance(id: str, request: ClearanceRequest, settings: _SETTINGS) -> ClearanceReport:
-    """Đo giao cắt giữa cầu (bản đã đặt) và hiện trạng. Chỉ là số đo hình học, không lưu gì."""
+@router.post("/projects/{id}/clearance")
+def check_clearance(
+    id: str, request: ClearanceRequest, settings: _SETTINGS, user: Annotated[User, Depends(require_role("viewer"))]
+) -> ClearanceReport:
+    """Đo giao cắt giữa cầu (bản đã đặt) và hiện trạng. Chỉ là số đo hình học.
+
+    Lần kiểm của người có quyền sửa dự án được ghi lại để đưa vào báo cáo; người chỉ xem thì không ghi gì.
+    """
     local = _store(settings, id)
     infra = _infra(local, id)
     if not any(isinstance(s, Bridge) for s in infra.structures):
         raise HTTPException(409, "Mô hình hạ tầng chưa có cầu.")
-    if not store.has_placement(local, id):
-        raise HTTPException(409, "Hãy đặt cầu lên bản đồ trước khi kiểm giao cắt.")
+    try:
+        revision, digest, placed = store.load_placed(local, id)
+    except FileNotFoundError:
+        raise HTTPException(409, "Hãy đặt cầu lên bản đồ trước khi kiểm giao cắt.") from None
     manifest = settings.drawing_site_manifest
     try:
         site = LocalSiteProvider(manifest) if manifest and request.use_site else None
-        report = check_site(_infra(local, id, placed=True), request, site)
+        report = check_site(placed, request, site)
     except (ValueError, ProjError) as exc:
         raise HTTPException(422, str(exc)) from exc
     report.warnings[:0] = _stale(local, id)
+    if has_role(user, "contributor"):
+        report.saved = True
+        store.save_clearance(local, id, revision, ClearanceRecord(
+            checked_by=user.username, checked_at=utcnow(), placed_sha256=digest, request=request, report=report,
+        ))
     return report

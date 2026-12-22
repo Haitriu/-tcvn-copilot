@@ -14,7 +14,7 @@
 | 2. Có vi phạm pháp luật không | Hiệu lực của tiêu chuẩn và văn bản ghi trong bản vẽ; vùng mặt bằng do người dùng khoanh | Thành phần hồ sơ, thẩm quyền, quy hoạch, chỉ giới; nội dung từng điều khoản |
 | 3. Phương án tối ưu hơn | Tự tìm phương án giảm vi phạm, so sánh vi phạm và đào đắp sơ bộ, áp dụng thành phiên bản mới, quay lại bản cũ | Đổi hướng tuyến, chi phí, tối ưu theo giao thông |
 | Luồng giao thông | So sánh trước và sau cho một nút có đèn: định thời Webster, độ trễ HCM 2000, đoạn đường BPR | Hiệu chỉnh theo số đếm thật, mô phỏng vi mô, mạng nhiều nút trên giao diện |
-| Xuất kết quả | DXF, GLB, IFC 4.3, phiếu Excel (sai phạm, độ phủ luật, văn bản viện dẫn), báo cáo kiểm tra sơ bộ để in A4 hoặc lưu PDF (kết luận, bình đồ, trắc dọc, bảng phát hiện, pháp lý, cầu) | Hồ sơ bản vẽ thi công; kết quả giao cắt trong báo cáo (chưa lưu trên máy chủ) |
+| Xuất kết quả | DXF, GLB, IFC 4.3, phiếu Excel (sai phạm, độ phủ luật, văn bản viện dẫn), báo cáo kiểm tra sơ bộ để in A4 hoặc lưu PDF (kết luận, bình đồ, trắc dọc, bảng phát hiện, pháp lý, cầu, lần kiểm giao cắt gần nhất) | Hồ sơ bản vẽ thi công |
 
 ## Giới hạn cần nhớ khi xem kết quả
 
