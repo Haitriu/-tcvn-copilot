@@ -65,10 +65,21 @@ export function createProject(name: string, crs: string, speed: number, terrain:
   });
 }
 
-export function uploadFile(id: string, file: File) {
+export interface DxfCandidate {
+  layer: string; part: number; length_m: number; segments: number; arcs: number; line: [number, number][] | null;
+}
+export interface DxfPlan { default_layer: boolean; candidates: DxfCandidate[]; warnings: string[] }
+
+export function readDxf(id: string, file: File) {
   const data = new FormData();
   data.append("file", file);
-  return postForm<{ filename: string; warnings: string[] }>(`${root}/${id}/files`, data);
+  return postForm<DxfPlan>(`${root}/${id}/dxf-plan`, data);
+}
+export function uploadFile(id: string, file: File, centerline?: DxfCandidate) {
+  const data = new FormData();
+  data.append("file", file);
+  const query = centerline ? "?" + new URLSearchParams({ layer: centerline.layer, part: String(centerline.part) }) : "";
+  return postForm<{ filename: string; warnings: string[] }>(`${root}/${id}/files${query}`, data);
 }
 
 export async function processProject(id: string, signal: AbortSignal, onStatus: (text: string) => void, mode: RuleMode = "demo") {

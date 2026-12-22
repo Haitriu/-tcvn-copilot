@@ -136,3 +136,13 @@ main:has(.pdf-plan) { max-width: 1500px; }
 .pdf-check { background: #eef5fc; border-radius: 8px; padding: 8px 10px; font-size: 14px; }
 .pdf-missing { color: #7a4b00; font-size: 14px; }
 .pdf-bad { color: var(--err); font-weight: 600; }
+
+.dxf-pick { display: grid; gap: 10px; margin: 12px 0; }
+.dxf-pick > * { margin: 0; }
+.dxf-pick h3 { font-size: 16px; }
+.dxf-list { max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.dxf-list table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.dxf-list :is(th,td) { padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--line); }
+.dxf-list :is(th,td):first-child { text-align: left; font-weight: 500; overflow-wrap: anywhere; }
+.dxf-list small { display: block; color: var(--muted); }
+.dxf-list label { margin: 0; color: inherit; }

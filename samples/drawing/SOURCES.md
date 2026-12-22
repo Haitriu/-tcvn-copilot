@@ -4,3 +4,4 @@
 - `osm_waterways.geojson`, `osm_roads.geojson`, `osm_residential.geojson`: OpenStreetMap qua Overpass API, cùng vùng, 15/12/2026. © OpenStreetMap contributors, ODbL 1.0.
 - DEM ~30 m chỉ đủ cảnh báo sơ bộ; G-CUTFILL luôn là `needs_review`.
 - `binh_do_mau_gia.pdf`: bình đồ **mẫu giả** do `docs/drawing/e2e/make_pdf_sample.py` sinh ra để thử bộ đọc PDF và E2E. Không phải hồ sơ thiết kế thật, không dùng để đánh giá độ chính xác.
+- `binh_do_lop_la.dxf`: tuyến mẫu với tim nằm trên lớp tên khác, do `docs/drawing/e2e/make_dxf_sample.py` sinh ra để thử việc chọn nét. **Mẫu giả**, không phải hồ sơ thiết kế thật.

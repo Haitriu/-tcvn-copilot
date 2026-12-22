@@ -53,7 +53,7 @@ export function SiteMap({province,area,points,line,onPoint}:{province:string;are
       <Background onWarning={setMessage}/>
       <Picker province={province} onPoint={onPoint} reset={reset} focus={focus}/>
       <Boundary area={area}/>
-      {path.length>1&&<Entity polyline={{positions:path,material:Color.DEEPSKYBLUE,width:5,clampToGround:true}}/>}
+      {path.length>1&&<Entity polyline={{positions:path,material:Color.DEEPSKYBLUE,depthFailMaterial:Color.DEEPSKYBLUE,width:5}}/>}
       {marks.map((p,i)=><Entity key={i} position={p} point={{color:Color.DEEPSKYBLUE,pixelSize:9,outlineWidth:2,outlineColor:Color.WHITE}}/>)}
     </Viewer>
     <div className="drawing-controls"><button className="s" onClick={()=>setReset(n=>n+1)}>Về {province}</button>

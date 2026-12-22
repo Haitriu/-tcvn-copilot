@@ -31,7 +31,7 @@ from app.drawing.models import (
     Violation,
     conclude,
 )
-from app.drawing.parsers.dxf import parse_dxf
+from app.drawing.parsers.dxf import DEFAULT_LAYER, parse_dxf
 from app.drawing.parsers.landxml import parse_landxml
 from app.drawing.rules import load_rules
 from app.drawing.sketch import Sketch, build_sketch
@@ -84,6 +84,9 @@ class Upload(BaseModel):
     sketch: bool = False
     # Mô hình tuyến do hệ thống dựng và người dùng đã xác nhận (phương án được áp dụng, bình đồ PDF).
     road_model: bool = False
+    # Nét DXF người dùng chọn làm tim tuyến; bỏ trống thì dùng cả lớp TIM_TUYEN.
+    layer: str | None = None
+    part: int | None = None
 
     @property
     def processable(self) -> bool:
@@ -135,12 +138,21 @@ def upload(
     sketch: bool = False,
     road_model: bool = False,
     attachments: Mapping[str, bytes] | None = None,
+    layer: str | None = None,
+    part: int | None = None,
 ) -> str:
     """Ghi phiên bản mới rồi mới đặt làm hiện hành. `attachments` là tệp truy vết đi kèm (bản gốc, phiếu xác nhận)."""
     revision = uuid4().hex
     for extra, content in (attachments or {}).items():
         store.write(f"{key}/{revision}/{extra}", content)
-    info = Upload(filename=name, sketch=sketch, road_model=road_model, contains_xml_markup=b"<" in data)
+    info = Upload(
+        filename=name,
+        sketch=sketch,
+        road_model=road_model,
+        contains_xml_markup=b"<" in data,
+        layer=layer,
+        part=part,
+    )
     store.write(f"{key}/{revision}/{info.input_name}", data)
     store.write(f"{key}/{revision}/upload.json", info.model_dump_json().encode())
     store.write(f"{key}/current", revision.encode())
@@ -172,8 +184,10 @@ def read_model(store: Storage, key: str, revision: str) -> RoadModel:
         return RoadModel.model_validate_json(data)
     if info.sketch:
         model = build_sketch(Sketch.model_validate_json(data), project)
+    elif info.is_dxf:
+        model = parse_dxf(data, project, layer=info.layer or DEFAULT_LAYER, part=info.part)
     else:
-        model = (parse_dxf if info.is_dxf else parse_landxml)(data, project)
+        model = parse_landxml(data, project)
     model.source.file = info.filename
     return model
 

@@ -21,7 +21,7 @@ from app.drawing.checks.geographic import row_polygon
 from app.drawing.geo import KmPost
 from app.drawing.legal_router import project_legal
 from app.drawing.models import Conclusion, LineString, Project, RoadModel, RuleMode, RuleOutcome, Violation
-from app.drawing.parsers.dxf import parse_dxf
+from app.drawing.parsers.dxf import DEFAULT_LAYER, DxfPlan, parse_dxf, read_dxf_plan
 from app.drawing.report import build_report_xlsx
 from app.drawing.sketch import Sketch, build_sketch, plan_dxf
 from app.jobs.queue import enqueue
@@ -168,9 +168,27 @@ def _upload_result(id: str, file: UploadFile, settings: Settings, formats: dict[
     return UploadResult(project_id=id, filename=filename, format=file_format or "unknown", warnings=warnings)
 
 
+@router.post("/projects/{id}/dxf-plan", dependencies=_WRITE)
+def read_dxf_plan_upload(id: str, file: _UPLOAD, settings: _SETTINGS) -> DxfPlan:
+    """Liệt kê các nét liền trong DXF để người dùng chọn tim tuyến. Không lưu tệp."""
+    info = _upload_result(id, file, settings, _DRAWING_FORMATS)
+    store = _store(settings, id)
+    if info.format != "dxf":
+        raise HTTPException(422, "Tệp không phải DXF.")
+    try:
+        return read_dxf_plan(file.file.read(), pipeline.project_for(store, id))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @router.post("/projects/{id}/files", dependencies=_WRITE)
 def upload_drawing(
-    id: str, file: _UPLOAD, settings: _SETTINGS, db: Annotated[Session, Depends(get_db)]
+    id: str,
+    file: _UPLOAD,
+    settings: _SETTINGS,
+    db: Annotated[Session, Depends(get_db)],
+    layer: Annotated[str | None, Query(max_length=255, description="Lớp DXF chứa tim tuyến")] = None,
+    part: Annotated[int | None, Query(ge=1, description="Thứ tự nét liền trên lớp, theo dxf-plan")] = None,
 ) -> UploadResult:
     info = _upload_result(id, file, settings, _DRAWING_FORMATS)
     store = _store(settings, id)
@@ -180,12 +198,13 @@ def upload_drawing(
     info.warnings = ["Bộ luật có ngưỡng chưa xác minh."]
     if info.format == "dxf":
         try:
-            model = parse_dxf(data, pipeline.project_for(store, id))
+            model = parse_dxf(data, pipeline.project_for(store, id), layer=layer or DEFAULT_LAYER, part=part)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         info.warnings.extend(model.source.warnings)
     name = PurePath(info.filename).name
-    record_upload(db, store, id, pipeline.upload(store, id, name, data), name, data)
+    chosen = {"layer": layer, "part": part} if info.format == "dxf" else {}
+    record_upload(db, store, id, pipeline.upload(store, id, name, data, **chosen), name, data)
     return info
 
 

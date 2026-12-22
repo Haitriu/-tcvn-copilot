@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createProject, processProject, uploadFile, sendArea, sendSketch, saveDrawing, loadProject, type Position, type RecentProject, type RuleMode } from "./api";
+import { createProject, processProject, uploadFile, readDxf, sendArea, sendSketch, saveDrawing, loadProject, type DxfCandidate, type DxfPlan, type Position, type RecentProject, type RuleMode } from "./api";
 import { RuleCoverage, RuleModeSelect } from "./RuleCoverage";
 import { RecentProjects } from "./RecentProjects";
 import { MapViewer } from "./MapViewer";
 import { PlacementPanel, type BridgeFile, type Pair, type Picker } from "./PlacementPanel";
 import { ClearancePanel, type ClearanceFinding, type Obstacle } from "./ClearancePanel";
+import { DxfPick } from "./DxfPick";
 import { ReviewSummary } from "./ReviewSummary";
 import { LegalPanel } from "./LegalPanel";
 import { VariantsPanel } from "./VariantsPanel";
@@ -57,6 +58,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
   const [selection, setSelection] = useState<{ id?: string; at?: Pair }>({});
   const [mode,setMode]=useState<"file"|"map"|"image"|"pdf">("file");
   const [pdfFile,setPdfFile]=useState<File>();
+  const [dxf,setDxf]=useState<{file:File;plan:DxfPlan;chosen:DxfCandidate|null}>();
   const [pdf,setPdf]=useState<PdfDraft|null>(null);
   const onPdf=useCallback((next:PdfDraft|null)=>{setPdf(next);setConfirmed(false);},[]);
   const [area,setArea]=useState<XY[]>([]);
@@ -73,7 +75,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
     else setAnchors(a=>(mode==="image"||mode==="pdf")&&a.length>=2?[point]:[...a,point]);
   }
   function switchMode(next:typeof mode){
-    if(mode!==next)setFilename("");if(next!=="pdf")setPdfFile(undefined);
+    if(mode!==next)setFilename("");if(next!=="pdf")setPdfFile(undefined);if(next!=="file")setDxf(undefined);
     setMode(next);setAnchors([]);setTrace([]);setConfirmed(false);setTool(next==="file"?"pan":"route");setError("");
   }
   const controller = useRef<AbortController>();
@@ -105,11 +107,24 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
       return;
     }
     if (mode === "pdf") switchMode("file");
+    setDxf(undefined);
     return run("Đang tải bản vẽ lên…", async () => {
-      const uploaded = await uploadFile(id, file);
-      setFilename(uploaded.filename);
-      setWarnings(uploaded.warnings);
+      if (/\.dxf$/i.test(file.name)) {
+        const plan = await readDxf(id, file);
+        if (!plan.default_layer) {
+          setDxf({ file, plan, chosen: null });
+          return;
+        }
+      }
+      await send(file);
     });
+  }
+
+  async function send(file: File, centerline?: DxfCandidate) {
+    const uploaded = await uploadFile(id, file, centerline);
+    setDxf(undefined);
+    setFilename(uploaded.filename);
+    setWarnings(uploaded.warnings);
   }
 
   function process(prepare = true) {
@@ -228,7 +243,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
           {tool!=="pan"&&<><button className="s" onClick={()=>{setConfirmed(false);(tool==="route"?setAnchors:setArea)(a=>a.slice(0,-1));}}>Hoàn tác</button>
           <button className="s" onClick={()=>{setConfirmed(false);(tool==="route"?setAnchors:setArea)([]);}}>Xóa {tool==="boundary"?"vùng":mode==="map"?"tuyến":"mốc"}</button></>}
         </div>}
-        <SiteMap province={province} area={area} points={route} line={mode==="pdf"?pdf?.line??[]:undefined} onPoint={pick}/>
+        <SiteMap province={province} area={area} points={route} line={mode==="pdf"?pdf?.line??[]:mode==="file"&&dxf?dxf.chosen?.line??[]:undefined} onPoint={pick}/>
         <p className="muted">{id?"Kéo để di chuyển, cuộn để phóng to. Vùng cam tự khép từ 3 điểm. Tim tuyến màu xanh.":"Chọn khu vực để xem bản đồ. Kiểm tra lại mã EPSG của hồ sơ trước khi tạo dự án."}</p>
       </div>
       {id&&<fieldset disabled={!!busy} className="site-form"><h2>2. Phương án tuyến</h2>
@@ -239,8 +254,10 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
           <strong>Kéo thả hoặc chọn tệp .xml, .dxf, .pdf</strong>
           <input type="file" accept=".xml,.dxf,.pdf" data-testid="drawing-upload" disabled={!!busy}
             onChange={e => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
-          LandXML, DXF bình đồ lớp TIM_TUYEN hoặc bình đồ PDF.
+          LandXML, DXF bình đồ hoặc bình đồ PDF.
         </label>
+        {dxf&&<DxfPick plan={dxf.plan} file={dxf.file} chosen={dxf.chosen} onChoose={chosen=>setDxf({...dxf,chosen})}
+          onUse={()=>void run("Đang tải bản vẽ lên…",()=>send(dxf.file,dxf.chosen!))}/>}
         </>:mode==="pdf"?<>
         <PdfPlan key={pdfFile?pdfFile.name+pdfFile.size+pdfFile.lastModified:""} id={id} file={pdfFile} onFile={file=>void upload(file)}
           anchors={anchors} onAnchors={setAnchors} onDraft={onPdf} onImage={()=>switchMode("image")}/>

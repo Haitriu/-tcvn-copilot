@@ -36,6 +36,9 @@ export function Background({ onWarning }: { onWarning: (message: string) => void
   const { viewer } = useCesium();
   useEffect(() => {
     if (!viewer) return;
+    // Cesium mặc định tra thông tin ảnh nền khi bấm; ở 2D mà ô nền chưa tải xong thì nó ném lỗi. Trang này không dùng.
+    viewer.screenSpaceEventHandler.removeInputAction(ScreenSpaceEventType.LEFT_CLICK);
+    viewer.screenSpaceEventHandler.removeInputAction(ScreenSpaceEventType.LEFT_DOUBLE_CLICK);
     const layers = viewer.imageryLayers;
     const provider = new OpenStreetMapImageryProvider({
       url: "https://tile.openstreetmap.org/", maximumLevel: 19,
