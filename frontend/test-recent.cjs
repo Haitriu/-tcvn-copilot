@@ -63,7 +63,7 @@ const { chromium } = require("../e2e/node_modules/playwright");
       await coverage.getByText("Chỉ luật đã xác minh", {exact:true}).waitFor({timeout:7000});
       assert.match(await coverage.innerText(),/Kết quả một phần/);
       assert.doesNotMatch(await coverage.innerText(),/đạt toàn tuyến/i);
-      for (const label of ["Đạt","Không đạt","Không áp dụng","Thiếu dữ liệu","Lỗi"])
+      for (const label of ["Không thấy vi phạm","Có phát hiện","Không áp dụng","Thiếu dữ liệu","Lỗi"])
         assert.equal(await coverage.getByRole("row").getByText(label,{exact:true}).count(),1);
       assert.match(await coverage.innerText(),/Lý do 4/);
       assert.match(await page.locator(".drawing > .drawing-heading").innerText(), /Tuyến mẫu đã lưu/);
