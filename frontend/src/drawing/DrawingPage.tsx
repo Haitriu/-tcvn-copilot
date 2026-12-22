@@ -5,6 +5,7 @@ import { RecentProjects } from "./RecentProjects";
 import { MapViewer } from "./MapViewer";
 import { PlacementPanel, type BridgeFile, type Pair, type Picker } from "./PlacementPanel";
 import { ClearancePanel, type ClearanceFinding, type Obstacle } from "./ClearancePanel";
+import { ReviewSummary } from "./ReviewSummary";
 import { LegalPanel } from "./LegalPanel";
 import { VariantsPanel } from "./VariantsPanel";
 import type { Pvi } from "./ProfileCompare";
@@ -266,6 +267,8 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
         <button className="s" disabled={!!busy} onClick={()=>void run("Đang tải GLB…",()=>saveDrawing(id,"corridor.glb"))}>Tải mô hình 3D GLB</button>}
       <span className="muted">Không dùng kết quả riêng lẻ để kết luận tuân thủ pháp luật.</span>
     </div>}
+    {result && <ReviewSummary id={id} version={result} violations={result.violations} coverage={result.coverage} bridgePlaced={!!bridge}
+      findings={findings} applied={/^phuong-an-\d+\.json$/.test(result.drawing.model.source.file ?? "")} onOpen={setTab}/>}
     {result && <div className="drawing-results">
       <MapViewer area={area} onSelect={id=>{setSelection({id});setTab("rules");}} id={id} drawing={result.drawing} violations={result.violations} selection={selection}
         onOverview={() => setSelection({})} picker={picker} anchor={anchor} bridge={bridge} obstacles={obstacles} findings={findings} compare={preview} />

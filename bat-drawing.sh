@@ -3,6 +3,12 @@ set -euo pipefail
 cd "$(dirname "$(realpath "$0")")"
 umask 077
 export PYTHONPATH="$PWD/backend" ENV=dev LLM_PROVIDER=fake EMBEDDER=fake
+# Lần đầu, hoặc sau khi lấy mã mới: cài đúng phiên bản thư viện đã khóa.
+command -v uv >/dev/null || { echo "Cần cài uv trước: https://docs.astral.sh/uv/"; exit 1; }
+uv sync --frozen --quiet
+if [[ ! -e frontend/node_modules/.package-lock.json || frontend/package-lock.json -nt frontend/node_modules/.package-lock.json ]]; then
+    (cd frontend && npm ci --no-audit --no-fund)
+fi
 python="$PWD/.venv/bin/python"
 export DATA_DIR="$PWD/data/drawing-demo" UPLOAD_DIR="$PWD/data/drawing-demo/uploads"
 export DATABASE_URL="sqlite:///$DATA_DIR/demo.db" RULES_PATH="$PWD/data/samples/rules_sample.yaml"

@@ -88,3 +88,9 @@ main:has(.drawing-results) { max-width: 1760px; }
 .profile-compare circle.after { fill: var(--after); }
 
 .legal-panel th[scope=row] { white-space: nowrap; }
+
+.review-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; margin: 12px 0; }
+.review-summary button { display: grid; gap: 4px; align-content: start; text-align: left; padding: 10px 12px; font-size: 13px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.review-summary button:hover { border-color: var(--brand); }
+.review-head { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }

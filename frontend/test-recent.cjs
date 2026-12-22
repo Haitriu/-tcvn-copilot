@@ -41,6 +41,8 @@ const { chromium } = require("../e2e/node_modules/playwright");
             outcomes: ["pass","fail","not_applicable","insufficient_data","error"].map((state,i)=>({
               status:state, rule_id:"TEST-"+i, reason:"Lý do "+i, findings:i===1?1:0,
             })) });
+        case "/api/drawing/projects/sample/legal": return reply({ at_date: "2026-01-01", source: null, text_items: 0, cited: [],
+          rule_basis: [], conclusion: "no_basis", message: "Chưa đủ căn cứ", not_checked: [] });
         default: blocked.push(url.pathname); return route.abort();
       }
     });

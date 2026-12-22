@@ -32,7 +32,7 @@ export interface Violation {
 
 export interface Drawing {
   model: {
-    source: { warnings: string[] };
+    source: { file?: string; warnings: string[] };
     alignment: { vertical: unknown[] };
     typical_sections: unknown[];
   };

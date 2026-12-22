@@ -39,6 +39,12 @@ const out = process.env.E2E_OUT;
     await page.getByText(/Lý trình .* m → /).waitFor();
     if (out) { fs.mkdirSync(out, {recursive:true}); await page.screenshot({path:path.join(out, 'variants.png')}); }
 
+    // Dải tóm tắt: nêu phát hiện và phần chưa làm, không có nhãn "đạt".
+    const strip = page.getByTestId('review-summary');
+    assert.match(await strip.innerText(), new RegExp(`${before} phát hiện`));
+    assert.match(await strip.innerText(), /Cần đặt cầu lên bản đồ trước/);
+    assert.doesNotMatch(await strip.innerText(), /(^|\s)đạt/i);
+
     // Áp dụng: số vi phạm sau khi chạy lại thật phải giảm đúng như phương án đã báo.
     await page.getByTestId('variant-apply').click();
     const list = page.getByTestId('revision-list');
@@ -58,6 +64,8 @@ const out = process.env.E2E_OUT;
     await legal.getByRole('row', {name:/QCVN 117:2024\/BGTVT/}).getByText('Chưa tra được').waitFor();
     await legal.getByText('Phần pháp lý chưa kiểm').waitFor();
     if (out) await page.screenshot({path:path.join(out, 'phap-ly.png')});
+
+    await strip.getByText('do hệ thống đề xuất').waitFor({state:'detached'});
 
     // Đường đô thị chưa có bộ luật: danh sách rỗng không được trông như "đạt".
     await page.getByRole('button', {name:'Dự án mới'}).click();
