@@ -69,3 +69,20 @@ main:has(.drawing-results) { max-width: 1760px; }
 .clearance-table small { display: block; color: var(--muted); }
 .clearance-table tr[data-result=intersects] { background: #fdecec; }
 .clearance-table tr[data-result=insufficient_data] { background: #fff8e0; }
+
+.variants-panel .row label { color: inherit; }
+.variants-panel caption, .clearance-table caption { text-align: left; font-weight: 600; padding: 6px 0; }
+.revision-list { display: grid; gap: 8px; padding-left: 20px; }
+.revision-list li > * { margin-inline-end: 10px; }
+.profile-compare { margin: 12px 0; --before: #257de0; --after: #f47230; }
+.profile-compare figcaption { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; }
+.profile-compare figcaption i { display: inline-block; width: 16px; height: 3px; margin-right: 6px; vertical-align: middle; border-radius: 2px; background: var(--before); }
+.profile-compare figcaption i.after { background: var(--after); }
+.profile-compare svg { width: 100%; display: block; touch-action: pan-y; }
+.profile-compare text { font-size: 11px; fill: var(--muted); }
+.profile-compare .grid { stroke: var(--line); }
+.profile-compare .cross { stroke: var(--muted); stroke-dasharray: 3 3; }
+.profile-compare path { fill: none; stroke: var(--before); stroke-width: 2; }
+.profile-compare path.after { stroke: var(--after); }
+.profile-compare circle { fill: var(--before); stroke: white; stroke-width: 2; }
+.profile-compare circle.after { fill: var(--after); }

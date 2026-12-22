@@ -60,3 +60,4 @@ for file in tuyen_mau.xml tuyen_mau.dxf; do
 done
 node docs/drawing/e2e/placement.cjs
 E2E_OUT="${E2E_OUTPUT_DIR:-$tmp}/clearance" node docs/drawing/e2e/clearance.cjs
+E2E_OUT="${E2E_OUTPUT_DIR:-$tmp}/variants" node docs/drawing/e2e/variants.cjs

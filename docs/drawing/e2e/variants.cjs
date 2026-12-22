@@ -1,0 +1,57 @@
+// G5: tìm phương án, áp dụng thành phiên bản mới, chạy lại bộ luật thật, rồi quay lại bản cũ.
+const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const origin = process.env.E2E_BASE_URL || 'http://127.0.0.1:5173';
+const root = path.resolve(__dirname, '../../..');
+const out = process.env.E2E_OUT;
+
+(async () => {
+  const browser = await chromium.launch(process.env.E2E_CHROMIUM ? {executablePath:process.env.E2E_CHROMIUM} : {});
+  try {
+    const page = await browser.newPage({viewport:{width:1180,height:760}});
+    await page.route('**/*', r => new URL(r.request().url()).origin === origin ? r.continue() : r.abort());
+    page.setDefaultTimeout(20000);
+    await page.goto(origin);
+    await page.locator('input').first().fill('admin');
+    await page.locator('input[type=password]').fill(process.env.E2E_PASSWORD);
+    await page.getByRole('button', {name:'Đăng nhập'}).click();
+    await page.getByRole('button', {name:'Duyệt bản vẽ'}).click();
+    await page.getByPlaceholder('Tên tuyến đường').fill('Thử phương án');
+    await page.getByTestId('drawing-new-project').click();
+    await page.getByTestId('drawing-upload').setInputFiles(path.join(root, 'samples/drawing/tuyen_mau.xml'));
+    await page.getByText('Đã tải lên').waitFor();
+    await page.getByTestId('drawing-process').click();
+    const heading = page.getByText(/^Vi phạm \(\d+\)$/);
+    await heading.waitFor({timeout:60000});
+    const count = async () => Number((await heading.innerText()).match(/\d+/)[0]);
+    const before = await count();
+    const ids = async () => (await page.getByTestId('violation-row').allInnerTexts()).map(t => t.match(/[A-Z]-[A-Z]+/)[0]).sort();
+    const original = await ids();
+
+    await page.getByRole('tab', {name:'Phương án'}).click();
+    await page.getByTestId('variants-search').click();
+    const summary = await page.getByTestId('variant-count').innerText();
+    const [, from, to] = summary.match(/(\d+) → (\d+) vi phạm/).map(Number);
+    assert.ok(to < from, summary);
+    await page.getByRole('img', {name:/So sánh trắc dọc/}).hover();
+    await page.getByText(/Lý trình .* m → /).waitFor();
+    if (out) { fs.mkdirSync(out, {recursive:true}); await page.screenshot({path:path.join(out, 'variants.png')}); }
+
+    // Áp dụng: số vi phạm sau khi chạy lại thật phải giảm đúng như phương án đã báo.
+    await page.getByTestId('variant-apply').click();
+    const list = page.getByTestId('revision-list');
+    await list.getByText('phuong-an-1.json').waitFor({timeout:60000});
+    await page.getByTestId('variants-result').waitFor({state:'detached', timeout:60000});
+    await page.getByRole('tab', {name:'Kiểm tiêu chuẩn'}).click();
+    assert.equal(before - await count(), from - to);
+
+    await page.getByRole('tab', {name:'Phương án'}).click();
+    await list.locator('li', {hasText:'tuyen_mau.xml'}).getByRole('button', {name:'Quay lại bản này'}).click();
+    await list.locator('li', {hasText:'tuyen_mau.xml'}).getByText('đang dùng').waitFor();
+    await page.getByRole('tab', {name:'Kiểm tiêu chuẩn'}).click();
+    assert.deepEqual(await ids(), original);
+    console.log(`PASS G5: ${from} → ${to} vi phạm, áp dụng, chạy lại khớp, quay lại bản cũ.`);
+  } finally { await browser.close(); }
+})().catch(e => { console.error(e); process.exit(1); });

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createProject, processProject, uploadFile, sendArea, sendSketch, saveDrawing, loadProject, type RecentProject, type RuleMode } from "./api";
+import { createProject, processProject, uploadFile, sendArea, sendSketch, saveDrawing, loadProject, type Position, type RecentProject, type RuleMode } from "./api";
 import { RuleCoverage, RuleModeSelect } from "./RuleCoverage";
 import { RecentProjects } from "./RecentProjects";
 import { MapViewer } from "./MapViewer";
 import { PlacementPanel, type BridgeFile, type Pair, type Picker } from "./PlacementPanel";
 import { ClearancePanel, type ClearanceFinding, type Obstacle } from "./ClearancePanel";
+import { VariantsPanel } from "./VariantsPanel";
+import type { Pvi } from "./ProfileCompare";
 import { ViolationPanel } from "./ViolationPanel";
 import {SiteMap} from "./SiteMap";
 import {ImageTrace} from "./ImageTrace";
@@ -18,8 +20,8 @@ const provinces: Record<string, string> = {
   "Bắc Ninh": "EPSG:9209", "Nghệ An": "EPSG:9208",
 };
 
-type Tab = "rules" | "place" | "clearance";
-const tabs: [Tab, string][] = [["rules","Kiểm tiêu chuẩn"],["place","Đặt cầu"],["clearance","Giao cắt"]];
+type Tab = "rules" | "variants" | "place" | "clearance";
+const tabs: [Tab, string][] = [["rules","Kiểm tiêu chuẩn"],["variants","Phương án"],["place","Đặt cầu"],["clearance","Giao cắt"]];
 
 export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;userId:number }) {
   const [restored, setRestored] = useState(false);
@@ -38,9 +40,10 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
   const [picker,setPicker] = useState<Picker|null>(null);
   const onPicker = useCallback((next:Picker|null)=>setPicker(()=>next), []);
   const [tab,setTab] = useState<Tab>("rules");
+  const [preview,setPreview] = useState<Position[]|null>(null);
   const [obstacles,setObstacles] = useState<Obstacle[]>([]);
   const [findings,setFindings] = useState<ClearanceFinding[]>([]);
-  useEffect(()=>{setBridge(null);setAnchor(null);onPicker(null);setObstacles([]);setFindings([]);setTab("rules");},[id,onPicker]);
+  useEffect(()=>{setBridge(null);setAnchor(null);onPicker(null);setObstacles([]);setFindings([]);setPreview(null);setTab("rules");},[id,onPicker]);
   const [result, setResult] = useState<Awaited<ReturnType<typeof processProject>>>();
   const [selection, setSelection] = useState<{ id?: string; at?: Pair }>({});
   const [mode,setMode]=useState<"file"|"map"|"image">("file");
@@ -106,6 +109,19 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
       const data = await processProject(id, controller.current.signal, setBusy, ruleMode);
       setWarnings([...new Set([data.warning, ...data.drawing.model.source.warnings,
         ...data.drawing.advisories.map(v => v.explanation)])]);
+      setResult(data);
+    });
+  }
+
+  /** Sau khi áp dụng phương án hoặc quay lại bản cũ: lấy kết quả của bản hiện hành, chưa có thì chạy kiểm. */
+  async function reload(ready: boolean) {
+    setSelection({});
+    if (!ready) return process(false);
+    await run("Đang mở kết quả…", async () => {
+      controller.current = new AbortController();
+      const { signal } = controller.current;
+      const data = await loadProject(id, signal).catch(() => processProject(id, signal, setBusy, ruleMode));
+      setWarnings([...new Set([data.warning, ...data.drawing.model.source.warnings, ...data.drawing.advisories.map(v => v.explanation)])]);
       setResult(data);
     });
   }
@@ -235,7 +251,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
     </div>}
     {result && <div className="drawing-results">
       <MapViewer area={area} onSelect={id=>{setSelection({id});setTab("rules");}} id={id} drawing={result.drawing} violations={result.violations} selection={selection}
-        onOverview={() => setSelection({})} picker={picker} anchor={anchor} bridge={bridge} obstacles={obstacles} findings={findings} />
+        onOverview={() => setSelection({})} picker={picker} anchor={anchor} bridge={bridge} obstacles={obstacles} findings={findings} compare={preview} />
       <div className="drawing-tools">
         <div role="tablist" aria-label="Các bước làm việc" className="drawing-tabs">
           {tabs.map(([key,label])=><button key={key} type="button" role="tab" id={"tab-"+key} aria-controls={"panel-"+key}
@@ -245,6 +261,10 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
         <div role="tabpanel" id="panel-rules" aria-labelledby="tab-rules" hidden={tab!=="rules"}>
           <ViolationPanel id={id} violations={result.violations} selected={selection.id} onSelect={id => setSelection({ id })} />
           <RuleCoverage coverage={result.coverage}/>
+        </div>
+        <div role="tabpanel" id="panel-variants" aria-labelledby="tab-variants" hidden={tab!=="variants"}>
+          <VariantsPanel key={id} id={id} mode={ruleMode} busy={!!busy} profile={result.drawing.model.alignment.vertical as Pvi[]}
+            onPreview={setPreview} onChanged={reload}/>
         </div>
         <div role="tabpanel" id="panel-place" aria-labelledby="tab-place" hidden={tab!=="place"}>
           <PlacementPanel key={id} id={id} active={tab==="place"} onPicker={onPicker} onBridge={setBridge} onAnchor={setAnchor} />
