@@ -1,0 +1,910 @@
+"""Đọc bình đồ tuyến từ PDF dạng vector thành ứng viên tim tuyến chờ người xác nhận.
+
+Chỉ đọc đường vector (`page.get_drawings()`) và chữ có sẵn trong PDF (`get_text("dict")`). Không OCR,
+không đoán: thiếu tỉ lệ thì không ra số mét, PDF không có gốc tọa độ dự án nên tọa độ mét chỉ là
+tọa độ cục bộ theo trang (gốc tại đầu ứng viên, trục y hướng lên mép trên trang, không phải hướng Bắc).
+
+Mọi ngưỡng ở đây (dung sai khớp, dung sai nối nét, khoảng cách gán nhãn, dung sai lệch bán kính) là
+tham số hình học của bộ đọc, giả định minh họa, chưa duyệt. Không phải ngưỡng tiêu chuẩn TCVN.
+"""
+
+import hashlib
+import itertools
+import re
+import unicodedata
+from collections import defaultdict
+from dataclasses import dataclass
+from math import atan2, degrees, floor, hypot, isfinite, remainder, tau
+from typing import Literal
+
+import numpy as np
+import pymupdf
+from app.drawing.models import Alignment, Arc, Horizontal, Line, Project, Source
+from app.infra.models import AlignmentEntry, InfraModel, InfraProject, Provenance
+from pydantic import BaseModel
+from shapely.geometry import LineString as ShapelyLine
+from shapely.geometry import Point as ShapelyPoint
+
+# 1 pt = 1/72 inch = 0,3527777 mm trên giấy.
+PT_TO_PAPER_M = 0.0254 / 72
+_MAX_ITEMS = 200_000
+_MAX_CANDIDATES = 5
+_MAX_CHAIN_ITEMS = 5_000  # giới hạn thời gian khớp tham lam O(n²) trên một chuỗi
+
+type XY = tuple[float, float]
+type BBox = tuple[float, float, float, float]
+type Selection = Literal["layer", "style", "longest"]
+
+
+class PdfPlanError(ValueError):
+    """PDF không đọc được hoặc tham số không hợp lệ."""
+
+
+class PdfLabel(BaseModel):
+    kind: Literal["station", "radius", "scale"]
+    text: str
+    value: float  # station: mét theo nhãn; radius: mét theo nhãn; scale: mẫu số tỉ lệ
+    bbox: BBox  # pt, gốc góc dưới trái trang, trục y lên
+    distance_pt: float | None = None  # khoảng cách tới ứng viên chính
+    along_m: float | None = None  # vị trí chiếu lên ứng viên chính, tính từ đầu ứng viên
+    element_index: int | None = None  # nhãn bán kính: chỉ số cung được gán
+
+
+class PdfElement(BaseModel):
+    type: Literal["line", "arc"]
+    start_pt: XY
+    end_pt: XY
+    length_pt: float
+    radius_pt: float | None = None
+    center_pt: XY | None = None
+    dir: Literal["left", "right"] | None = None
+    max_residual_pt: float
+    sta_start_m: float | None = None  # từ đầu ứng viên, chưa gắn lý trình bản vẽ
+    length_m: float | None = None
+    radius_m: float | None = None
+    label_radius_m: float | None = None
+    radius_deviation_pct: float | None = None
+
+
+class PdfCandidate(BaseModel):
+    id: str
+    selection: Selection
+    layer: str | None
+    color: str | None
+    width: float | None
+    length_pt: float
+    length_m: float | None
+    reversed: bool  # đã đảo chiều để lý trình nhãn tăng dần
+    bbox: BBox
+    points_pt: list[XY]
+    points_local_m: list[XY] | None
+    elements: list[PdfElement]
+
+
+class PdfPlanResult(BaseModel):
+    status: Literal["ok", "needs_ocr", "no_vector", "no_candidate"]
+    file_sha256: str
+    page: int | None
+    page_count: int
+    scale_denominator: float | None
+    scale_source: Literal["text", "parameter"] | None
+    meters_per_pt: float | None
+    candidates: list[PdfCandidate]
+    labels: list[PdfLabel]
+    warnings: list[str]
+    confirmed: Literal[False] = False
+
+
+@dataclass
+class _Item:
+    kind: Literal["l", "c"]
+    points: np.ndarray  # (n, 2), y lên
+    path: int
+
+    def reversed(self) -> "_Item":
+        return _Item(self.kind, self.points[::-1].copy(), self.path)
+
+
+@dataclass
+class _Path:
+    layer: str
+    color: str | None
+    width: float | None
+    items: list[_Item]
+
+
+def _plain(text: str) -> str:
+    """Bỏ dấu tiếng Việt và viết hoa để so khớp từ khóa."""
+    text = unicodedata.normalize("NFD", text).replace("đ", "d").replace("Đ", "D")
+    return "".join(c for c in text if unicodedata.category(c) != "Mn").upper()
+
+
+def _hex(color: tuple[float, ...] | None) -> str | None:
+    if not color or len(color) != 3:
+        return None
+    return "#" + "".join(f"{round(max(0.0, min(1.0, c)) * 255):02x}" for c in color)
+
+
+def _parse_hex(value: str) -> tuple[int, int, int]:
+    match = re.fullmatch(r"#?([0-9a-fA-F]{6})", value.strip())
+    if not match:
+        raise PdfPlanError("Màu phải ở dạng #rrggbb.")
+    h = match.group(1)
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+
+
+def _bezier(p0: XY, p1: XY, p2: XY, p3: XY, samples: int) -> np.ndarray:
+    t = np.linspace(0, 1, samples + 1)[:, None]
+    a, b, c, d = (np.array(p) for p in (p0, p1, p2, p3))
+    return (1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t**2 * c + t**3 * d
+
+
+def _merge_short(items: list[_Item], min_len: float) -> list[_Item]:
+    """Gộp dây cung ngắn hơn dung sai nối vào nét thẳng liền kề, nếu không phép nối sẽ dồn hai đầu
+    của chúng vào cùng một nút. Nét ngắn còn sót (đứng riêng) bị bỏ."""
+
+    def joinable(a: _Item, b: _Item) -> bool:
+        return a.kind == b.kind == "l" and hypot(*(a.points[-1] - b.points[0])) <= 1e-9
+
+    out: list[_Item] = []
+    for item in items:
+        if out and joinable(out[-1], item) and _length(out[-1].points) < min_len:
+            out[-1] = _Item("l", np.array([out[-1].points[0], item.points[-1]]), item.path)
+        else:
+            out.append(item)
+    if len(out) > 1 and joinable(out[-2], out[-1]) and _length(out[-1].points) < min_len:
+        out[-2:] = [_Item("l", np.array([out[-2].points[0], out[-1].points[-1]]), out[-1].path)]
+    return [it for it in out if it.kind != "l" or _length(it.points) >= min_len]
+
+
+def _paths(page: pymupdf.Page, samples: int, min_len: float) -> list[_Path]:
+    height = page.rect.height
+    x0, y0 = page.rect.x0, page.rect.y0
+
+    def up(p: pymupdf.Point) -> XY:
+        return (float(p.x - x0), float(height - (p.y - y0)))
+
+    result: list[_Path] = []
+    count = 0
+    for drawing in page.get_drawings():
+        if "s" not in (drawing.get("type") or ""):
+            continue  # chỉ lấy nét vẽ, bỏ vùng tô
+        items: list[_Item] = []
+        for raw in drawing["items"]:
+            if raw[0] == "l":
+                pts = np.array([up(raw[1]), up(raw[2])])
+                kind = "l"
+            elif raw[0] == "c":
+                pts = _bezier(*(up(p) for p in raw[1:5]), samples)
+                kind = "c"
+            else:
+                continue  # hình chữ nhật, tứ giác: không phải tim tuyến
+            if not np.all(np.isfinite(pts)) or hypot(*(pts[-1] - pts[0])) == 0 and kind == "l":
+                continue
+            items.append(_Item(kind, pts, len(result)))
+        if drawing.get("closePath") and items:
+            first, last = items[0].points[0], items[-1].points[-1]
+            if hypot(*(first - last)) > 0:
+                items.append(_Item("l", np.array([last, first]), len(result)))
+        items = _merge_short(items, min_len)
+        count += len(items)
+        if count > _MAX_ITEMS:
+            raise PdfPlanError("Trang có quá nhiều nét vector để đọc.")
+        if items:
+            width = drawing.get("width")
+            result.append(
+                _Path(
+                    layer=drawing.get("layer") or "",
+                    color=_hex(drawing.get("color")),
+                    width=float(width) if width is not None else None,
+                    items=items,
+                )
+            )
+    return result
+
+
+def _chains(items: list[_Item], tol: float) -> list[list[_Item]]:
+    """Nối các nét có đầu mút trùng nhau (trong dung sai) thành chuỗi không phân nhánh."""
+    grid: dict[tuple[int, int], list[tuple[int, np.ndarray]]] = defaultdict(list)
+    node_of: list[int] = []
+    nodes = 0
+    for item in items:
+        for p in (item.points[0], item.points[-1]):
+            gx, gy = floor(p[0] / tol), floor(p[1] / tol)
+            found = None
+            for u in range(gx - 1, gx + 2):
+                for v in range(gy - 1, gy + 2):
+                    for node, q in grid.get((u, v), ()):
+                        if hypot(*(p - q)) <= tol:
+                            found = node
+                            break
+            if found is None:
+                found = nodes
+                nodes += 1
+                grid[gx, gy].append((found, p))
+            node_of.append(found)
+    adjacency: dict[int, list[int]] = defaultdict(list)  # nút -> đầu mút (2*i + j)
+    for end, node in enumerate(node_of):
+        adjacency[node].append(end)
+    used = [False] * len(items)
+
+    def walk(end: int) -> list[_Item]:
+        chain = []
+        while True:
+            i = end // 2
+            if used[i]:
+                break
+            used[i] = True
+            chain.append(items[i] if end % 2 == 0 else items[i].reversed())
+            node = node_of[end ^ 1]
+            nxt = [e for e in adjacency[node] if e != (end ^ 1) and not used[e // 2]]
+            if len(adjacency[node]) != 2 or not nxt:
+                break
+            end = nxt[0]
+        return chain
+
+    chains = []
+    for node, ends in adjacency.items():
+        if len(ends) != 2:
+            for end in ends:
+                if not used[end // 2]:
+                    chains.append(walk(end))
+    for i in range(len(items)):  # còn lại là vòng kín
+        if not used[i]:
+            chains.append(walk(2 * i))
+    return chains
+
+
+def _run_points(chain: list[_Item], i: int, j: int) -> np.ndarray:
+    parts = [chain[i].points] + [chain[k].points[1:] for k in range(i + 1, j + 1)]
+    return np.vstack(parts)
+
+
+def _length(points: np.ndarray) -> float:
+    return float(np.sum(np.hypot(*np.diff(points, axis=0).T)))
+
+
+def _fit_circle(points: np.ndarray) -> tuple[np.ndarray, float] | None:
+    mean = points.mean(axis=0)
+    p = points - mean
+    a = np.column_stack([2 * p, np.ones(len(p))])
+    b = (p**2).sum(axis=1)
+    try:
+        (cx, cy, c), *_ = np.linalg.lstsq(a, b, rcond=None)
+    except np.linalg.LinAlgError:
+        return None
+    r2 = c + cx**2 + cy**2
+    if not isfinite(r2) or r2 <= 0:
+        return None
+    center, radius = np.array([cx, cy]), float(np.sqrt(r2))
+    # Vài bước Gauss-Newton theo sai số hình học để bỏ thiên lệch của nghiệm đại số.
+    for _ in range(5):
+        d = p - center
+        dist = np.hypot(*d.T)
+        if np.any(dist == 0):
+            return None
+        jac = np.column_stack([-d / dist[:, None], -np.ones(len(p))])
+        step, *_ = np.linalg.lstsq(jac, -(dist - radius), rcond=None)
+        center, radius = center + step[:2], radius + float(step[2])
+    if not isfinite(radius) or radius <= 0:
+        return None
+    return center + mean, radius
+
+
+def _fit(chain: list[_Item], i: int, j: int, tol: float) -> tuple[PdfElement, np.ndarray] | None:
+    pts = _run_points(chain, i, j)
+    start, end = pts[0], pts[-1]
+    chord = end - start
+    size = hypot(*chord)
+    if size > 0:
+        normal = np.array([-chord[1], chord[0]]) / size
+        offsets = (pts - start) @ normal
+        along = (pts - start) @ (chord / size)
+        if np.max(np.abs(offsets)) <= tol and np.all(np.diff(along) >= -tol):
+            element = PdfElement(
+                type="line",
+                start_pt=tuple(start),
+                end_pt=tuple(end),
+                length_pt=size,
+                max_residual_pt=float(np.max(np.abs(offsets))),
+            )
+            return element, pts
+    # Cung từ nét thẳng cần ít nhất ba dây cung, vì ba điểm luôn nằm trên một đường tròn.
+    if all(chain[k].kind == "l" for k in range(i, j + 1)) and j - i < 2:
+        return None
+    if len(pts) < 3:
+        return None
+    fitted = _fit_circle(pts)
+    if fitted is None:
+        return None
+    center, radius = fitted
+    # Trung điểm dây cung cũng phải sát đường tròn (độ võng), nếu không một đoạn thẳng dài
+    # cùng vài dây cung sẽ khớp nhầm thành một cung bán kính lớn.
+    mids = [chain[k].points.mean(axis=0) for k in range(i, j + 1) if chain[k].kind == "l"]
+    probe = np.vstack([pts, *mids]) if mids else pts
+    residual = float(np.max(np.abs(np.hypot(*(probe - center).T) - radius)))
+    if residual > tol or radius > 1e7:
+        return None
+    angles = np.arctan2(pts[:, 1] - center[1], pts[:, 0] - center[0])
+    steps = np.array([remainder(b - a, tau) for a, b in itertools.pairwise(angles)])
+    steps = steps[np.abs(steps) > 1e-12]
+    if not len(steps) or not (np.all(steps > 0) or np.all(steps < 0)):
+        return None
+    sweep = float(np.sum(steps))
+    if abs(sweep) >= tau:
+        return None
+    element = PdfElement(
+        type="arc",
+        start_pt=tuple(start),
+        end_pt=tuple(end),
+        length_pt=radius * abs(sweep),
+        radius_pt=radius,
+        center_pt=(float(center[0]), float(center[1])),
+        dir="left" if sweep > 0 else "right",
+        max_residual_pt=residual,
+    )
+    return element, pts
+
+
+def _segment(chain: list[_Item], tol: float, warnings: list[str]) -> list[tuple[PdfElement, np.ndarray]]:
+    """Tách chuỗi thành đoạn thẳng và cung tròn, tham lam theo từng nét gốc, rồi chỉnh ranh giới."""
+    chain = list(chain)
+    runs: list[list[int]] = []  # [i, j] chỉ số nét đầu, cuối của mỗi yếu tố
+    i = 0
+    while i < len(chain):
+        if _fit(chain, i, i, tol) is None:
+            # Đường Bézier không khớp thẳng hay cung (ví dụ chữ S): tách thành các dây cung.
+            item = chain[i]
+            chain[i : i + 1] = [
+                _Item("l", item.points[k : k + 2].copy(), item.path) for k in range(len(item.points) - 1)
+            ]
+            continue
+        # Mở rộng kiểu phi nước đại (bước gấp đôi) để chuỗi dài không tốn O(n²) lần khớp;
+        # bước 1 thất bại thì thử thêm j+2 vì cung từ nét thẳng cần ít nhất ba dây cung.
+        j, step = i, 1
+        while True:
+            k = min(j + step, len(chain) - 1)
+            if k > j and _fit(chain, i, k, tol) is not None:
+                j, step = k, step * 2
+            elif step > 1:
+                step = 1
+            elif j + 2 < len(chain) and _fit(chain, i, j + 2, tol) is not None:
+                j += 2
+            else:
+                break
+        runs.append([i, j])
+        i = j + 1
+
+    def kind(run: list[int]) -> str:
+        fit = _fit(chain, run[0], run[1], tol)
+        return fit[0].type if fit else ""
+
+    # Đoạn thẳng tham lam hay nuốt vài dây cung đầu của cung kề: trả các dây cung đó về cho cung.
+    for left, right in itertools.pairwise(runs):
+        if kind(left) == "line" and kind(right) == "arc":
+            while left[1] > left[0] and (f := _fit(chain, left[1], right[1], tol)) and f[0].type == "arc":
+                left[1] -= 1
+                right[0] -= 1
+        elif kind(left) == "arc" and kind(right) == "line":
+            while right[1] > right[0] and (f := _fit(chain, left[0], right[0], tol)) and f[0].type == "arc":
+                left[1] += 1
+                right[0] += 1
+    out = [fit for run in runs if (fit := _fit(chain, run[0], run[1], tol)) is not None]
+    if len(out) != len(runs):
+        raise PdfPlanError("Không tách được tim tuyến thành đoạn thẳng và cung.")
+    if any(e.type == "line" and len(p) > 2 and e.max_residual_pt > tol / 2 for e, p in out):
+        warnings.append("Có đoạn thẳng khớp sát dung sai, nên kiểm tra lại bằng mắt.")
+    return out
+
+
+def _unique(seq: list[str]) -> list[str]:
+    return list(dict.fromkeys(seq))
+
+
+_STATION = re.compile(r"\bKM\s*(\d+)\s*\+\s*(\d{1,3}(?:[.,]\d+)?)(?![\d.,])")
+_RADIUS = re.compile(r"(?<![A-Z0-9])R\s*=\s*(\d+(?:[.,]\d+)?)")
+_SCALE = re.compile(r"(?:\bT[IY]\s*LE\b|\bTL\b|\bSCALE\b)\s*[:.]?\s*1\s*[:/]\s*(\d{1,3}(?:\.\d{3})+|\d+)")
+_SCALE_ALONE = re.compile(r"\s*1\s*/\s*(\d{3,6})\s*")
+
+
+def _texts(page: pymupdf.Page) -> list[tuple[str, BBox, bool]]:
+    """Các dòng chữ (y lên) và thêm cả khối nhiều dòng, vì chữ tỉ lệ có thể xuống dòng."""
+    height = page.rect.height
+    x0, y0 = page.rect.x0, page.rect.y0
+    out = []
+    for block in page.get_text("dict").get("blocks", []):
+        lines = []
+        for line in block.get("lines", []):
+            text = unicodedata.normalize(
+                "NFC", "".join(span.get("text", "") for span in line.get("spans", []))
+            )
+            if text.strip():
+                a, b, c, d = line["bbox"]
+                lines.append((text, (a - x0, height - (d - y0), c - x0, height - (b - y0)), False))
+        out.extend(lines)
+        if len(lines) > 1:
+            boxes = np.array([box for _, box, _ in lines])
+            box = (boxes[:, 0].min(), boxes[:, 1].min(), boxes[:, 2].max(), boxes[:, 3].max())
+            out.append((" ".join(t for t, _, _ in lines), tuple(float(v) for v in box), True))
+    return out
+
+
+def _number(raw: str) -> float:
+    return float(raw.replace(",", "."))
+
+
+def _labels(texts: list[tuple[str, BBox, bool]]) -> list[PdfLabel]:
+    labels: list[PdfLabel] = []
+    scales: set[float] = set()
+    for text, box, is_block in texts:
+        plain = _plain(text)
+        box = tuple(round(v, 3) for v in box)
+        found = [m for m in _SCALE.finditer(plain)]
+        values = [float(re.sub(r"[.\s]", "", m.group(1))) for m in found]
+        if not is_block and (m := _SCALE_ALONE.fullmatch(plain)) is not None:
+            found.append(m)
+            values.append(float(m.group(1)))
+        for m, value in zip(found, values, strict=True):
+            if 1 <= value <= 1e6 and value not in scales:  # khối lặp lại dòng: giữ lần đầu
+                scales.add(value)
+                labels.append(PdfLabel(kind="scale", text=m.group(0).strip(), value=value, bbox=box))
+        if is_block:
+            continue
+        for m in _STATION.finditer(plain):
+            value = int(m.group(1)) * 1000 + _number(m.group(2))
+            labels.append(PdfLabel(kind="station", text=m.group(0).strip(), value=value, bbox=box))
+        for m in _RADIUS.finditer(plain):
+            labels.append(
+                PdfLabel(kind="radius", text=m.group(0).strip(), value=_number(m.group(1)), bbox=box)
+            )
+    return [lb for lb in labels if isfinite(lb.value) and lb.value > 0 or lb.kind == "station"]
+
+
+def _center(box: BBox) -> ShapelyPoint:
+    return ShapelyPoint((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+
+
+def _select(
+    paths: list[_Path], layer: str | None, color: str | None, width: float | None
+) -> tuple[Selection, list[int]]:
+    if layer is not None or color is not None or width is not None:
+        rgb = _parse_hex(color) if color is not None else None
+        chosen = []
+        for k, path in enumerate(paths):
+            if layer is not None and path.layer.casefold() != layer.casefold():
+                continue
+            if rgb is not None and (
+                path.color is None
+                or max(abs(a - b) for a, b in zip(_parse_hex(path.color), rgb, strict=True)) > 2
+            ):
+                continue
+            if width is not None and (
+                path.width is None or abs(path.width - width) > max(0.05, 0.05 * width)
+            ):
+                continue
+            chosen.append(k)
+        return "style", chosen
+    keyed = [k for k, path in enumerate(paths) if any(w in _plain(path.layer) for w in ("TIM", "CENTER"))]
+    if keyed:
+        return "layer", keyed
+    return "longest", list(range(len(paths)))
+
+
+def _style(paths: list[_Path], chain: list[_Item]) -> tuple[str | None, str | None, float | None]:
+    owners = {item.path for item in chain}
+    layers = {paths[k].layer for k in owners}
+    colors = {paths[k].color for k in owners}
+    widths = {paths[k].width for k in owners}
+    return (
+        layers.pop() or None if len(layers) == 1 else None,
+        colors.pop() if len(colors) == 1 else None,
+        widths.pop() if len(widths) == 1 else None,
+    )
+
+
+def _orient(chain: list[_Item], stations: list[PdfLabel], max_dist: float) -> bool:
+    """Đảo chuỗi nếu các nhãn lý trình gần tuyến giảm dần theo chiều chuỗi."""
+    line = ShapelyLine(np.vstack([chain[0].points] + [it.points[1:] for it in chain[1:]]))
+    near = [
+        (line.project(_center(s.bbox)), s.value)
+        for s in stations
+        if line.distance(_center(s.bbox)) <= max_dist
+    ]
+    if len(near) < 2:
+        return False
+    along, value = np.array(near).T
+    if np.ptp(along) == 0 or np.ptp(value) == 0:
+        return False
+    return float(np.corrcoef(along, value)[0, 1]) < 0
+
+
+def _bbox(points: np.ndarray) -> BBox:
+    return (
+        float(points[:, 0].min()),
+        float(points[:, 1].min()),
+        float(points[:, 0].max()),
+        float(points[:, 1].max()),
+    )
+
+
+@dataclass(frozen=True)
+class _Options:
+    page: int | None
+    scale: float | None
+    layer: str | None
+    color: str | None
+    width: float | None
+    fit_tol: float
+    join_tol: float
+    max_dist: float
+    radius_pct: float
+    samples: int
+
+
+def read_pdf_plan(
+    data: bytes,
+    *,
+    page: int | None = None,
+    scale: float | None = None,
+    layer: str | None = None,
+    color: str | None = None,
+    width: float | None = None,
+    fit_tolerance_pt: float = 0.5,
+    join_tolerance_pt: float = 0.5,
+    label_max_distance_pt: float = 200.0,
+    radius_tolerance_pct: float = 1.0,
+    bezier_samples: int = 16,
+) -> PdfPlanResult:
+    """Đọc một trang PDF vector thành ứng viên tim tuyến chưa xác nhận.
+
+    `page` đánh số từ 1; bỏ trống thì đọc trang đầu tiên có nét vector. `scale` là mẫu số tỉ lệ
+    (1000 cho 1:1000) và được ưu tiên hơn chữ tỉ lệ trên bản vẽ. `layer`, `color` (#rrggbb), `width` (pt)
+    là bộ lọc nét do người dùng chọn. Các dung sai tính bằng point trên giấy, giả định minh họa, chưa duyệt.
+    """
+    for name, value in (
+        ("fit_tolerance_pt", fit_tolerance_pt),
+        ("join_tolerance_pt", join_tolerance_pt),
+        ("label_max_distance_pt", label_max_distance_pt),
+        ("radius_tolerance_pct", radius_tolerance_pct),
+    ):
+        if not isfinite(value) or value <= 0:
+            raise PdfPlanError(f"{name} phải là số dương.")
+    if scale is not None and (not isfinite(scale) or not 1 <= scale <= 1e6):
+        raise PdfPlanError("Mẫu số tỉ lệ phải từ 1 đến 1 000 000.")
+    if not 2 <= bezier_samples <= 256:
+        raise PdfPlanError("bezier_samples phải từ 2 đến 256.")
+    if width is not None and (not isfinite(width) or width < 0):
+        raise PdfPlanError("Bề rộng nét phải là số không âm.")
+    if color is not None:
+        _parse_hex(color)
+    options = _Options(
+        page,
+        scale,
+        layer,
+        color,
+        width,
+        fit_tolerance_pt,
+        join_tolerance_pt,
+        label_max_distance_pt,
+        radius_tolerance_pct,
+        bezier_samples,
+    )
+    sha = hashlib.sha256(data).hexdigest()
+    try:
+        doc = pymupdf.open(stream=data, filetype="pdf")
+    except Exception as exc:
+        raise PdfPlanError("Không đọc được PDF, hãy kiểm tra tệp.") from exc
+    with doc:
+        if doc.needs_pass:
+            raise PdfPlanError("PDF có mật khẩu, không đọc được.")
+        if page is not None and not 1 <= page <= doc.page_count:
+            raise PdfPlanError(f"Tệp có {doc.page_count} trang, không có trang {page}.")
+        try:
+            return _read(doc, sha, options)
+        except PdfPlanError:
+            raise
+        except Exception as exc:  # cấu trúc PDF hỏng giữa chừng
+            raise PdfPlanError("Không đọc được nội dung PDF, hãy kiểm tra tệp.") from exc
+
+
+def _has_strokes(pg: pymupdf.Page) -> bool:
+    return any("s" in (d.get("type") or "") and d.get("items") for d in pg.get_drawings())
+
+
+def _scale(
+    labels: list[PdfLabel], scale: float | None, warnings: list[str]
+) -> tuple[float | None, str | None]:
+    found = sorted({lb.value for lb in labels if lb.kind == "scale"})
+    shown = ", ".join(f"1:{v:g}" for v in found)
+    if scale is not None:
+        if found and any(v != scale for v in found):
+            warnings.append(
+                f"Tỉ lệ nhập 1:{scale:g} khác tỉ lệ ghi trên bản vẽ ({shown}). Đang dùng tỉ lệ nhập."
+            )
+        return float(scale), "parameter"
+    if len(found) == 1:
+        warnings.append(
+            f"Tỉ lệ 1:{found[0]:g} đọc từ chữ trên bản vẽ. Nếu PDF đã bị in hoặc xuất co giãn thì chiều dài sai; "
+            "hãy đối chiếu một kích thước đã biết."
+        )
+        return found[0], "text"
+    if found:
+        warnings.append(
+            f"Bản vẽ ghi nhiều tỉ lệ ({shown}). Không tự chọn: hãy nhập tham số scale. Chưa ra số mét."
+        )
+    else:
+        warnings.append("Không xác định được tỉ lệ bản vẽ. Chưa ra số mét; hãy nhập tham số scale.")
+    return None, None
+
+
+def _polyline(chain: list[_Item]) -> np.ndarray:
+    return np.vstack([chain[0].points] + [it.points[1:] for it in chain[1:]])
+
+
+def _candidate(
+    n: int,
+    chain: list[_Item],
+    paths: list[_Path],
+    selection: Selection,
+    k: float | None,
+    stations: list[PdfLabel],
+    o: _Options,
+    warnings: list[str],
+) -> tuple[PdfCandidate, list[np.ndarray]]:
+    flipped = _orient(chain, stations, o.max_dist)
+    if flipped:
+        chain = [it.reversed() for it in reversed(chain)]
+    segments = _segment(chain, o.fit_tol, warnings)
+    points = _polyline(chain)
+    sta = 0.0
+    elements = []
+    for element, _ in segments:
+        if k is not None:
+            element.sta_start_m = sta
+            element.length_m = element.length_pt * k
+            element.radius_m = element.radius_pt * k if element.radius_pt else None
+            sta += element.length_m
+        elements.append(element)
+    layer, color, width = _style(paths, chain)
+    candidate = PdfCandidate(
+        id=f"C{n}",
+        selection=selection,
+        layer=layer,
+        color=color,
+        width=width,
+        length_pt=sum(e.length_pt for e in elements),
+        length_m=sta if k is not None else None,
+        reversed=flipped,
+        bbox=_bbox(points),
+        points_pt=[(float(x), float(y)) for x, y in points],
+        points_local_m=[(float(x), float(y)) for x, y in (points - points[0]) * k] if k is not None else None,
+        elements=elements,
+    )
+    return candidate, [pts for _, pts in segments]
+
+
+def _attach_labels(
+    main: PdfCandidate,
+    pieces: list[np.ndarray],
+    labels: list[PdfLabel],
+    k: float | None,
+    o: _Options,
+    warnings: list[str],
+) -> None:
+    line = ShapelyLine(main.points_pt)
+    for label in labels:
+        if label.kind == "scale":
+            continue
+        point = _center(label.bbox)
+        label.distance_pt = float(line.distance(point))
+        if label.kind == "station" and label.distance_pt <= o.max_dist and k is not None:
+            label.along_m = float(line.project(point)) * k
+    arcs = [(idx, ShapelyLine(pts)) for idx, pts in enumerate(pieces) if main.elements[idx].type == "arc"]
+    radius_labels = sorted(
+        (lb for lb in labels if lb.kind == "radius"),
+        key=lambda lb: min((shape.distance(_center(lb.bbox)) for _, shape in arcs), default=0.0),
+    )
+    for label in radius_labels:
+        if not arcs:
+            break
+        dist, idx = min((shape.distance(_center(label.bbox)), idx) for idx, shape in arcs)
+        if dist > o.max_dist:
+            continue
+        element = main.elements[idx]
+        if element.label_radius_m is not None:
+            warnings.append(f"Cung {idx} có nhiều nhãn bán kính gần; chỉ dùng nhãn gần nhất.")
+            continue
+        label.element_index = idx
+        element.label_radius_m = label.value
+        if element.radius_m is None:
+            warnings.append(f"Cung {idx}: có nhãn {label.text} nhưng chưa có tỉ lệ để so bán kính.")
+            continue
+        dev = (element.radius_m - label.value) / label.value * 100
+        element.radius_deviation_pct = dev
+        if abs(dev) > o.radius_pct:
+            warnings.append(
+                f"Cung {idx}: ghi {label.text} nhưng bán kính khớp từ nét là {element.radius_m:.2f} m "
+                f"(lệch {dev:+.2f}%). Cần kiểm tra tỉ lệ hoặc nhãn."
+            )
+    near = sorted((lb for lb in labels if lb.along_m is not None), key=lambda lb: lb.along_m or 0)
+    for a, b in itertools.pairwise(near):
+        d_label, d_drawn = b.value - a.value, (b.along_m or 0) - (a.along_m or 0)
+        if d_label > 0 and abs(d_drawn - d_label) / d_label > o.radius_pct / 100:
+            warnings.append(
+                f"Khoảng giữa {a.text} và {b.text} theo nhãn là {d_label:g} m nhưng đo trên nét là "
+                f"{d_drawn:.2f} m (vị trí chữ có thể lệch khỏi cọc, chỉ để tham khảo)."
+            )
+
+
+def _read(doc: pymupdf.Document, sha: str, o: _Options) -> PdfPlanResult:
+    warnings: list[str] = []
+    numbers = [o.page] if o.page is not None else list(range(1, doc.page_count + 1))
+    vector_pages = [n for n in numbers if _has_strokes(doc[n - 1])]
+
+    def result(status: str, number: int | None, **extra: object) -> PdfPlanResult:
+        fields: dict[str, object] = {
+            "scale_denominator": None,
+            "scale_source": None,
+            "meters_per_pt": None,
+            "candidates": [],
+            "labels": [],
+        }
+        fields.update(extra)
+        return PdfPlanResult(
+            status=status,
+            file_sha256=sha,
+            page=number,
+            page_count=doc.page_count,
+            warnings=_unique(warnings),
+            **fields,
+        )
+
+    if not vector_pages:
+        has_images = any(doc[n - 1].get_images() for n in numbers)
+        has_text = any(doc[n - 1].get_text().strip() for n in numbers)
+        if has_images and not has_text:
+            warnings.append(
+                "PDF chỉ chứa ảnh (bản quét). Cần OCR hoặc bản vẽ vector; bộ đọc này không đoán từ ảnh."
+            )
+            return result("needs_ocr", numbers[0])
+        warnings.append("Không có nét vector trên trang để đọc tim tuyến.")
+        if has_images:
+            warnings.append("Trang có ảnh nhúng: nếu tuyến nằm trong ảnh thì cần OCR, chưa hỗ trợ.")
+        return result("no_vector", numbers[0])
+    chosen = vector_pages[0]
+    if o.page is None and doc.page_count > 1:
+        warnings.append(
+            f"Tệp có {doc.page_count} trang, trang có nét vector: {', '.join(map(str, vector_pages))}. "
+            f"Đang đọc trang {chosen}; chọn trang khác bằng tham số page."
+        )
+    pg = doc[chosen - 1]
+    if pg.rotation:
+        warnings.append(f"Trang xoay {pg.rotation}°: tọa độ theo trang chưa xoay, cần kiểm tra hướng.")
+    paths = _paths(pg, o.samples, o.join_tol)
+    labels = _labels(_texts(pg))
+    denominator, source = _scale(labels, o.scale, warnings)
+    k = denominator * PT_TO_PAPER_M if denominator else None
+    scale_fields = {
+        "scale_denominator": denominator,
+        "scale_source": source,
+        "meters_per_pt": k,
+        "labels": labels,
+    }
+    warnings.append(
+        "PDF không có gốc tọa độ dự án và hướng Bắc: tọa độ mét chỉ là cục bộ theo trang "
+        "(gốc tại đầu ứng viên, trục y theo mép trên trang). Cần đặt bằng điểm neo trước khi dùng."
+    )
+    selection, picked = _select(paths, o.layer, o.color, o.width)
+    if selection == "longest":
+        warnings.append(
+            "Không có lớp tên chứa TIM/CENTER và không có bộ lọc: chọn chuỗi nét liền dài nhất. "
+            "Độ tin cậy thấp, cần người chọn lại."
+        )
+    items = [it for idx in picked for it in paths[idx].items]
+    chains = sorted((c for c in _chains(items, o.join_tol) if c), key=lambda c: -_length(_polyline(c)))
+    if any(len(c) > _MAX_CHAIN_ITEMS for c in chains):
+        warnings.append(
+            f"Bỏ qua chuỗi có hơn {_MAX_CHAIN_ITEMS} nét (quá dày để khớp). Hãy lọc theo lớp, màu hoặc nét."
+        )
+        chains = [c for c in chains if len(c) <= _MAX_CHAIN_ITEMS]
+    chains = chains[:_MAX_CANDIDATES]
+    if not chains:
+        warnings.append("Không tìm thấy nét phù hợp với lựa chọn tim tuyến.")
+        return result("no_candidate", chosen, **scale_fields)
+    if len(chains) > 1 and selection != "longest":
+        warnings.append(f"Có {len(chains)} chuỗi nét rời nhau trong lựa chọn; ứng viên C1 là chuỗi dài nhất.")
+    stations = [lb for lb in labels if lb.kind == "station"]
+    built = [
+        _candidate(n, c, paths, selection, k, stations, o, warnings) for n, c in enumerate(chains, start=1)
+    ]
+    _attach_labels(built[0][0], built[0][1], labels, k, o, warnings)
+    warnings.append(
+        "Kết quả là ứng viên chưa xác nhận: người dùng phải kiểm tra và xác nhận trước khi chạy kiểm tra."
+    )
+    return result("ok", chosen, **scale_fields, candidates=[c for c, _ in built])
+
+
+def _heading(element: PdfElement) -> float:
+    """Phương vị (độ, theo chiều kim đồng hồ từ trục y của trang) tại đầu yếu tố."""
+    sx, sy = element.start_pt
+    if element.type == "line" or element.center_pt is None:
+        dx, dy = element.end_pt[0] - sx, element.end_pt[1] - sy
+    else:
+        vx, vy = sx - element.center_pt[0], sy - element.center_pt[1]
+        dx, dy = (-vy, vx) if element.dir == "left" else (vy, -vx)
+    return degrees(atan2(dx, dy)) % 360
+
+
+def draft_infra(
+    result: PdfPlanResult, project: Project, *, filename: str, candidate: str = "C1"
+) -> InfraModel | None:
+    """Ứng viên thành `InfraModel` nháp trong hệ cục bộ; mọi trường có nguồn gốc nhưng chưa xác nhận.
+
+    Trả None khi chưa có tỉ lệ: không có số mét thì không dựng tuyến.
+    """
+    chosen = next((c for c in result.candidates if c.id == candidate), None)
+    if chosen is None or result.meters_per_pt is None or result.page is None:
+        return None
+    k = result.meters_per_pt
+    origin = np.array(chosen.points_pt[0])
+    confidence = {"layer": 0.6, "style": 0.5, "longest": 0.3}[chosen.selection]
+    style = f"ứng viên {chosen.id}, lớp {chosen.layer or '-'}, màu {chosen.color or '-'}, nét {chosen.width or '-'} pt"
+    horizontal: list[Horizontal] = []
+    provenance: dict[str, Provenance] = {}
+
+    def record(field: str, raw: str, element: PdfElement) -> None:
+        provenance[f"alignments[A1].horizontal[{len(horizontal) - 1}].{field}"] = Provenance(
+            file_sha256=result.file_sha256,
+            page=result.page,
+            bbox=_bbox(np.array([element.start_pt, element.end_pt])),
+            method="pdf_vector_text",
+            raw=raw,
+            confidence=confidence,
+        )
+
+    for element in chosen.elements:
+        sx, sy = (np.array(element.start_pt) - origin) * k
+        start = (float(sx), float(sy))
+        sta, length = element.sta_start_m or 0.0, element.length_m or 0.0
+        if element.type == "line":
+            horizontal.append(
+                Line(type="line", sta_start=sta, length=length, start=start, bearing_deg=_heading(element))
+            )
+        else:
+            if not horizontal:  # RoadModel lưu gốc và phương vị trên Line, như bộ đọc DXF
+                horizontal.append(
+                    Line(type="line", sta_start=0, length=0, start=start, bearing_deg=_heading(element))
+                )
+            horizontal.append(
+                Arc(
+                    type="arc",
+                    sta_start=sta,
+                    length=length,
+                    radius=element.radius_m or 0,
+                    dir=element.dir or "left",
+                )
+            )
+            label = f"; nhãn R={element.label_radius_m:g}" if element.label_radius_m is not None else ""
+            record(
+                "radius", f"{style}; bán kính khớp {element.radius_pt:.3f} pt × {k:.6g} m/pt{label}", element
+            )
+        record("length", f"{style}; dài {element.length_pt:.3f} pt × {k:.6g} m/pt", element)
+    return InfraModel(
+        project=InfraProject(**project.model_dump()),
+        alignments=[
+            AlignmentEntry(
+                id="A1",
+                role="main",
+                alignment=Alignment(start_station=0, horizontal=horizontal, vertical=[], superelevation=[]),
+            )
+        ],
+        source=Source(
+            file=filename,
+            format="pdf",
+            warnings=[
+                *result.warnings,
+                "Nháp từ PDF vector, chưa xác nhận. Không có trắc dọc, mặt cắt; hệ tọa độ cục bộ theo trang.",
+            ],
+        ),
+        provenance=provenance,
+    )

@@ -1,0 +1,360 @@
+"""Bộ đọc bình đồ PDF vector: PDF tự sinh bằng pymupdf, không dùng tệp ngoài repo."""
+
+import itertools
+from collections.abc import Iterator
+from math import cos, radians, sin, tan
+
+import pymupdf
+import pytest
+from app.api.main import create_app
+from app.core.config import Settings
+from app.drawing.models import Project
+from app.drawing.parsers.pdf import PdfPlanError, draft_infra, read_pdf_plan
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
+from tests.conftest import login_headers, make_user
+
+SCALE = 1000
+K = SCALE * 25.4 / 72 / 1000  # mét trên một point, tính độc lập với mã nguồn
+LINE_M, RADIUS_M, SWEEP_DEG = 200.0, 300.0, 30.0
+ARC_M = RADIUS_M * radians(SWEEP_DEG)
+START = (100.0, 700.0)  # hệ pymupdf: y hướng xuống
+PROJECT = Project(
+    name="Thử PDF", crs="EPSG:9207", design_speed_kmh=80, road_class="cap_iii", terrain="dong_bang"
+)
+
+
+def _arc_point(theta: float) -> tuple[float, float]:
+    """Cung rẽ phải (trên giấy y lên) bắt đầu ở cuối đoạn thẳng, tiếp tuyến hướng Đông."""
+    r = RADIUS_M / K
+    x0 = START[0] + LINE_M / K
+    return x0 + r * sin(theta), START[1] + r - r * cos(theta)
+
+
+def _draw_alignment(shape: pymupdf.Shape, *, reverse: bool) -> None:
+    end_line = (START[0] + LINE_M / K, START[1])
+    pieces: list[tuple] = [("l", START, end_line)]
+    steps = 3  # mỗi Bézier 10 độ, như CAD xuất PDF
+    r = RADIUS_M / K
+    for i in range(steps):
+        a, b = radians(SWEEP_DEG) * i / steps, radians(SWEEP_DEG) * (i + 1) / steps
+        h = 4 / 3 * tan((b - a) / 4) * r
+        p0, p3 = _arc_point(a), _arc_point(b)
+        p1 = (p0[0] + h * cos(a), p0[1] + h * sin(a))
+        p2 = (p3[0] - h * cos(b), p3[1] - h * sin(b))
+        pieces.append(("c", p0, p1, p2, p3))
+    if reverse:  # vẽ ngược chiều lý trình để thử tự đảo theo nhãn
+        pieces = [(p[0], *reversed(p[1:])) for p in reversed(pieces)]
+    for piece in pieces:
+        if piece[0] == "l":
+            shape.draw_line(*piece[1:])
+        else:
+            shape.draw_bezier(*piece[1:])
+
+
+def make_plan_pdf(
+    *,
+    scale_text: str | None = "TỈ LỆ 1:1000",
+    ocg: str | None = "TIM_TUYEN",
+    reverse: bool = True,
+    label_radius: float = 300,
+    noise: bool = True,
+) -> bytes:
+    doc = pymupdf.open()
+    page = doc.new_page(width=1190, height=842)
+    xref = doc.add_ocg(ocg, on=True) if ocg else 0
+    shape = page.new_shape()
+    _draw_alignment(shape, reverse=reverse)
+    shape.finish(color=(1, 0, 0), width=0.7, closePath=False, oc=xref)
+    shape.commit()
+    if noise:
+        other = doc.add_ocg("DUONG_DONG_MUC", on=True)
+        shape = page.new_shape()
+        shape.draw_line((40, 80), (1150, 120))  # nét nhiễu dài hơn tim tuyến
+        shape.draw_bezier((40, 300), (300, 200), (600, 420), (1150, 300))
+        shape.finish(color=(0, 0, 0), width=0.25, closePath=False, oc=other)
+        shape.commit()
+        shape = page.new_shape()
+        shape.draw_rect(pymupdf.Rect(20, 20, 1170, 822))  # khung tên
+        shape.finish(color=(0, 0, 0), width=1)
+        shape.commit()
+    page.insert_htmlbox(
+        pymupdf.Rect(START[0] + 100 / K - 30, START[1] - 30, START[0] + 100 / K + 60, START[1] - 8),
+        "Km 0+100",
+    )
+    page.insert_htmlbox(pymupdf.Rect(START[0] - 30, START[1] - 30, START[0] + 60, START[1] - 8), "Km 0+000")
+    mid = _arc_point(radians(SWEEP_DEG / 2))
+    page.insert_htmlbox(
+        pymupdf.Rect(mid[0] + 10, mid[1] - 40, mid[0] + 90, mid[1] - 18), f"R={label_radius:g}"
+    )
+    if scale_text:
+        page.insert_htmlbox(pymupdf.Rect(900, 760, 1150, 790), scale_text)
+    page.insert_htmlbox(pymupdf.Rect(40, 760, 400, 790), "Mái taluy 1:1.5 - ngày 1/12")
+    return doc.tobytes()
+
+
+def test_reads_centerline_layer_with_scale_length_radius_and_labels() -> None:
+    result = read_pdf_plan(make_plan_pdf())
+    assert result.status == "ok"
+    assert result.confirmed is False
+    assert (result.scale_denominator, result.scale_source) == (1000, "text")
+    main = result.candidates[0]
+    assert main.selection == "layer" and main.layer == "TIM_TUYEN"
+    # Nét nhiễu ở lớp khác và khung tên bị loại.
+    assert len(result.candidates) == 1
+    assert main.reversed is True
+    assert [e.type for e in main.elements] == ["line", "arc"]
+    line, arc = main.elements
+    assert line.length_m == pytest.approx(LINE_M, rel=0.005)
+    assert arc.length_m == pytest.approx(ARC_M, rel=0.005)
+    assert main.length_m == pytest.approx(LINE_M + ARC_M, rel=0.005)
+    assert arc.radius_m == pytest.approx(RADIUS_M, rel=0.01)
+    assert arc.dir == "right"
+    assert arc.label_radius_m == 300
+    assert abs(arc.radius_deviation_pct) < 1
+    assert main.points_local_m[0] == (0.0, 0.0)
+    stations = sorted((lb for lb in result.labels if lb.kind == "station"), key=lambda lb: lb.value)
+    assert [lb.value for lb in stations] == [0, 100]
+    assert stations[1].along_m == pytest.approx(100, abs=15)
+    # "1:1.5" (mái taluy) và "1/12" (ngày) không bị hiểu là tỉ lệ.
+    assert {lb.value for lb in result.labels if lb.kind == "scale"} == {1000}
+    assert not any("lệch" in w and "Cung" in w for w in result.warnings)
+
+
+def test_radius_label_mismatch_is_reported() -> None:
+    result = read_pdf_plan(make_plan_pdf(label_radius=350))
+    arc = result.candidates[0].elements[1]
+    assert arc.label_radius_m == 350
+    assert arc.radius_deviation_pct == pytest.approx((300 - 350) / 350 * 100, abs=1)
+    assert any("R=350" in w and "lệch" in w for w in result.warnings)
+
+
+def test_without_scale_no_meters_and_warning() -> None:
+    result = read_pdf_plan(make_plan_pdf(scale_text=None))
+    assert result.status == "ok"
+    assert result.scale_denominator is None and result.meters_per_pt is None
+    main = result.candidates[0]
+    assert main.length_m is None and main.points_local_m is None
+    assert all(e.length_m is None and e.radius_m is None for e in main.elements)
+    assert main.length_pt == pytest.approx((LINE_M + ARC_M) / K, rel=0.005)
+    assert any("Không xác định được tỉ lệ" in w for w in result.warnings)
+    assert draft_infra(result, PROJECT, filename="a.pdf") is None
+
+
+def test_scale_parameter_overrides_and_conflict_is_warned() -> None:
+    result = read_pdf_plan(make_plan_pdf(), scale=500)
+    assert (result.scale_denominator, result.scale_source) == (500, "parameter")
+    assert result.candidates[0].length_m == pytest.approx((LINE_M + ARC_M) / 2, rel=0.005)
+    assert any("khác tỉ lệ ghi trên bản vẽ" in w for w in result.warnings)
+
+
+@pytest.mark.parametrize("text", ["TL 1:1000", "Tỷ lệ: 1/1.000", "1/1000"])
+def test_scale_text_variants(text: str) -> None:
+    assert read_pdf_plan(make_plan_pdf(scale_text=text)).scale_denominator == 1000
+
+
+def test_style_filter_and_longest_fallback() -> None:
+    data = make_plan_pdf(ocg=None)
+    longest = read_pdf_plan(data)
+    assert longest.candidates[0].selection == "longest"
+    assert any("Độ tin cậy thấp" in w for w in longest.warnings)
+    styled = read_pdf_plan(data, color="#ff0000", width=0.7)
+    assert styled.candidates[0].selection == "style"
+    assert len(styled.candidates) == 1
+    assert styled.candidates[0].length_m == pytest.approx(LINE_M + ARC_M, rel=0.005)
+    assert read_pdf_plan(data, color="#00ff00").status == "no_candidate"
+
+
+def test_scanned_pdf_needs_ocr_without_guessing() -> None:
+    doc = pymupdf.open()
+    page = doc.new_page()
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 40), False)
+    pix.clear_with(200)
+    page.insert_image(pymupdf.Rect(50, 50, 500, 500), pixmap=pix)
+    result = read_pdf_plan(doc.tobytes())
+    assert result.status == "needs_ocr"
+    assert result.candidates == [] and result.scale_denominator is None
+    assert any("OCR" in w for w in result.warnings)
+
+
+def test_invalid_input_is_rejected() -> None:
+    with pytest.raises(PdfPlanError):
+        read_pdf_plan(b"khong phai pdf")
+    with pytest.raises(PdfPlanError):
+        read_pdf_plan(make_plan_pdf(), page=3)
+    with pytest.raises(PdfPlanError):
+        read_pdf_plan(make_plan_pdf(), color="do")
+
+
+def test_chord_polyline_arc_is_fitted() -> None:
+    """Cung xuất thành nhiều dây cung ngắn (polyline) vẫn ra cung tròn đúng bán kính."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=1190, height=842)
+    shape = page.new_shape()
+    shape.draw_line(START, (START[0] + LINE_M / K, START[1]))
+    n = 24
+    points = [_arc_point(radians(SWEEP_DEG) * i / n) for i in range(n + 1)]
+    for a, b in itertools.pairwise(points):
+        shape.draw_line(a, b)
+    shape.finish(color=(0, 0, 1), width=0.5, closePath=False, oc=doc.add_ocg("Tim tuyến", on=True))
+    shape.commit()
+    result = read_pdf_plan(doc.tobytes(), scale=1000)
+    elements = sorted(result.candidates[0].elements, key=lambda e: e.type)  # không có nhãn: chiều tùy ý
+    assert [e.type for e in elements] == ["arc", "line"]
+    arc, line = elements
+    assert arc.radius_m == pytest.approx(RADIUS_M, rel=0.01)
+    assert line.length_m == pytest.approx(LINE_M, rel=0.005)
+    assert arc.length_m == pytest.approx(ARC_M, rel=0.005)
+
+
+def test_draft_infra_is_unconfirmed_with_page_provenance() -> None:
+    result = read_pdf_plan(make_plan_pdf())
+    infra = draft_infra(result, PROJECT, filename="binh-do.pdf")
+    horizontal = infra.alignments[0].alignment.horizontal
+    assert [h.type for h in horizontal] == ["line", "arc"]
+    assert horizontal[0].start == (0.0, 0.0)
+    assert horizontal[0].bearing_deg == pytest.approx(90, abs=0.1)
+    assert horizontal[1].radius == pytest.approx(RADIUS_M, rel=0.01)
+    assert infra.source.format == "pdf"
+    assert infra.provenance
+    for prov in infra.provenance.values():
+        assert prov.page == 1 and prov.method == "pdf_vector_text"
+        assert prov.confirmed_by is None and prov.file_sha256 == result.file_sha256
+    assert "alignments[A1].horizontal[1].radius" in infra.provenance
+
+
+def _draw_elements(shape: pymupdf.Shape, origin: tuple[float, float], elements: list[tuple]) -> None:
+    """Vẽ chuỗi ("line", L) / ("arc", R, góc_độ, "left"|"right") tính bằng mét, tiếp tuyến ban đầu hướng Đông."""
+    x, y, heading = 0.0, 0.0, 0.0  # mét, y lên, heading tính từ trục x ngược chiều kim đồng hồ
+
+    def page_xy(px: float, py: float) -> tuple[float, float]:
+        return origin[0] + px / K, origin[1] - py / K
+
+    for element in elements:
+        if element[0] == "line":
+            nx, ny = x + element[1] * cos(heading), y + element[1] * sin(heading)
+            shape.draw_line(page_xy(x, y), page_xy(nx, ny))
+            x, y = nx, ny
+            continue
+        _, radius, sweep_deg, side = element
+        sign = 1 if side == "left" else -1
+        cx, cy = x - sign * radius * sin(heading), y + sign * radius * cos(heading)
+        steps = max(1, round(sweep_deg / 10))
+        delta = radians(sweep_deg) / steps
+        h = 4 / 3 * tan(delta / 4) * radius
+        for _ in range(steps):
+            nh = heading + sign * delta
+            nx, ny = cx + sign * radius * sin(nh), cy - sign * radius * cos(nh)
+            p1 = (x + h * cos(heading), y + h * sin(heading))
+            p2 = (nx - h * cos(nh), ny - h * sin(nh))
+            shape.draw_bezier(page_xy(x, y), page_xy(*p1), page_xy(*p2), page_xy(nx, ny))
+            x, y, heading = nx, ny, nh
+
+
+def test_reverse_curve_alignment_lengths_and_radii() -> None:
+    plan = [
+        ("line", 80.0),
+        ("arc", 250.0, 25.0, "left"),
+        ("line", 60.0),
+        ("arc", 400.0, 20.0, "right"),
+        ("line", 50.0),
+    ]
+    doc = pymupdf.open()
+    page = doc.new_page(width=1190, height=842)
+    shape = page.new_shape()
+    _draw_elements(shape, (80, 600), plan)
+    shape.finish(color=(0, 0, 0), width=0.5, closePath=False, oc=doc.add_ocg("CENTERLINE", on=True))
+    shape.commit()
+    result = read_pdf_plan(doc.tobytes(), scale=SCALE)
+    elements = result.candidates[0].elements
+    if elements[0].length_m < 70:  # không có nhãn lý trình: chuỗi có thể chạy ngược
+        elements = elements[::-1]
+        plan = plan[::-1]
+        plan = [
+            (p[0], *p[1:3], {"left": "right", "right": "left"}[p[3]]) if p[0] == "arc" else p for p in plan
+        ]
+    assert [e.type for e in elements] == [p[0] for p in plan]
+    for element, expected in zip(elements, plan, strict=True):
+        if expected[0] == "line":
+            assert element.length_m == pytest.approx(expected[1], rel=0.005)
+        else:
+            assert element.radius_m == pytest.approx(expected[1], rel=0.01)
+            assert element.length_m == pytest.approx(expected[1] * radians(expected[2]), rel=0.005)
+            assert element.dir == expected[3]
+
+
+@pytest.fixture
+def pdf_client(settings: Settings, db: Session) -> Iterator[TestClient]:
+    make_user(db, "pdf-viewer", "viewer")
+    make_user(db, "pdf-contributor", "contributor")
+    with TestClient(create_app(settings)) as client:
+        yield client
+
+
+def test_pdf_plan_endpoint_returns_unconfirmed_candidates(pdf_client: TestClient, settings: Settings) -> None:
+    client = pdf_client
+    headers = login_headers(client, "pdf-contributor")
+    created = client.post("/drawing/projects", headers=headers, json=PROJECT.model_dump())
+    url = f"/drawing/projects/{created.json()['id']}/pdf-plan"
+    before = sorted(p for p in settings.data_dir.rglob("*") if p.is_file())
+    response = client.post(
+        url, headers=headers, files={"file": ("binh-do.pdf", make_plan_pdf(), "application/pdf")}
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "ok" and body["confirmed"] is False
+    assert body["candidates"][0]["length_m"] == pytest.approx(LINE_M + ARC_M, rel=0.005)
+    draft = body["draft"]
+    assert draft["source"]["file"] == "binh-do.pdf"
+    assert all(p["confirmed_by"] is None and p["page"] == 1 for p in draft["provenance"].values())
+    # Chỉ đọc, không lưu phiên bản hay mô hình nào.
+    assert sorted(p for p in settings.data_dir.rglob("*") if p.is_file() and p.suffix != ".db") == [
+        p for p in before if p.suffix != ".db"
+    ]
+    no_scale = client.post(
+        url, headers=headers, files={"file": ("a.pdf", make_plan_pdf(scale_text=None))}, params={"page": 1}
+    )
+    assert no_scale.status_code == 200
+    assert no_scale.json()["draft"] is None and no_scale.json()["scale_denominator"] is None
+    assert client.post(url, headers=headers, files={"file": ("a.pdf", b"not a pdf")}).status_code == 422
+    assert (
+        client.post(
+            url, headers=headers, files={"file": ("a.pdf", make_plan_pdf())}, params={"page": 4}
+        ).status_code
+        == 422
+    )
+    missing = "/drawing/projects/" + "0" * 32 + "/pdf-plan"
+    assert (
+        client.post(missing, headers=headers, files={"file": ("a.pdf", make_plan_pdf())}).status_code == 404
+    )
+
+
+def test_pdf_plan_endpoint_requires_contributor(pdf_client: TestClient) -> None:
+    url = "/drawing/projects/" + "0" * 32 + "/pdf-plan"
+    files = {"file": ("a.pdf", b"%PDF-1.7")}
+    assert pdf_client.post(url, files=files).status_code == 401
+    viewer = login_headers(pdf_client, "pdf-viewer")
+    assert pdf_client.post(url, headers=viewer, files=files).status_code == 403
+
+
+def test_dense_chords_shorter_than_join_tolerance_still_form_one_arc() -> None:
+    doc = pymupdf.open()
+    page = doc.new_page(width=1190, height=842)
+    shape = page.new_shape()
+    n = 3000  # dây cung ~0,3 pt, ngắn hơn dung sai nối 0,5 pt
+    points = [_arc_point(radians(SWEEP_DEG) * i / n) for i in range(n + 1)]
+    for a, b in itertools.pairwise(points):
+        shape.draw_line(a, b)
+    shape.finish(width=0.5, closePath=False, oc=doc.add_ocg("TIM", on=True))
+    shape.commit()
+    (arc,) = read_pdf_plan(doc.tobytes(), scale=SCALE).candidates[0].elements
+    assert arc.type == "arc"
+    assert arc.radius_m == pytest.approx(RADIUS_M, rel=0.01)
+    assert arc.length_m == pytest.approx(ARC_M, rel=0.005)
+
+
+def test_conflicting_scale_texts_are_not_guessed() -> None:
+    result = read_pdf_plan(make_plan_pdf(scale_text="TỈ LỆ 1:1000 - SƠ ĐỒ VỊ TRÍ TL 1:25000"))
+    assert result.scale_denominator is None and result.candidates[0].length_m is None
+    assert any("nhiều tỉ lệ" in w for w in result.warnings)
