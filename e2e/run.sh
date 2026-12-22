@@ -70,6 +70,7 @@ workflow_tests() {
   E2E_OUT="$(out flyover)" node docs/drawing/e2e/flyover.cjs
   E2E_OUT="$(out pdf)" node docs/drawing/e2e/pdf.cjs
   E2E_OUT="$(out dxf)" node docs/drawing/e2e/dxf.cjs
+  E2E_OUT="$(out report)" node docs/drawing/e2e/report.cjs
 }
 case "${E2E_GROUP:-all}" in
   viewer) viewer_tests ;;
