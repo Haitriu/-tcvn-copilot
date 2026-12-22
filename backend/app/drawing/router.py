@@ -6,6 +6,7 @@ from pathlib import PurePath
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, Response, UploadFile
+from fastapi.responses import FileResponse
 from openpyxl import Workbook
 from pydantic import BaseModel
 from pyproj.exceptions import ProjError
@@ -18,7 +19,7 @@ from app.core.config import Settings, get_settings
 from app.core.db import get_db
 from app.drawing import index, pipeline
 from app.drawing.checks.geographic import row_polygon
-from app.drawing.geo import KmPost, grid_convergence
+from app.drawing.geo import SAMPLE_DIR, KmPost, grid_convergence
 from app.drawing.legal_router import project_legal
 from app.drawing.models import Conclusion, LineString, Project, RoadModel, RuleMode, RuleOutcome, Violation
 from app.drawing.parsers.dxf import DEFAULT_LAYER, DxfPlan, parse_dxf, read_dxf_plan
@@ -506,6 +507,12 @@ def download_plan(id: str, settings: _SETTINGS) -> Response:
         media_type="application/dxf",
         headers={"Content-Disposition": 'attachment; filename="binh-do.dxf"'},
     )
+
+
+@router.get("/samples/tuyen_mau.xml", dependencies=_VIEW, response_class=FileResponse)
+def get_sample() -> FileResponse:
+    """Bản vẽ mẫu có lỗi cài sẵn, để người dùng xem thử hệ thống."""
+    return FileResponse(SAMPLE_DIR / "tuyen_mau.xml", media_type="application/xml")
 
 
 @router.get("/references", dependencies=_VIEW)

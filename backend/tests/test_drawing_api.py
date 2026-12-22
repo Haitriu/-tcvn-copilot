@@ -7,6 +7,7 @@ import pytest
 from app.api.main import create_app
 from app.core.config import Settings
 from app.drawing import RoadModel, Violation
+from app.drawing.geo import SAMPLE_DIR
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 from sqlalchemy.orm import Session
@@ -118,11 +119,20 @@ def test_drawing_binary_stubs(drawing_client: TestClient) -> None:
             workbook.close()
 
 
+def test_sample_drawing_is_served_as_is(drawing_client: TestClient) -> None:
+    path = "/drawing/samples/tuyen_mau.xml"
+    assert drawing_client.get(path).status_code == 401
+    response = drawing_client.get(path, headers=login_headers(drawing_client, "drawing-viewer"))
+    assert response.status_code == 200
+    assert response.content == (SAMPLE_DIR / "tuyen_mau.xml").read_bytes()
+
+
 def test_drawing_openapi_describes_stub_endpoints() -> None:
     paths = create_app().openapi()["paths"]
     assert {path for path in paths if path.startswith("/drawing/")} == {
         _ROOT,
         "/drawing/references",
+        "/drawing/samples/tuyen_mau.xml",
         "/drawing/placement",
         "/drawing/projects/{id}/clearance",
         f"{_ROOT}/{{id}}/sketch",

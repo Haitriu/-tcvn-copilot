@@ -14,12 +14,31 @@ from pathlib import Path
 
 import ifcopenshell
 import ifcopenshell.validate
+from app.drawing.models import Project
 from app.drawing.parsers.landxml import parse_landxml
+from app.drawing.sketch import Sketch, build_sketch
 from app.infra import infra_from_road
+from app.infra.declare import BridgeForm, declare
 from app.infra.ifc import build_ifc
 from app.infra.models import InfraModel
 
 SAMPLES = Path(__file__).resolve().parents[1] / "samples" / "drawing"
+
+
+def declared() -> InfraModel:
+    """Cầu khai báo bằng biểu mẫu trên tuyến tự vẽ, đủ trụ, mố và cầu dẫn. Số liệu giả định."""
+    project = Project(name="Cầu khai báo", crs="EPSG:5897", design_speed_kmh=40, terrain="dong_bang", road_class="do_thi")
+    sketch = Sketch.model_validate({
+        "source": "map", "points": [[105.8186, 21.0047], [105.8205, 21.0033], [105.8222, 21.0019]], "confirmed": True,
+        "lanes": 2, "lane_width": 3.5, "z_start": 6.5, "z_end": 6.5, "profile": [{"sta": 250, "elev": 14, "curve_length": 110}],
+    })
+    end = {"type": "Tường chắn", "length": 45}
+    form = BridgeForm.model_validate({
+        "id": "C1", "sta_from": 165, "ground_m": 6, "approach_start": end, "approach_end": end,
+        "spans": [{"length": n, "girder_type": "Dầm hộp", "deck_depth": 1.5} for n in (60, 50, 60)],
+        "pier": {"type": "Trụ đặc", "along": 1.8, "across": 5}, "abutment": {"type": "Mố chữ U", "length": 3},
+    })
+    return declare(build_sketch(sketch, project), form, note="mẫu kiểm IFC")[0]
 
 
 def samples() -> dict[str, InfraModel]:
@@ -30,6 +49,7 @@ def samples() -> dict[str, InfraModel]:
     return {
         "cau_mau": load("cau_mau_s204.json"),
         "nga_tu_so": load("s2-05-ngatu-so/bridge.infra.json"),
+        "cau_khai_bao": declared(),
         "tuyen_mau": infra_from_road(parse_landxml(SAMPLES / "tuyen_mau.xml", crs="EPSG:5897")),
     }
 

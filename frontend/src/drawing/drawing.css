@@ -55,6 +55,9 @@ main:has(.drawing-results) { max-width: 1760px; }
 
 .recent-projects { display: grid; gap: .55rem; padding-left: 1.15rem; }
 .recent-projects li > * { margin-inline-end: .8rem; }
+.samples { list-style: none; padding: 0; margin: 0; }
+.samples li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.samples button { flex: none; margin: 0; }
 
 :is(.placement-panel, .bridge-form) h3 { margin: 14px 0 6px; font-size: 16px; }
 :is(.placement-panel, .bridge-form) fieldset + fieldset { margin-top: 12px; }
