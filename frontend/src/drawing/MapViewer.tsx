@@ -92,9 +92,15 @@ function Camera({ points, is3D, selection }: { points: Cartesian3[]; is3D: boole
   return null;
 }
 
-const Route = memo(function Route({ drawing, points }: { drawing: Drawing; points: Cartesian3[] }) {
+/** Nét bám mặt đất bị đứt quãng ở 2D. Nhìn thẳng từ trên xuống thì độ cao không đổi vị trí, chỉ quyết định nét nào nằm trên. */
+function flat(line: Position[], level: number) {
+  return line.map(([lon, lat]) => Cartesian3.fromDegrees(lon, lat, level));
+}
+
+const Route = memo(function Route({ drawing, points, is3D }: { drawing: Drawing; points: Cartesian3[]; is3D: boolean }) {
+  const plan = useMemo(() => flat(drawing.centerline.coordinates, 20), [drawing]);
   return <>
-    <Entity polyline={{ positions: points, width: 4, clampToGround: true, material: Color.DEEPSKYBLUE }} />
+    <Entity key={String(is3D)} polyline={{ positions: is3D ? points : plan, width: 4, clampToGround: is3D, material: Color.DEEPSKYBLUE }} />
     {drawing.km_posts.map(post => <Entity key={post.station} position={position(post.coordinates)}
       label={{
         text: post.label, font: "13px sans-serif", showBackground: true,
@@ -200,7 +206,7 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
   const [modelReady, setModelReady] = useState(false);
   const [corridor, setCorridor] = useState<{ url: string; matrix: Matrix4 }>();
   const points = useMemo(() => drawing.centerline.coordinates.map(position), [drawing]);
-  const comparePoints = useMemo(() => compare?.map(position), [compare]);
+  const comparePoints = useMemo(() => compare && (is3D ? compare.map(position) : flat(compare, 30)), [compare, is3D]);
   const segments = useMemo(() => violations.map(v => ({ v, line: v.geometry.coordinates.map(position) })), [violations]);
   const selected = segments.find(({ v }) => v.id === selection.id);
   const at = useMemo(() => selection.at ? [Cartesian3.fromDegrees(...selection.at)] : null, [selection]);
@@ -247,8 +253,8 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
         upAxis={Axis.Z} forwardAxis={Axis.X} show={is3D}
         onReady={()=>setBridgeMessage("Đã hiển thị cầu 3D.")}
         onError={()=>setBridgeMessage("Không hiển thị được mô hình cầu 3D.")} />}
-      <Route drawing={drawing} points={points} />
-      {comparePoints && <Entity polyline={{positions:comparePoints,width:4,clampToGround:true,zIndex:3,
+      <Route drawing={drawing} points={points} is3D={is3D} />
+      {comparePoints && <Entity key={"compare"+is3D} polyline={{positions:comparePoints,width:4,clampToGround:is3D,zIndex:is3D?3:undefined,
         material:Color.fromCssColorString("#f47230")}} />}
       {/* GLB của pipeline đã theo Đông, Bắc, cao độ. Giữ nguyên trục trong hệ ENU. */}
       {corridor && <Model url={corridor.url} modelMatrix={corridor.matrix} show={is3D}
@@ -257,9 +263,9 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
       {segments.map(({ v, line }) => {
         const active = v.id === selection.id;
         const color = active ? darkRed : red;
-        return <Entity key={v.id} onClick={()=>{if (!picker) onSelect(v.id);}} position={line[Math.floor(line.length / 2)]}
-          polyline={{ positions: line, material: color, width: active ? 10 : 5,
-            clampToGround: !is3D, depthFailMaterial: color, zIndex: is3D ? undefined : active ? 2 : 1 }}
+        return <Entity key={v.id+is3D} onClick={()=>{if (!picker) onSelect(v.id);}} position={line[Math.floor(line.length / 2)]}
+          polyline={{ positions: is3D ? line : flat(v.geometry.coordinates, active ? 50 : 40), material: color, width: active ? 10 : 5,
+            depthFailMaterial: is3D ? color : undefined }}
           ellipse={active?{semiMajorAxis:16,semiMinorAxis:16,material:Color.RED.withAlpha(.15),
             outline:true,outlineColor:darkRed,height:is3D?(v.geometry.coordinates[Math.floor(line.length/2)][2]??0):0}:undefined}
           point={{ pixelSize: active ? 22 : 13, color, outlineColor: Color.WHITE, outlineWidth: 2, disableDepthTestDistance: Infinity }}
