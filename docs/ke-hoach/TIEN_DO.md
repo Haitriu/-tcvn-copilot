@@ -11,7 +11,7 @@
 | Tải bản vẽ mọi dạng | LandXML, DXF (lớp `TIM_TUYEN`, hoặc người dùng chọn nét trên lớp khác), IFC 4.3 có `IfcAlignment` (đường thẳng, cung tròn, clothoid, dốc đều, cong đứng; nhiều tuyến thì người dùng chọn), PDF vector (bình đồ: đọc nét, người dùng xác nhận và đặt lên bản đồ), ảnh (dò tay), tự vẽ trên bản đồ | DWG (chờ quyết định #62), IFC chỉ có hình khối (IFC2X3, IFC4), mặt cắt ngang và siêu cao trong IFC, PDF quét hoặc ảnh tự động, trắc dọc và mặt cắt trong PDF |
 | Dựng 3D trên bản đồ thật | Thân đường, cầu (bản mặt, trụ, mố, cầu dẫn), khai báo cầu bằng biểu mẫu, đặt theo điểm neo hoặc theo tuyến | Chi tiết kết cấu, vật liệu, nhà thật ngoài lớp OSM thử nghiệm |
 | 1. Đạt chuẩn kỹ thuật không | 16 luật đường cao tốc, chạy ở chế độ minh họa; giao cắt hình học giữa cầu và vật cản | Luật đường đô thị (TCVN 13592:2022), luật cầu (TCVN 11823:2017), tính kết cấu, tầm nhìn |
-| 2. Có vi phạm pháp luật không | Hiệu lực của tiêu chuẩn và văn bản ghi trong bản vẽ; vùng mặt bằng do người dùng khoanh | Thành phần hồ sơ, thẩm quyền, quy hoạch, chỉ giới; nội dung từng điều khoản |
+| 2. Có vi phạm pháp luật không | Hiệu lực của tiêu chuẩn và văn bản ghi trong bản vẽ; vùng mặt bằng do người dùng khoanh; tìm điều khoản trong Luật Đường bộ và QCVN 117 (sau khi chạy `nap-phap-ly.sh`) | Thành phần hồ sơ, thẩm quyền, quy hoạch, chỉ giới; nội dung từng điều khoản |
 | 3. Phương án tối ưu hơn | Tự tìm phương án giảm vi phạm, so sánh vi phạm và đào đắp sơ bộ, áp dụng thành phiên bản mới, quay lại bản cũ | Đổi hướng tuyến, chi phí, tối ưu theo giao thông |
 | Luồng giao thông | So sánh trước và sau cho một nút có đèn: định thời Webster, độ trễ HCM 2000, đoạn đường BPR | Hiệu chỉnh theo số đếm thật, mô phỏng vi mô, mạng nhiều nút trên giao diện |
 | Xuất kết quả | DXF, GLB, IFC 4.3, phiếu Excel (sai phạm, độ phủ luật, văn bản viện dẫn), báo cáo kiểm tra sơ bộ để in A4 hoặc lưu PDF (kết luận, bình đồ, trắc dọc, bảng phát hiện, pháp lý, cầu, lần kiểm giao cắt gần nhất) | Hồ sơ bản vẽ thi công |
@@ -28,6 +28,8 @@
 - **Đọc IFC** chỉ lấy tham số tim tuyến. Tệp của phần mềm khác không có mặt cắt ngang đọc được nên chưa dựng thân đường, giống DXF. Cong đứng cung tròn được đọc thành parabol khi lệch không quá 1 cm, quá mức đó hoặc đường cong chuyển tiếp khác clothoid thì bị từ chối. Ba trong bốn tệp mẫu của buildingSMART đọc được nguyên bản. Chưa thử với hồ sơ thật xuất từ phần mềm thiết kế.
 - **Giao cắt** với đường OSM chỉ đo tại tim đường, chưa có bề rộng mặt đường. Kết quả có kèm lời báo này.
 - **DEM Copernicus 30 m là DSM**, không dùng được cho cao độ thiết kế hay khối lượng. **OSM không phải số liệu khảo sát.**
+- **Kho văn bản** chỉ có ba tệp có lớp chữ. Các bản quét (Luật Xây dựng 135/2025/QH15, bản hợp nhất 146/2026, QCVN 07:2023/BXD) chưa OCR nên chưa tra được nội dung. Tìm kiếm so theo từ, không hiểu nghĩa: `hit@5` 0,65 và MRR 0,50 trên 20 câu. Số đo này do Duet tự soạn câu hỏi, chưa có người duyệt.
+- **Trị số dẫn QCVN 117** trong 9 luật (H-RMIN, H-SPIRAL, H-SE, V-GMAX, V-RCREST, V-RSAG, X-LANE, X-COUNT, X-SHOULDER) khớp bản chính thức khi Duet dò lại ngày 23/12. Đây chưa phải chuyên gia duyệt, `verified_by` vẫn để trống. Bốn luật dẫn TCVN 5729:2012 (H-TANGENT, V-GLEN, X-MEDIAN, G-CUTFILL) chưa dò được vì chưa có bản chính thức.
 - Mọi PR vào `main` chỉ có CI kiểm tra, chưa có người thứ hai xem lại, vì Dot và Duet dùng chung một tài khoản.
 
 ## Việc chỉ chủ dự án làm được
@@ -38,7 +40,7 @@
 4. Trả lời CCR-001 (#9) và CCR-002 (#23).
 5. Cách nhận DWG (#62), phạm vi dữ liệu ranh giới tỉnh (#18), nơi lưu dữ liệu (#7), nguồn nhà 3D (#10).
 6. Số đếm xe thật tại nút cần xét.
-7. Gói dữ liệu pháp lý của Dot nằm ngoài Git, cần đặt ở nơi Duet đọc được (#22).
+7. Người đọc lại bảng hiệu lực và 20 câu hỏi mẫu trong `data/phap-ly` do Duet soạn (#22).
 
 ## Dữ liệu Dot đã thu (22/12, #81)
 

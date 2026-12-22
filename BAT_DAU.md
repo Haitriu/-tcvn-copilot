@@ -37,16 +37,28 @@ git pull
 
 Với bản vẽ của bạn: đặt tên dự án, chọn hệ tọa độ, bấm **Tạo dự án** rồi tải tệp LandXML, DXF, IFC 4.3 hoặc bình đồ PDF. Bạn cũng có thể vẽ tuyến ngay trên bản đồ hoặc dò theo ảnh. Tệp DWG cần lưu thành DXF trước.
 
-## 4. Đọc kết quả thế nào
+## 4. Nạp văn bản pháp luật (một lần, cần mạng)
+
+Sau khi đã mở hệ thống ít nhất một lần, mở thêm một cửa sổ lệnh trong thư mục dự án:
+
+```bash
+bash nap-phap-ly.sh
+```
+
+Lệnh tải Luật Đường bộ (bản gốc và bản hợp nhất) cùng Thông tư 57/2024/TT-BGTVT kèm QCVN 117:2024/BGTVT từ kho văn bản Chính phủ, mất khoảng một phút. Khi được hỏi, gõ `c` để dùng. Sau đó thử mục **Hỏi đáp** và **Hiệu lực**.
+
+Trên 20 câu hỏi mẫu, 13 câu có điều khoản đúng trong 5 kết quả đầu. Hãy luôn đọc điều khoản gốc. Luật Xây dựng 135/2025/QH15 và QCVN 07:2023/BXD là bản quét nên **chưa tra được nội dung**, chỉ tra được hiệu lực.
+
+## 5. Đọc kết quả thế nào
 
 - Số liệu trong hai mẫu và ví dụ giao thông là **số giả định**.
 - **Chưa ngưỡng nào được chuyên gia xác minh.** Kết quả chỉ để tham khảo, không dùng để kết luận thiết kế đạt hay vi phạm.
 - **Đường đô thị và cầu chưa có bộ luật**, nên mẫu cầu vượt ghi "Chưa kiểm được luật nào". Đó là câu trả lời đúng, không phải lỗi.
-- Mục **Hỏi đáp** chạy chế độ thử, chưa nối mô hình ngôn ngữ và chưa có văn bản nào được nạp.
+- Mục **Hỏi đáp** chỉ tìm điều khoản gần nhất với câu hỏi, chưa tự viết câu trả lời vì chưa nối mô hình ngôn ngữ. Cần nạp văn bản trước, xem mục 4.
 
 Danh sách đầy đủ những gì có và chưa có: [docs/ke-hoach/TIEN_DO.md](docs/ke-hoach/TIEN_DO.md).
 
-## 5. Khi gặp lỗi
+## 6. Khi gặp lỗi
 
 | Thấy gì | Làm gì |
 |---|---|

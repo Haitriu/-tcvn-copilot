@@ -20,7 +20,7 @@ function Msg({ ok, err }: { ok?: string; err?: string }) {
 }
 
 // ---- Hỏi đáp ------------------------------------------------------------------------------
-type Answer = { answer: string; grounded: boolean; confidence: number; citations: { chunk_id: number; quote: string }[]; rejected_citations: number; sources: { chunk_id: number; label: string; text: string }[] };
+type Answer = { answer: string; grounded: boolean; confidence: number; citations: { chunk_id: number; quote: string }[]; rejected_citations: number; sources: { chunk_id: number; label: string; text: string; doc_number: string | null; note: string | null }[] };
 export function Ask() {
   const [q, setQ] = useState(""); const [at, setAt] = useState(""); const [res, setRes] = useState<Answer | null>(null);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState(""); const [sent, setSent] = useState<Record<number, string>>({});
@@ -40,12 +40,12 @@ export function Ask() {
         <button className="p" disabled={busy || q.trim().length < 3} onClick={submit}>{busy ? "Đang tra cứu…" : "Hỏi"}</button></div>
       <Msg err={err} />
       {res && (<>
-        <h3>Trả lời {res.grounded ? <Badge v="ok" text={`có căn cứ · ${Math.round(res.confidence * 100)}%`} /> : <Badge v="warning" text="không đủ căn cứ" />}</h3>
+        <h3>Trả lời {res.grounded ? <Badge v="ok" text={`có căn cứ · ${Math.round(res.confidence * 100)}%`} /> : <Badge v="warning" text="chưa có câu trả lời" />}</h3>
         <p>{res.answer}</p>
         {res.rejected_citations > 0 && <p className="muted">{res.rejected_citations} trích dẫn không khớp nguyên văn đã bị loại.</p>}
         {res.citations.map((c, i) => <div className="quote" key={i}>“{c.quote}” <span className="muted">— đoạn #{c.chunk_id}</span></div>)}
         <h3>Nguồn truy xuất</h3>
-        {res.sources.map((s) => (<div className="card" key={s.chunk_id}><b>{s.label}</b> <span className="muted">#{s.chunk_id}</span><pre>{s.text}</pre>
+        {res.sources.map((s) => (<div className="card" key={s.chunk_id}><b>{s.doc_number && `${s.doc_number} · `}{s.label}</b> <span className="muted">#{s.chunk_id}</span>{s.note && <p className="msg warning">{s.note}</p>}<pre>{s.text}</pre>
           <p><button className="s" disabled={!!sent[s.chunk_id]} onClick={() => vote(s.chunk_id, "positive")}>👍 Đúng</button>{" "}
             <button className="s" disabled={!!sent[s.chunk_id]} onClick={() => vote(s.chunk_id, "negative")}>👎 Sai</button> {sent[s.chunk_id] && <span className="muted">đã ghi nhận</span>}</p></div>))}
       </>)}

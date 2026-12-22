@@ -1,0 +1,26 @@
+[
+  {
+    "doc_number": "35/2024/QH15",
+    "doc_type": "LUAT",
+    "title": "Luật Đường bộ (bản gốc)",
+    "url": "https://datafiles.chinhphu.vn/cpp/files/vbpq/2024/9/35-2024-qh15.pdf",
+    "sha256": "debf33ad3b4781c04c143b3b684aaace3e4ecc24110d87ca551ab1cd0221c9fc",
+    "license": "Văn bản nhà nước công bố; Luật Sở hữu trí tuệ, Điều 15 khoản 2"
+  },
+  {
+    "doc_number": "49/VBHN-VPQH",
+    "doc_type": "LUAT",
+    "title": "Luật Đường bộ (hợp nhất, gồm sửa đổi theo Luật 118/2025/QH15)",
+    "url": "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/3/49-vbhn-vpqh.pdf",
+    "sha256": "522db5de8613ada683bcf873ae99ccbd590e4c7a6f848e9d878e7a67ed0f8ba3",
+    "license": "Văn bản nhà nước công bố; Luật Sở hữu trí tuệ, Điều 15 khoản 2"
+  },
+  {
+    "doc_number": "57/2024/TT-BGTVT",
+    "doc_type": "THONG_TU",
+    "title": "Thông tư ban hành QCVN 117:2024/BGTVT về đường bộ cao tốc",
+    "url": "https://datafiles.chinhphu.vn/cpp/files/vbpq/2024/12/57-bgtvt.pdf",
+    "sha256": "f4de2854a6a9d3470b799928004809fd5aee9b83b6c73c9155a76e076f5cc608",
+    "license": "Văn bản nhà nước công bố; Luật Sở hữu trí tuệ, Điều 15 khoản 2"
+  }
+]
