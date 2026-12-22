@@ -392,16 +392,6 @@ def _horizontal(parts: list[_Segment], warnings: list[str]) -> list[Horizontal]:
         if part.turn:
             # Sau Spiral thì cung đã được kiểm cùng Spiral, và Spiral cần cung kề trực tiếp.
             if not isinstance(elements[-1], Spiral) and _arc_offset(point, angle, part) > _TOL:
-                # Luật H-TANGENT chỉ nhận đoạn thẳng nằm sát hai cung; Line 0 m chen vào làm nó bỏ sót.
-                if (
-                    len(elements) > 1
-                    and isinstance(elements[-1], Line)
-                    and not isinstance(elements[-2], Line)
-                ):
-                    warnings.append(
-                        f"Lý trình {sta - elements[-1].length:.2f} đến {sta:.2f} m: đoạn chêm giữa hai cong có "
-                        "góc gãy nên luật chiều dài đoạn chêm có thể không xét. Hãy tự kiểm tra đoạn này."
-                    )
                 line(part, 0)
             radius = length / abs(part.turn)
             elements.append(

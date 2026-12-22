@@ -22,7 +22,7 @@
 - **Cầu** trong mô hình chỉ là hình khối: chưa tính kết cấu, chưa kiểm chịu lực. Cao độ nền do người dùng nhập, coi như phẳng.
 - **Đường đô thị** không bị kiểm bằng luật cao tốc nữa. Kết quả là "Chưa kiểm được luật nào". Danh sách vi phạm rỗng không có nghĩa là đạt.
 - **Phương án đề xuất** giữ nguyên điểm đỉnh tuyến, và chưa tính giải phóng mặt bằng hay chi phí. Khối lượng đào đắp chỉ là ước tính trên địa hình 30 m, không tham gia xếp hạng.
-- **Bộ đọc PDF** chỉ thử trên PDF tự sinh. Không đoán tỉ lệ: thiếu thì người dùng phải nhập.
+- **Bộ đọc PDF** chỉ thử trên PDF tự sinh. Không đoán tỉ lệ: thiếu thì người dùng phải nhập. PDF quá nặng (quá 10 giây hoặc 450 MB) bị từ chối.
 - **Ước tính giao thông** chưa hiệu chỉnh. Ví dụ có sẵn là số giả, không phải số liệu Ngã Tư Sở.
 - **IFC** đúng lược đồ IFC4X3_ADD2 theo IfcOpenShell, chưa kiểm bằng dịch vụ của buildingSMART, và tim tuyến chưa có hình học đường cong.
 - **Đọc IFC** chỉ lấy tham số tim tuyến. Tệp của phần mềm khác không có mặt cắt ngang đọc được nên chưa dựng thân đường, giống DXF. Đường cong đứng dạng cung tròn và đường cong chuyển tiếp khác clothoid bị từ chối. Chưa thử với hồ sơ thật xuất từ phần mềm thiết kế.

@@ -6,10 +6,12 @@ import ezdxf
 import pytest
 from app.api.main import create_app
 from app.core.config import Settings
+from app.drawing.checks import evaluate
 from app.drawing.geo import from_wgs84
 from app.drawing.geometry import point_at
 from app.drawing.models import Arc, Line, Spiral
 from app.drawing.parsers.dxf import _groups, _Segment, parse_dxf, read_dxf_plan
+from app.drawing.rules import load_rules
 from app.drawing.samples import DEFAULT_DIR, build_model
 from ezdxf.math import Vec2
 from fastapi.testclient import TestClient
@@ -261,12 +263,16 @@ def test_second_arc_with_kink_stays_on_drawing() -> None:
     assert any("2 điểm gãy góc" in w for w in model.source.warnings)
 
 
-def test_kinked_tangent_between_arcs_is_flagged_for_manual_check() -> None:
+def test_short_tangent_between_kinked_arcs_is_still_a_finding() -> None:
     vertices = [(0, 0, 0), (100, 0, 0.2), (200, 0, 0), (230, 0, 0.2), (330, 0, 0), (400, 0, 0)]
     model = parse_dxf(
         _dxf(lambda m: m.add_lwpolyline(vertices, format="xyb", dxfattribs={"layer": "TIM_TUYEN"}))
     )
-    assert [w for w in model.source.warnings if "đoạn chêm" in w and "202.65 đến 232.65 m" in w]
+    assert any(isinstance(e, Line) and not e.length for e in model.alignment.horizontal)
+    rules = [r for r in load_rules(allow_unverified=True) if r.id == "H-TANGENT"]
+    found = evaluate(model, rules).violations
+    # Chỉ đoạn thẳng 30 m thật, không báo đoạn 0 m đặt lại hướng.
+    assert [(v.sta_from, v.sta_to) for v in found] == [pytest.approx((202.65, 232.65), abs=0.01)]
 
 
 @pytest.mark.parametrize("with_arc", [True, False])
