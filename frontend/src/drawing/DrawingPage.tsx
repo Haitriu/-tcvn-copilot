@@ -4,6 +4,7 @@ import { RuleCoverage, RuleModeSelect } from "./RuleCoverage";
 import { RecentProjects } from "./RecentProjects";
 import { MapViewer } from "./MapViewer";
 import { PlacementPanel, type BridgeFile, type Pair, type Picker } from "./PlacementPanel";
+import { ClearancePanel, type ClearanceFinding, type Obstacle } from "./ClearancePanel";
 import { ViolationPanel } from "./ViolationPanel";
 import {SiteMap} from "./SiteMap";
 import {ImageTrace} from "./ImageTrace";
@@ -33,9 +34,11 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
   const [anchor,setAnchor] = useState<Pair|null>(null);
   const [picker,setPicker] = useState<Picker|null>(null);
   const onPicker = useCallback((next:Picker|null)=>setPicker(()=>next), []);
-  useEffect(()=>{setBridge(null);setAnchor(null);onPicker(null);},[id,onPicker]);
+  const [obstacles,setObstacles] = useState<Obstacle[]>([]);
+  const [findings,setFindings] = useState<ClearanceFinding[]>([]);
+  useEffect(()=>{setBridge(null);setAnchor(null);onPicker(null);setObstacles([]);setFindings([]);},[id,onPicker]);
   const [result, setResult] = useState<Awaited<ReturnType<typeof processProject>>>();
-  const [selection, setSelection] = useState<{ id?: string }>({});
+  const [selection, setSelection] = useState<{ id?: string; at?: Pair }>({});
   const [mode,setMode]=useState<"file"|"map"|"image">("file");
   const [area,setArea]=useState<XY[]>([]);
   const [anchors,setAnchors]=useState<XY[]>([]);
@@ -228,9 +231,11 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
     </div>}
     {result && <RuleCoverage coverage={result.coverage}/>}
     {result && canWrite && <PlacementPanel key={id} id={id} onPicker={onPicker} onBridge={setBridge} onAnchor={setAnchor} />}
+    {result && <ClearancePanel key={"clearance-"+id} id={id} placed={bridge} onPicker={onPicker} onObstacles={setObstacles}
+      onFindings={setFindings} onFocus={at=>setSelection({at})} />}
     {result && <div className="drawing-results">
       <MapViewer area={area} onSelect={id=>setSelection({id})} id={id} drawing={result.drawing} violations={result.violations} selection={selection}
-        onOverview={() => setSelection({})} picker={picker} anchor={anchor} bridge={bridge} />
+        onOverview={() => setSelection({})} picker={picker} anchor={anchor} bridge={bridge} obstacles={obstacles} findings={findings} />
       <ViolationPanel id={id} violations={result.violations} selected={selection.id} onSelect={id => setSelection({ id })} />
     </div>}
   </section>;
