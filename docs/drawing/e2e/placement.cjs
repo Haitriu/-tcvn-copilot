@@ -44,6 +44,33 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     await page.getByTestId('drawing-process').click({timeout:30000});
     await page.getByTestId('drawing-viewer').waitFor({timeout:30000});
 
+    // Observe the real Cesium camera command, not the sidebar highlight.
+    await page.evaluate(async () => {
+      const url = performance.getEntriesByType('resource').find(e =>
+        new URL(e.name).pathname.endsWith('/deps/cesium.js'))?.name;
+      const camera = (window.Cesium ?? (url && await import(url)))?.Camera?.prototype;
+      if (!camera) throw new Error('Không tìm thấy Camera của Cesium');
+      const original = camera.flyToBoundingSphere;
+      window.placementCameraTargets = [];
+      camera.flyToBoundingSphere = function (bounds, options) {
+        window.placementCameraTargets.push([bounds.center.x, bounds.center.y, bounds.center.z]);
+        return original.call(this, bounds, options);
+      };
+    });
+    const cameraTargetAfter = async action => {
+      const count = await page.evaluate(() => window.placementCameraTargets.length);
+      await action();
+      await page.waitForFunction(count => window.placementCameraTargets.length > count, count);
+      return page.evaluate(() => window.placementCameraTargets.at(-1));
+    };
+    const row = page.getByTestId('violation-row').first();
+    const findingTarget = await cameraTargetAfter(() => row.click());
+    const assertFindingFocus = async (elsewhere, description) => {
+      assert.notDeepEqual(elsewhere, findingTarget, 'Hai vị trí trong bộ mẫu phải khác nhau');
+      const target = await cameraTargetAfter(() => row.click());
+      assert.deepEqual(target, findingTarget, description);
+    };
+
     const started = Date.now();
     await page.getByText('Đặt cầu lên bản đồ', {exact:true}).click({timeout:7000});
     await page.getByLabel('Mô hình hạ tầng JSON').setInputFiles(path.resolve(__dirname,'../../../samples/drawing/cau_mau_s204.json'));
@@ -74,6 +101,15 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     assert.equal(await page.evaluate(() => window.placementGlbMagic), 'glTF');
     await page.getByText('Đã hiển thị cầu 3D.',{exact:true}).waitFor();
     assert.ok(Date.now()-started < 120000,'Đặt cầu mẫu vượt 2 phút');
+    const bridgeTarget = await page.evaluate(() => window.placementCameraTargets.at(-1));
+    await assertFindingFocus(bridgeTarget, 'Chọn lại dòng phải rời góc nhìn cầu');
+    await page.getByText('Lớp hiện trạng thử nghiệm',{exact:true}).click();
+    const metro = page.getByRole('checkbox',{name:'Metro mẫu'});
+    const siteTarget = await cameraTargetAfter(() => metro.check());
+    await assertFindingFocus(siteTarget, 'Chọn lại dòng phải rời góc nhìn metro');
+    assert.equal(await metro.isChecked(), true, 'Đổi góc nhìn không được tắt lớp metro');
+    await page.getByText('Đã hiển thị cầu 3D.',{exact:true}).waitFor();
+
     await page.getByLabel('Phương pháp đặt').selectOption('two_anchors');
     await page.getByLabel('Điểm thiết kế 2 (Đông, Bắc)').fill('500060,2300000');
     await page.getByLabel('Điểm chọn trên bản đồ 2').fill('106.0,21.3');
