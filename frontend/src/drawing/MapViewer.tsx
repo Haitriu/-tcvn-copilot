@@ -9,6 +9,7 @@ import { Entity, Model, useCesium, Viewer } from "resium";
 import { fetchCorridor, type Drawing, type Position, type Violation } from "./api";
 import type { XY } from "./trace";
 import type { BridgeFile, Pair, Picker } from "./PlacementPanel";
+import type { ClearanceFinding, Obstacle } from "./ClearancePanel";
 import { DemoSiteControls, DemoSiteLayers, demoLayerBounds, type SiteLayerState } from "./SiteLayers";
 import { comparison } from "./ViolationPanel";
 
@@ -81,7 +82,7 @@ function Camera({ points, is3D, selection }: { points: Cartesian3[]; is3D: boole
     const scale = is3D ? 3.3 * Math.max(aspect, 1 / aspect) : 2.6 * Math.max(1, aspect);
     const range = Math.max(180, bounds.radius * scale);
     camera.flyToBoundingSphere(bounds, {
-      duration: selection.id ? 1 : 0,
+      duration: selection.id || selection.at ? 1 : 0,
       offset: new HeadingPitchRange(0, -0.85, range),
     });
   }, [viewer, points, is3D, selection]);
@@ -104,7 +105,9 @@ interface Props {
   id: string;
   drawing: Drawing;
   violations: Violation[];
-  selection: { id?: string };
+  selection: { id?: string; at?: Pair };
+  obstacles: Obstacle[];
+  findings: ClearanceFinding[];
   onOverview: () => void;
   area: XY[];
   onSelect: (id:string) => void;
@@ -112,6 +115,18 @@ interface Props {
   anchor: Pair | null;
   bridge: BridgeFile | null;
 }
+
+const findingColors = { intersects: Color.RED, insufficient_data: Color.YELLOW, no_intersection: Color.LIMEGREEN };
+
+const Obstacles = memo(function Obstacles({ items }: { items: Obstacle[] }) {
+  return <>{items.map(o => {
+    const ring = o.footprint.map(p => Cartesian3.fromDegrees(...p));
+    // Chưa biết cao độ thì chỉ vẽ đường bao, không dựng khối giả.
+    return o.z_min === null || o.z_max === null
+      ? <Entity key={o.id} name={o.id} polyline={{positions:[...ring,ring[0]],width:3,clampToGround:true,material:Color.YELLOW}} />
+      : <Entity key={o.id} name={o.id} polygon={{hierarchy:ring,height:o.z_min,extrudedHeight:o.z_max,material:Color.ORANGE.withAlpha(.7)}} />;
+  })}</>;
+});
 
 export function supportsWebGL(): boolean {
   const canvas = document.createElement("canvas");
@@ -150,7 +165,7 @@ function PickPlacement({picker}:{picker:Picker|null}) {
   return null;
 }
 
-function Scene({ id, drawing, violations, selection, onOverview, area, onSelect, picker, anchor, bridge }: Props) {
+function Scene({ id, drawing, violations, selection, onOverview, area, onSelect, picker, anchor, bridge, obstacles, findings }: Props) {
   const [is3D, set3D] = useState(false);
   const [bridgeUrl,setBridgeUrl] = useState("");
   const [bridgeMessage,setBridgeMessage] = useState("");
@@ -182,6 +197,7 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
   const points = useMemo(() => drawing.centerline.coordinates.map(position), [drawing]);
   const segments = useMemo(() => violations.map(v => ({ v, line: v.geometry.coordinates.map(position) })), [violations]);
   const selected = segments.find(({ v }) => v.id === selection.id);
+  const at = useMemo(() => selection.at ? [Cartesian3.fromDegrees(...selection.at)] : null, [selection]);
   const modelFailed = useCallback(() => setModelWarning("Không hiển thị được thân đường 3D."), []);
   const { model } = drawing;
 
@@ -212,9 +228,13 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
       selectionIndicator={false} infoBox={false}>
       <Background onWarning={setMapWarning} />
       <DemoSiteLayers {...siteLayers} />
-      <Camera points={(focusKind === "bridge" ? bridgeFocus : null) ?? (focusKind === "site" ? demoLayerBounds : null) ?? selected?.line ?? points} is3D={is3D} selection={selection} />
+      <Camera points={(focusKind === "bridge" ? bridgeFocus : null) ?? (focusKind === "site" ? demoLayerBounds : null) ?? at ?? selected?.line ?? points} is3D={is3D} selection={selection} />
       <PickPlacement picker={picker}/>
       <Boundary area={area}/>
+      <Obstacles items={obstacles} />
+      {findings.map((f,i)=><Entity key={i} position={Cartesian3.fromDegrees(...f.lonlat)}
+        point={{pixelSize:f.geometric_result==="intersects"?16:10,color:findingColors[f.geometric_result],
+          outlineColor:Color.BLACK,outlineWidth:1,disableDepthTestDistance:Infinity}} />)}
       {anchor && <Entity position={Cartesian3.fromDegrees(...anchor)}
         point={{pixelSize:12,color:Color.YELLOW,disableDepthTestDistance:Infinity}} />}
       {bridge && bridgeUrl && bridgeMatrix && <Model key={bridgeUrl} url={bridgeUrl} modelMatrix={bridgeMatrix}
