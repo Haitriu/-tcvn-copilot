@@ -16,7 +16,7 @@ Vẫn kiểm các nhóm vi phạm, lý trình, trình xem 2D/3D và tệp Excel.
 mỗi định dạng có thư mục riêng. CI không tải các ảnh lên.
 
 `traffic.cjs` kiểm trang Giao thông: nạp ví dụ giả, đối chiếu số trên màn hình với phản hồi
-`POST /traffic/estimate`, quá tải, phương án xấu hơn, ô trống, tệp JSON và vai viewer.
+`POST /traffic/estimate`, tên công thức độ trễ và thời đoạn T giả định, quá tải, phương án xấu hơn, ô trống, tệp JSON và vai viewer.
 Chạy riêng với máy chủ đang mở ở cổng khác: đặt `E2E_BASE_URL` (mặc định `http://127.0.0.1:5173`).
 
 `dxf.cjs` tải bản vẽ có tên lớp lạ, chọn tim tuyến trong các nét, rồi chạy kiểm.
