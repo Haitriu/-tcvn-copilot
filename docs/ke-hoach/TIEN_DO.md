@@ -12,7 +12,7 @@
 | Dựng 3D trên bản đồ thật | Thân đường, cầu (bản mặt, trụ, mố, cầu dẫn), khai báo cầu bằng biểu mẫu, đặt theo điểm neo hoặc theo tuyến | Chi tiết kết cấu, vật liệu, nhà thật ngoài lớp OSM thử nghiệm |
 | 1. Đạt chuẩn kỹ thuật không | 16 luật đường cao tốc, chạy ở chế độ minh họa; giao cắt hình học giữa cầu và vật cản | Luật đường đô thị (TCVN 13592:2022), luật cầu (TCVN 11823:2017), tính kết cấu, tầm nhìn |
 | 2. Có vi phạm pháp luật không | Hiệu lực của tiêu chuẩn và văn bản ghi trong bản vẽ; vùng mặt bằng do người dùng khoanh | Thành phần hồ sơ, thẩm quyền, quy hoạch, chỉ giới; nội dung từng điều khoản |
-| 3. Phương án tối ưu hơn | Tự tìm phương án giảm vi phạm, so sánh, áp dụng thành phiên bản mới, quay lại bản cũ | Đổi hướng tuyến, chi phí, khối lượng, tối ưu theo giao thông |
+| 3. Phương án tối ưu hơn | Tự tìm phương án giảm vi phạm, so sánh vi phạm và đào đắp sơ bộ, áp dụng thành phiên bản mới, quay lại bản cũ | Đổi hướng tuyến, chi phí, tối ưu theo giao thông |
 | Luồng giao thông | So sánh trước và sau cho một nút có đèn bằng công thức Webster và BPR | Hiệu chỉnh theo số đếm thật, mô phỏng vi mô, mạng nhiều nút trên giao diện |
 | Xuất kết quả | DXF, GLB, IFC 4.3, phiếu Excel (sai phạm, độ phủ luật, văn bản viện dẫn) | Hồ sơ bản vẽ thi công |
 
@@ -20,7 +20,7 @@
 
 - **Ngưỡng chưa duyệt.** Mọi luật có `verified_by: null`. Chế độ "Chỉ luật đã xác minh" hiện trả "Chưa đủ căn cứ kết luận", và đó là câu trả lời đúng.
 - **Đường đô thị** không bị kiểm bằng luật cao tốc nữa. Kết quả là "Chưa kiểm được luật nào". Danh sách vi phạm rỗng không có nghĩa là đạt.
-- **Phương án đề xuất** giữ nguyên điểm đỉnh tuyến, và chưa tính đào đắp, giải phóng mặt bằng hay chi phí.
+- **Phương án đề xuất** giữ nguyên điểm đỉnh tuyến, và chưa tính giải phóng mặt bằng hay chi phí. Khối lượng đào đắp chỉ là ước tính trên địa hình 30 m, không tham gia xếp hạng.
 - **Bộ đọc PDF** chỉ thử trên PDF tự sinh. Không đoán tỉ lệ: thiếu thì người dùng phải nhập.
 - **Ước tính giao thông** chưa hiệu chỉnh. Ví dụ có sẵn là số giả, không phải số liệu Ngã Tư Sở.
 - **IFC** đúng lược đồ IFC4X3_ADD2 theo IfcOpenShell, chưa kiểm bằng dịch vụ của buildingSMART, và tim tuyến chưa có hình học đường cong.

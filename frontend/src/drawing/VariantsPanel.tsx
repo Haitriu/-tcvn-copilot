@@ -11,9 +11,11 @@ interface Variant {
   resolved: Ref[]; remaining: Ref[]; new: Ref[];
   model: { alignment: { vertical: Pvi[] } };
 }
+interface Earthwork { cut_m3: number; fill_m3: number; covered_m: number; length_m: number }
 interface Found {
   revision: string; found: boolean; message: string; label: string; runs: number; fail_count: number;
   variants: Variant[]; notes: string[]; centerlines: { coordinates: Position[] }[];
+  earthwork: Earthwork | null; variant_earthworks: (Earthwork | null)[];
 }
 interface Revision { id: string; filename: string; created_at: string; current: boolean }
 
@@ -28,6 +30,25 @@ const message = (e: unknown) => e instanceof Error && !(e instanceof TypeError) 
 function planLine(data: Found, i: number) {
   const moved = data.variants[i]?.changes.some(c => c.parameter === "radius" || c.parameter.startsWith("spiral"));
   return moved ? data.centerlines[i].coordinates : null;
+}
+
+/** Con số trên địa hình 30 m không đáng tin tới từng mét khối, nên làm tròn tới trăm. */
+const volume = (v: number) => `${number.format(Math.round(v / 100) * 100)} m³`;
+
+function Volumes({ before, after }: { before: Earthwork | null; after: Earthwork | null }) {
+  if (!before || !after) return <p className="muted">Không ước tính được đào đắp vì thiếu địa hình, trắc dọc hoặc mặt cắt.</p>;
+  const partial = Math.min(before.covered_m / before.length_m, after.covered_m / after.length_m) < 0.999;
+  return <div className="clearance-table" data-testid="variant-earthwork"><table>
+    <caption>Đào đắp ước tính sơ bộ</caption>
+    <thead><tr><th scope="col"></th><th scope="col">Trước</th><th scope="col">Sau</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Đào</th><td>{volume(before.cut_m3)}</td><td>{volume(after.cut_m3)}</td></tr>
+      <tr><th scope="row">Đắp</th><td>{volume(before.fill_m3)}</td><td>{volume(after.fill_m3)}</td></tr>
+    </tbody>
+  </table>
+  {partial && <p className="msg warning">Chỉ tính được {number.format(before.covered_m)} m (bản đang xem) và {number.format(after.covered_m)} m (phương án)
+    trong {number.format(before.length_m)} m, nên hai cột không so được trực tiếp.</p>}
+  <p className="muted">Địa hình là mô hình bề mặt 30 m. Chỉ để so các phương án, không dùng lập dự toán.</p></div>;
 }
 
 function Rules({ label, items }: { label: string; items: Ref[] }) {
@@ -132,6 +153,7 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onCh
         </table></div>
         {variant.changes.some(c => c.parameter === "pvi_elev" || c.parameter === "vertical_curve") &&
           <ProfileCompare before={profile} after={variant.model.alignment.vertical}/>}
+        <Volumes before={found!.data.earthwork} after={found!.data.variant_earthworks[found!.data.variants.indexOf(variant)]}/>
         <Rules label="Hết vi phạm" items={variant.resolved}/>
         <Rules label="Còn lại" items={variant.remaining}/>
         <Rules label="Mới phát sinh" items={variant.new}/>
