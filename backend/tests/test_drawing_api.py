@@ -124,9 +124,11 @@ def test_drawing_openapi_describes_stub_endpoints() -> None:
         _ROOT,
         "/drawing/references",
         "/drawing/placement",
+        "/drawing/projects/{id}/clearance",
         f"{_ROOT}/{{id}}/sketch",
         f"{_ROOT}/{{id}}/infra",
         f"{_ROOT}/{{id}}/infra/placement",
+        f"{_ROOT}/{{id}}/infra.ifc",
         f"{_ROOT}/{{id}}/structures/{{structure_id}}/bridge.glb",
         f"{_ROOT}/{{id}}/plan.dxf",
         *(f"{_ROOT}/{{id}}/{name}" for name in

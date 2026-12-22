@@ -9,6 +9,7 @@ import { Entity, Model, useCesium, Viewer } from "resium";
 import { fetchCorridor, type Drawing, type Position, type Violation } from "./api";
 import type { XY } from "./trace";
 import type { BridgeFile, Pair, Picker } from "./PlacementPanel";
+import type { ClearanceFinding, Obstacle } from "./ClearancePanel";
 import { DemoSiteControls, DemoSiteLayers, demoLayerBounds, type SiteLayerState } from "./SiteLayers";
 import { comparison } from "./ViolationPanel";
 
@@ -81,7 +82,7 @@ function Camera({ points, is3D, selection }: { points: Cartesian3[]; is3D: boole
     const scale = is3D ? 3.3 * Math.max(aspect, 1 / aspect) : 2.6 * Math.max(1, aspect);
     const range = Math.max(180, bounds.radius * scale);
     camera.flyToBoundingSphere(bounds, {
-      duration: selection.id ? 1 : 0,
+      duration: selection.id || selection.at ? 1 : 0,
       offset: new HeadingPitchRange(0, -0.85, range),
     });
   }, [viewer, points, is3D, selection]);
@@ -104,7 +105,9 @@ interface Props {
   id: string;
   drawing: Drawing;
   violations: Violation[];
-  selection: { id?: string };
+  selection: { id?: string; at?: Pair };
+  obstacles: Obstacle[];
+  findings: ClearanceFinding[];
   onOverview: () => void;
   area: XY[];
   onSelect: (id:string) => void;
@@ -112,6 +115,18 @@ interface Props {
   anchor: Pair | null;
   bridge: BridgeFile | null;
 }
+
+const findingColors = { intersects: Color.RED, insufficient_data: Color.YELLOW, no_intersection: Color.LIMEGREEN };
+
+const Obstacles = memo(function Obstacles({ items }: { items: Obstacle[] }) {
+  return <>{items.map(o => {
+    const ring = o.footprint.map(p => Cartesian3.fromDegrees(...p));
+    // Chưa biết cao độ thì chỉ vẽ đường bao, không dựng khối giả.
+    return o.z_min === null || o.z_max === null
+      ? <Entity key={o.id} name={o.id} polyline={{positions:[...ring,ring[0]],width:3,clampToGround:true,material:Color.YELLOW}} />
+      : <Entity key={o.id} name={o.id} polygon={{hierarchy:ring,height:o.z_min,extrudedHeight:o.z_max,material:Color.ORANGE.withAlpha(.7)}} />;
+  })}</>;
+});
 
 export function supportsWebGL(): boolean {
   const canvas = document.createElement("canvas");
@@ -150,22 +165,31 @@ function PickPlacement({picker}:{picker:Picker|null}) {
   return null;
 }
 
-function Scene({ id, drawing, violations, selection, onOverview, area, onSelect, picker, anchor, bridge }: Props) {
+function Scene({ id, drawing, violations, selection, onOverview, area, onSelect, picker, anchor, bridge, obstacles, findings }: Props) {
   const [is3D, set3D] = useState(false);
   const [bridgeUrl,setBridgeUrl] = useState("");
   const [bridgeMessage,setBridgeMessage] = useState("");
   const bridgeOrigin = useMemo(()=>bridge ? Cartesian3.fromDegrees(bridge.lon,bridge.lat,bridge.height) : null,[bridge]);
   const bridgeMatrix = useMemo(()=>bridgeOrigin ? Transforms.eastNorthUpToFixedFrame(bridgeOrigin) : undefined,[bridgeOrigin]);
   const bridgeFocus = useMemo(()=>bridgeOrigin?[bridgeOrigin]:null,[bridgeOrigin]);
-  const [focusBridge,setFocusBridge] = useState(false);
+  const [focus, setFocus] = useState<{
+    bridge: BridgeFile | null;
+    kind: "bridge" | "site" | null;
+    selection: Props["selection"];
+  }>({ bridge: null, kind: null, selection });
+  if (focus.bridge !== bridge) {
+    setFocus(bridge ? { bridge, kind: "bridge", selection }
+      : { ...focus, bridge: null, kind: focus.kind === "site" ? "site" : null });
+  }
+  // Mỗi lần chọn (kể cả cùng một dòng) tạo một đối tượng selection mới.
+  const focusKind = focus.selection === selection ? focus.kind : null;
   useEffect(()=>{
-    if (!bridge) {setBridgeUrl("");setBridgeMessage("");setFocusBridge(false);return;}
+    if (!bridge) {setBridgeUrl("");setBridgeMessage("");return;}
     const url = URL.createObjectURL(bridge.blob);
-    setBridgeUrl(url);setBridgeMessage("Đang hiển thị cầu 3D…");set3D(true);setFocusBridge(true);setFocusSite(false);
+    setBridgeUrl(url);setBridgeMessage("Đang hiển thị cầu 3D…");set3D(true);
     return ()=>URL.revokeObjectURL(url);
   },[bridge]);
   const [siteLayers,setSiteLayers] = useState<SiteLayerState>({buildings:false,metro:false});
-  const [focusSite,setFocusSite] = useState(false);
   const [mapWarning, setMapWarning] = useState("");
   const [modelWarning, setModelWarning] = useState("");
   const [modelReady, setModelReady] = useState(false);
@@ -173,6 +197,7 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
   const points = useMemo(() => drawing.centerline.coordinates.map(position), [drawing]);
   const segments = useMemo(() => violations.map(v => ({ v, line: v.geometry.coordinates.map(position) })), [violations]);
   const selected = segments.find(({ v }) => v.id === selection.id);
+  const at = useMemo(() => selection.at ? [Cartesian3.fromDegrees(...selection.at)] : null, [selection]);
   const modelFailed = useCallback(() => setModelWarning("Không hiển thị được thân đường 3D."), []);
   const { model } = drawing;
 
@@ -203,9 +228,13 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
       selectionIndicator={false} infoBox={false}>
       <Background onWarning={setMapWarning} />
       <DemoSiteLayers {...siteLayers} />
-      <Camera points={(focusBridge ? bridgeFocus : null) ?? (focusSite ? demoLayerBounds : null) ?? selected?.line ?? points} is3D={is3D} selection={selection} />
+      <Camera points={(focusKind === "bridge" ? bridgeFocus : null) ?? (focusKind === "site" ? demoLayerBounds : null) ?? at ?? selected?.line ?? points} is3D={is3D} selection={selection} />
       <PickPlacement picker={picker}/>
       <Boundary area={area}/>
+      <Obstacles items={obstacles} />
+      {findings.map((f,i)=><Entity key={i} position={Cartesian3.fromDegrees(...f.lonlat)}
+        point={{pixelSize:f.geometric_result==="intersects"?16:10,color:findingColors[f.geometric_result],
+          outlineColor:Color.BLACK,outlineWidth:1,disableDepthTestDistance:Infinity}} />)}
       {anchor && <Entity position={Cartesian3.fromDegrees(...anchor)}
         point={{pixelSize:12,color:Color.YELLOW,disableDepthTestDistance:Infinity}} />}
       {bridge && bridgeUrl && bridgeMatrix && <Model key={bridgeUrl} url={bridgeUrl} modelMatrix={bridgeMatrix}
@@ -220,7 +249,7 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
       {segments.map(({ v, line }) => {
         const active = v.id === selection.id;
         const color = active ? darkRed : red;
-        return <Entity key={v.id} onClick={()=>{if (!picker) {setFocusBridge(false); setFocusSite(false); onSelect(v.id);}}} position={line[Math.floor(line.length / 2)]}
+        return <Entity key={v.id} onClick={()=>{if (!picker) onSelect(v.id);}} position={line[Math.floor(line.length / 2)]}
           polyline={{ positions: line, material: color, width: active ? 10 : 5,
             clampToGround: !is3D, depthFailMaterial: color, zIndex: is3D ? undefined : active ? 2 : 1 }}
           ellipse={active?{semiMajorAxis:16,semiMinorAxis:16,material:Color.RED.withAlpha(.15),
@@ -232,10 +261,10 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
     </Viewer>
     <div className="drawing-controls">
       <button className="p" data-testid="mode-toggle" onClick={() => set3D(!is3D)}>{is3D ? "2D" : "3D"}</button>
-      <button className="s" onClick={()=>{setFocusBridge(false); setFocusSite(false); onOverview();}}>Toàn tuyến</button>
+      <button className="s" onClick={onOverview}>Toàn tuyến</button>
       <DemoSiteControls state={siteLayers} onChange={next=>{
-        setSiteLayers(next);setFocusSite(next.buildings||next.metro);
-        if(next.buildings||next.metro)setFocusBridge(false);
+        setSiteLayers(next);
+        setFocus({ bridge, selection, kind: next.buildings || next.metro ? "site" : focusKind === "bridge" ? "bridge" : null });
         if(next.buildings&&!siteLayers.buildings)set3D(true);
       }} />
     </div>

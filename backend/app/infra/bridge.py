@@ -48,6 +48,22 @@ class BridgeBuild:
     warnings: list[str] = field(default_factory=list)
 
 
+@dataclass
+class BridgePiece:
+    """Một bộ phận đã dựng. `index` là vị trí trong `spans`, `piers`, `abutments` hoặc `approaches`."""
+
+    kind: str
+    index: int
+    mesh: trimesh.Trimesh  # số thực 64 bit, đã trừ gốc đầu tuyến như trong GLB
+
+
+@dataclass
+class BridgeMeshes:
+    pieces: list[BridgePiece]
+    origin: XYZ
+    warnings: list[str] = field(default_factory=list)
+
+
 def _section_at(road: RoadModel, sta: float) -> TypicalSection:
     for section in road.typical_sections:
         if section.sta_from <= sta <= section.sta_to:
@@ -160,7 +176,8 @@ def _stations(start: float, end: float, step: float) -> list[float]:
     return [start + (end - start) * i / count for i in range(count + 1)]
 
 
-def build_bridge(infra: InfraModel, bridge_id: str, *, ground: Ground = None, step: float = 5.0) -> BridgeBuild:
+def bridge_meshes(infra: InfraModel, bridge_id: str, *, ground: Ground = None, step: float = 5.0) -> BridgeMeshes:
+    """Lưới từng bộ phận cầu, dùng chung cho GLB và IFC."""
     bridge = next((s for s in infra.structures if s.id == bridge_id), None)
     if not isinstance(bridge, Bridge):
         raise KeyError(bridge_id)
@@ -179,7 +196,7 @@ def build_bridge(infra: InfraModel, bridge_id: str, *, ground: Ground = None, st
     if any(s.deck_depth is None for s in bridge.spans):
         raise BridgeBuildError("Thiếu chiều dày bản mặt cầu (deck_depth) ở một nhịp.")
 
-    meshes: dict[str, list[trimesh.Trimesh]] = {name: [] for name in _COLORS}
+    pieces: list[BridgePiece] = []
 
     def deck_ring(sta: float, depth: float) -> list[Point]:
         center, _, right = _frame(road, sta)
@@ -192,10 +209,10 @@ def build_bridge(infra: InfraModel, bridge_id: str, *, ground: Ground = None, st
 
     start = bridge.sta_from
     underside: list[tuple[float, float, float]] = []
-    for span in bridge.spans:
+    for i, span in enumerate(bridge.spans):
         end = start + span.length
         rings = [deck_ring(s, span.deck_depth) for s in _stations(start, end, step)]
-        meshes["deck"].append(_prism(rings))
+        pieces.append(BridgePiece("deck", i, _prism(rings)))
         underside.append((start, end, span.deck_depth))
         start = end
 
@@ -207,38 +224,44 @@ def build_bridge(infra: InfraModel, bridge_id: str, *, ground: Ground = None, st
     if ground is None and any(solid_parts):
         warnings.append("Thiếu cao độ đất nền, chưa dựng trụ, mố và đoạn cầu dẫn.")
     elif ground is not None:
-        for pier in bridge.piers:
+        for i, pier in enumerate(bridge.piers):
             if pier.footprint is None:
                 warnings.append(f"Trụ tại lý trình {pier.sta:g} thiếu footprint, bỏ qua.")
                 continue
             half = pier.footprint[1] / 2
-            meshes["pier"].append(
-                _column(road, ground, pier.sta, pier.footprint[0], depth_at(pier.sta), half, half)
+            pieces.append(
+                BridgePiece("pier", i, _column(road, ground, pier.sta, pier.footprint[0], depth_at(pier.sta), half, half))
             )
-        for abutment in bridge.abutments:
+        for i, abutment in enumerate(bridge.abutments):
             if abutment.length is None:
                 warnings.append(f"Mố tại lý trình {abutment.sta:g} thiếu length, bỏ qua.")
                 continue
             section = _section_at(road, abutment.sta)
             left = _half(road, section, abutment.sta, "left")[0]
             right = _half(road, section, abutment.sta, "right")[0]
-            meshes["abutment"].append(
-                _column(road, ground, abutment.sta, abutment.length, depth_at(abutment.sta), left, right)
-            )
-        for approach in bridge.approaches:
-            meshes["approach"].append(_approach(road, ground, approach.sta_from, approach.sta_to, step))
+            mesh = _column(road, ground, abutment.sta, abutment.length, depth_at(abutment.sta), left, right)
+            pieces.append(BridgePiece("abutment", i, mesh))
+        for i, approach in enumerate(bridge.approaches):
+            pieces.append(BridgePiece("approach", i, _approach(road, ground, approach.sta_from, approach.sta_to, step)))
 
     origin = corridor_origin(road)
     offset = np.array((*point_at(road, road.alignment.start_station), origin[2]))
+    for piece in pieces:
+        piece.mesh.vertices = piece.mesh.vertices - offset
+    return BridgeMeshes(pieces=pieces, origin=origin, warnings=warnings)
+
+
+def build_bridge(infra: InfraModel, bridge_id: str, *, ground: Ground = None, step: float = 5.0) -> BridgeBuild:
+    built = bridge_meshes(infra, bridge_id, ground=ground, step=step)
     scene = trimesh.Scene()
-    scene.metadata["origin"] = origin
+    scene.metadata["origin"] = built.origin
     parts: dict[str, int] = {}
-    for name, items in meshes.items():
+    for name, color in _COLORS.items():
+        items = [p.mesh for p in built.pieces if p.kind == name]
         if not items:
             continue
         mesh = trimesh.util.concatenate(items)
-        mesh.vertices = mesh.vertices - offset
-        mesh.visual.vertex_colors = _COLORS[name]
+        mesh.visual.vertex_colors = color
         scene.add_geometry(mesh, geom_name=name, node_name=name)
         parts[name] = len(items)
-    return BridgeBuild(glb=scene.export(file_type="glb"), origin=origin, parts=parts, warnings=warnings)
+    return BridgeBuild(glb=scene.export(file_type="glb"), origin=built.origin, parts=parts, warnings=built.warnings)
