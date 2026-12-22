@@ -67,12 +67,14 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     const findingTarget = await cameraTargetAfter(() => row.click());
     const assertFindingFocus = async (elsewhere, description) => {
       assert.notDeepEqual(elsewhere, findingTarget, 'Hai vị trí trong bộ mẫu phải khác nhau');
+      await page.getByRole('tab',{name:'Kiểm tiêu chuẩn'}).click();
       const target = await cameraTargetAfter(() => row.click());
+      await page.getByRole('tab',{name:'Đặt cầu'}).click();
       assert.deepEqual(target, findingTarget, description);
     };
 
     const started = Date.now();
-    await page.getByText('Đặt cầu lên bản đồ', {exact:true}).click({timeout:7000});
+    await page.getByRole('tab',{name:'Đặt cầu'}).click({timeout:7000});
     await page.getByLabel('Mô hình hạ tầng JSON').setInputFiles(path.resolve(__dirname,'../../../samples/drawing/cau_mau_s204.json'));
     await page.getByLabel('Cầu cần hiển thị').selectOption('C1');
     await page.getByLabel('Phương pháp đặt').selectOption('snap');

@@ -18,6 +18,9 @@ const provinces: Record<string, string> = {
   "Bắc Ninh": "EPSG:9209", "Nghệ An": "EPSG:9208",
 };
 
+type Tab = "rules" | "place" | "clearance";
+const tabs: [Tab, string][] = [["rules","Kiểm tiêu chuẩn"],["place","Đặt cầu"],["clearance","Giao cắt"]];
+
 export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;userId:number }) {
   const [restored, setRestored] = useState(false);
   const [name, setName] = useState("");
@@ -34,9 +37,10 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
   const [anchor,setAnchor] = useState<Pair|null>(null);
   const [picker,setPicker] = useState<Picker|null>(null);
   const onPicker = useCallback((next:Picker|null)=>setPicker(()=>next), []);
+  const [tab,setTab] = useState<Tab>("rules");
   const [obstacles,setObstacles] = useState<Obstacle[]>([]);
   const [findings,setFindings] = useState<ClearanceFinding[]>([]);
-  useEffect(()=>{setBridge(null);setAnchor(null);onPicker(null);setObstacles([]);setFindings([]);},[id,onPicker]);
+  useEffect(()=>{setBridge(null);setAnchor(null);onPicker(null);setObstacles([]);setFindings([]);setTab("rules");},[id,onPicker]);
   const [result, setResult] = useState<Awaited<ReturnType<typeof processProject>>>();
   const [selection, setSelection] = useState<{ id?: string; at?: Pair }>({});
   const [mode,setMode]=useState<"file"|"map"|"image">("file");
@@ -229,14 +233,27 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
         <button className="s" disabled={!!busy} onClick={()=>void run("Đang tải GLB…",()=>saveDrawing(id,"corridor.glb"))}>Tải mô hình 3D GLB</button>}
       <span className="muted">Không dùng kết quả riêng lẻ để kết luận tuân thủ pháp luật.</span>
     </div>}
-    {result && <RuleCoverage coverage={result.coverage}/>}
-    {result && canWrite && <PlacementPanel key={id} id={id} onPicker={onPicker} onBridge={setBridge} onAnchor={setAnchor} />}
-    {result && <ClearancePanel key={"clearance-"+id} id={id} placed={bridge} onPicker={onPicker} onObstacles={setObstacles}
-      onFindings={setFindings} onFocus={at=>setSelection({at})} />}
     {result && <div className="drawing-results">
-      <MapViewer area={area} onSelect={id=>setSelection({id})} id={id} drawing={result.drawing} violations={result.violations} selection={selection}
+      <MapViewer area={area} onSelect={id=>{setSelection({id});setTab("rules");}} id={id} drawing={result.drawing} violations={result.violations} selection={selection}
         onOverview={() => setSelection({})} picker={picker} anchor={anchor} bridge={bridge} obstacles={obstacles} findings={findings} />
-      <ViolationPanel id={id} violations={result.violations} selected={selection.id} onSelect={id => setSelection({ id })} />
+      <div className="drawing-tools">
+        <div role="tablist" aria-label="Các bước làm việc" className="drawing-tabs">
+          {tabs.map(([key,label])=><button key={key} type="button" role="tab" id={"tab-"+key} aria-controls={"panel-"+key}
+            aria-selected={tab===key} onClick={()=>setTab(key)}>{label}</button>)}
+        </div>
+        {/* Các bảng luôn được giữ lại để không mất dữ liệu đang nhập khi đổi bước. */}
+        <div role="tabpanel" id="panel-rules" aria-labelledby="tab-rules" hidden={tab!=="rules"}>
+          <ViolationPanel id={id} violations={result.violations} selected={selection.id} onSelect={id => setSelection({ id })} />
+          <RuleCoverage coverage={result.coverage}/>
+        </div>
+        <div role="tabpanel" id="panel-place" aria-labelledby="tab-place" hidden={tab!=="place"}>
+          <PlacementPanel key={id} id={id} active={tab==="place"} onPicker={onPicker} onBridge={setBridge} onAnchor={setAnchor} />
+        </div>
+        <div role="tabpanel" id="panel-clearance" aria-labelledby="tab-clearance" hidden={tab!=="clearance"}>
+          <ClearancePanel key={id} id={id} active={tab==="clearance"} placed={bridge} onPicker={onPicker} onObstacles={setObstacles}
+            onFindings={setFindings} onFocus={at=>setSelection({at})} />
+        </div>
+      </div>
     </div>}
   </section>;
 }

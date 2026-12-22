@@ -26,8 +26,8 @@ function optional(value:string, name:string) {
   return Number(value);
 }
 
-export function ClearancePanel({id, placed, onPicker, onObstacles, onFindings, onFocus}: {
-  id:string; placed:unknown; onPicker:(picker:Picker|null)=>void; onObstacles:(items:Obstacle[])=>void;
+export function ClearancePanel({id, active, placed, onPicker, onObstacles, onFindings, onFocus}: {
+  id:string; active:boolean; placed:unknown; onPicker:(picker:Picker|null)=>void; onObstacles:(items:Obstacle[])=>void;
   onFindings:(items:ClearanceFinding[])=>void; onFocus:(point:Pair)=>void;
 }) {
   const [items,setItems] = useState<Obstacle[]>([]);
@@ -45,6 +45,7 @@ export function ClearancePanel({id, placed, onPicker, onObstacles, onFindings, o
   const call = useRef<AbortController>();
   useEffect(()=>()=>call.current?.abort(),[]);
 
+  useEffect(()=>{ if (!active) { setDraft(null); onPicker(null); } },[active,onPicker]);
   // Đặt lại cầu thì kết quả cũ không còn đúng.
   useEffect(()=>{ call.current?.abort(); setBusy(false); setReport(undefined); onFindings([]); },[placed,onFindings]);
 
@@ -84,8 +85,8 @@ export function ClearancePanel({id, placed, onPicker, onObstacles, onFindings, o
     } finally { if (!controller.signal.aborted) setBusy(false); }
   }
 
-  return <details className="placement-panel clearance-panel" onToggle={e=>{if(e.target===e.currentTarget&&!e.currentTarget.open&&draft)stopDrawing();}}>
-    <summary>Kiểm giao cắt với hiện trạng</summary>
+  return <div className="placement-panel clearance-panel">
+    <h3>Kiểm giao cắt với hiện trạng</h3>
     <p>So cầu đã đặt với nhà, tim đường trong gói hiện trạng và vật cản bạn khai. Cao độ dùng cùng mốc với bản thiết kế.</p>
     <fieldset disabled={busy}>
       <label className="check"><span><input type="checkbox" checked={useSite} onChange={e=>{setUseSite(e.target.checked);stale();}}/> Dùng gói hiện trạng</span></label>
@@ -120,5 +121,5 @@ export function ClearancePanel({id, placed, onPicker, onObstacles, onFindings, o
         </tr>)}</tbody></table></div>}
       {!report.findings.length && <p>Không có đối tượng đã xét nào nằm dưới hoặc trên mặt bằng cầu.</p>}
     </div>}
-  </details>;
+  </div>;
 }
