@@ -59,9 +59,9 @@ export function listRecentProjects(offset: number, signal: AbortSignal) {
   return request<RecentProjectPage>(`${root}?limit=20&offset=${offset}`, { signal });
 }
 
-export function createProject(name: string, crs: string, speed: number, terrain: string) {
+export function createProject(name: string, crs: string, speed: number, terrain: string, roadClass: string) {
   return postJson<{ id: string; warning: string }>(root, {
-    name, crs, design_speed_kmh: speed, terrain, road_class: "cao_toc",
+    name, crs, design_speed_kmh: speed, terrain, road_class: roadClass,
   });
 }
 

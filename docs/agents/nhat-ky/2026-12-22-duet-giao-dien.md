@@ -2,3 +2,5 @@
 
 - Trang kết quả gồm bản đồ bên trái và bảng công cụ theo thẻ bên phải: Kiểm tiêu chuẩn, Phương án, Đặt cầu, Giao cắt.
 - G5: áp dụng phương án tạo phiên bản bản vẽ mới (`POST …/variants/apply`), máy chủ tính lại phương án thay vì nhận hình học từ trình duyệt. Quay lại phiên bản cũ bằng `POST …/revisions/{id}/restore`. Pipeline nhận thêm đầu vào `road_model`.
+- Chọn được loại đường khi tạo dự án. Trước đó mọi dự án bị gán cứng "cao tốc", nên đường đô thị bị kiểm bằng sai bộ luật. Đường đô thị chưa có bộ luật thì kết quả là "Chưa kiểm được luật nào".
+- Sửa: danh sách vi phạm rỗng từng hiện khung xanh kể cả khi không luật nào chạy. Giờ phân biệt "chưa có phát hiện" và "chưa kiểm được".

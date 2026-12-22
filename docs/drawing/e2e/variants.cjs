@@ -52,6 +52,19 @@ const out = process.env.E2E_OUT;
     await list.locator('li', {hasText:'tuyen_mau.xml'}).getByText('đang dùng').waitFor();
     await page.getByRole('tab', {name:'Kiểm tiêu chuẩn'}).click();
     assert.deepEqual(await ids(), original);
+    // Đường đô thị chưa có bộ luật: danh sách rỗng không được trông như "đạt".
+    await page.getByRole('button', {name:'Dự án mới'}).click();
+    await page.getByPlaceholder('Tên tuyến đường').fill('Đường đô thị');
+    await page.getByTestId('road-class').selectOption('do_thi');
+    await page.getByText('chưa có bộ luật cho đường đô thị').waitFor();
+    await page.getByTestId('drawing-new-project').click();
+    await page.getByTestId('drawing-upload').setInputFiles(path.join(root, 'samples/drawing/tuyen_mau.xml'));
+    await page.getByText('Đã tải lên').waitFor();
+    await page.getByTestId('drawing-process').click();
+    await page.getByText('Chưa kiểm được luật nào.').waitFor({timeout:60000});
+    assert.equal(await count(), 0);
+    assert.equal(await page.locator('.drawing-panel .msg.good').count(), 0);
+    if (out) await page.screenshot({path:path.join(out, 'do-thi.png')});
     console.log(`PASS G5: ${from} → ${to} vi phạm, áp dụng, chạy lại khớp, quay lại bản cũ.`);
   } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exit(1); });

@@ -104,3 +104,17 @@ def test_legacy_import_reads_road_model_revisions(settings: Settings, db: Sessio
     pipeline.upload(store, key, "phuong-an-1.json", b"{}", road_model=True)
     report = index.import_legacy(db, tmp_path, apply=True)
     assert report.revisions_new == 1 and not report.skipped
+
+
+def test_urban_road_has_no_rule_basis(client: TestClient) -> None:
+    """Đường đô thị không được kiểm bằng luật cao tốc, và không được kết luận gì."""
+    headers = login_headers(client, "ky-su")
+    key = client.post(ROOT, headers=headers, json=PROJECT | {"road_class": "do_thi", "design_speed_kmh": 60}).json()["id"]
+    data = (DEFAULT_DIR / "tuyen_mau.xml").read_bytes()
+    client.post(f"{ROOT}/{key}/files", headers=headers, files={"file": ("tuyen_mau.xml", data)})
+    assert _violations(client, headers, key) == []
+    coverage = client.get(f"{ROOT}/{key}/coverage", headers=headers).json()
+    assert coverage["conclusion"] == "no_basis"
+    assert {o["status"] for o in coverage["outcomes"]} == {"not_applicable"}
+    found = client.post(f"{ROOT}/{key}/variants", headers=headers, json={"budget": 50}).json()
+    assert found["variants"] == []

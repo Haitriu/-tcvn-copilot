@@ -23,11 +23,17 @@ const provinces: Record<string, string> = {
 type Tab = "rules" | "variants" | "place" | "clearance";
 const tabs: [Tab, string][] = [["rules","Kiểm tiêu chuẩn"],["variants","Phương án"],["place","Đặt cầu"],["clearance","Giao cắt"]];
 
+const roadClasses = {
+  cao_toc: { label: "Đường cao tốc", speeds: [100, 120, 80] },
+  do_thi: { label: "Đường đô thị (chưa có bộ luật)", speeds: [60, 80, 50, 40, 30, 20] },
+};
+
 export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;userId:number }) {
   const [restored, setRestored] = useState(false);
   const [name, setName] = useState("");
   const [province, setProvince] = useState("Hà Nam");
   const [speed, setSpeed] = useState(100);
+  const [roadClass, setRoadClass] = useState<keyof typeof roadClasses>("cao_toc");
   const [terrain, setTerrain] = useState("dong_bang");
   const [id, setId] = useState("");
   const [filename, setFilename] = useState("");
@@ -77,7 +83,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
 
   function create() {
     return run("Đang tạo dự án…", async () => {
-      const project = await createProject(name.trim(), provinces[province], speed, terrain);
+      const project = await createProject(name.trim(), provinces[province], speed, terrain, roadClass);
       setId(project.id);
       setWarnings([project.warning]);
     });
@@ -171,9 +177,17 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
             {Object.entries(provinces).map(([p, crs]) => <option key={p} value={p}>{p} · {crs}</option>)}
           </select>
         </label>
+        <label>Loại đường
+          <select data-testid="road-class" value={roadClass} onChange={e => {
+            const next = e.target.value as keyof typeof roadClasses;
+            setRoadClass(next); setSpeed(roadClasses[next].speeds[0]);
+          }}>
+            {Object.entries(roadClasses).map(([key, c]) => <option key={key} value={key}>{c.label}</option>)}
+          </select>
+        </label>
         <label>Tốc độ thiết kế
           <select value={speed} onChange={e => setSpeed(Number(e.target.value))}>
-            {[120, 100, 80].map(n => <option key={n} value={n}>{n} km/h</option>)}
+            {roadClasses[roadClass].speeds.map(n => <option key={n} value={n}>{n} km/h</option>)}
           </select>
         </label>
         <label>Địa hình
@@ -182,6 +196,8 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
           </select>
         </label>
         <button className="p" data-testid="drawing-new-project" disabled={!!busy || !name.trim()}>Tạo dự án</button>
+        {roadClass !== "cao_toc" && <p className="msg warning">Hệ thống chưa có bộ luật cho đường đô thị, vì chưa có bản chính thức
+          của TCVN 13592:2022. Vẫn dựng 3D, đặt cầu và kiểm giao cắt được, nhưng sẽ không kiểm được tiêu chuẩn.</p>}
       </fieldset>
     </form> : <>
       <div className="drawing-heading">
@@ -259,7 +275,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
         </div>
         {/* Các bảng luôn được giữ lại để không mất dữ liệu đang nhập khi đổi bước. */}
         <div role="tabpanel" id="panel-rules" aria-labelledby="tab-rules" hidden={tab!=="rules"}>
-          <ViolationPanel id={id} violations={result.violations} selected={selection.id} onSelect={id => setSelection({ id })} />
+          <ViolationPanel id={id} violations={result.violations} evaluated={!!result.coverage && result.coverage.conclusion !== "no_basis"} selected={selection.id} onSelect={id => setSelection({ id })} />
           <RuleCoverage coverage={result.coverage}/>
         </div>
         <div role="tabpanel" id="panel-variants" aria-labelledby="tab-variants" hidden={tab!=="variants"}>
