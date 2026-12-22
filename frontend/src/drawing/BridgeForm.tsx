@@ -106,7 +106,8 @@ export function BridgeForm({ id, drawing, bridge, onBridge }: {
       if (first && next.declaration) setDraft(toDraft(next.declaration.form));
       if (next.placed && next.bridges.length && (first || next.road_changed)) await show(next, controller.signal);
     }).catch(e => { if (!controller.signal.aborted) setError(message(e)); });
-    return () => controller.abort();
+    // Hủy cả lần dựng cầu đang chờ: phản hồi trễ không được hiện lên dự án khác.
+    return () => call.current?.abort();
   }, [id, drawing]);
 
   async function build() {

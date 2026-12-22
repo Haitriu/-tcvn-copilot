@@ -69,6 +69,9 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onCh
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const load = useRef(0);
+  // Rời dự án giữa lúc chờ thì bỏ phản hồi, để không ghi kết quả dự án này lên dự án khác.
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
   async function refresh() {
     const turn = ++load.current;
@@ -96,6 +99,7 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onCh
       setFound(undefined); onPreview(null);
       const body = { budget: 400, mode, bounds: keep };
       const data = await postJson<Found>(base + "/variants", body);
+      if (!alive.current) return;
       setFound({ data, request: body }); setChosen(1);
       onPreview(planLine(data, 0));
     });
@@ -105,6 +109,7 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onCh
     if (!found) return;
     return run("Đang tạo phiên bản mới…", async () => {
       await postJson(base + "/variants/apply", { revision: found.data.revision, rank, request: found.request });
+      if (!alive.current) return;
       onPreview(null);
       await onChanged(false);
     });
@@ -113,6 +118,7 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onCh
   function restore(revision: string) {
     return run("Đang quay lại phiên bản cũ…", async () => {
       await request(`${base}/revisions/${revision}/restore`, { method: "POST" });
+      if (!alive.current) return;
       onPreview(null);
       await onChanged(true);
     });

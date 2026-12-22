@@ -689,7 +689,9 @@ def search(
         if all(s.deviation < f.deviation - 1e-12 for f in frontier):
             frontier.append(s)
     variants = [_variant(run, rank, base, s) for rank, s in enumerate(frontier[:max_variants], 1)]
-    if base.score == 0:
+    if not {"pass", "fail"} & set(run.statuses.values()):
+        message = "Chưa kiểm được luật nào cho thiết kế này, nên không biết có vi phạm hay không và chưa có gì để tối ưu."
+    elif base.score == 0:
         message = "Thiết kế gốc không có vi phạm theo bộ luật đang dùng; không đề xuất thay đổi."
     elif not run.variables:
         message = "Không có biến thiết kế nào được phép thay đổi trong giới hạn đã cho."

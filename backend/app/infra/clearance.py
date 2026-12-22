@@ -14,6 +14,8 @@ tham chiếu với từng tam giác, mỗi tứ diện cắt với từng mảnh
 from __future__ import annotations
 
 import io
+import math
+import time
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -98,12 +100,17 @@ def _round(value: float | None) -> float | None:
     return None if value is None else round(float(value), 6) + 0.0
 
 
-def check(part_id: str, mesh: trimesh.Trimesh, obstruction: Obstruction) -> Finding:
-    """So một bộ phận cầu với một vật cản."""
+def _in_time(deadline: float) -> None:
+    if time.monotonic() > deadline:
+        raise ValueError("Phép kiểm giao cắt quá nặng. Hãy bớt số vật cản hoặc số đỉnh của mặt bằng rồi kiểm lại.")
+
+
+def check(part_id: str, mesh: trimesh.Trimesh, obstruction: Obstruction, deadline: float = math.inf) -> Finding:
+    """So một bộ phận cầu với một vật cản. Quá `deadline` (đồng hồ monotonic) thì ValueError."""
     pair = (part_id, obstruction.id)
     notes: list[str] = []
     triangles = mesh.triangles
-    plan, z_range = _plan_overlap(triangles, obstruction.footprint)
+    plan, z_range = _plan_overlap(triangles, obstruction.footprint, deadline)
     if plan <= AREA_EPS:
         return Finding(pair, "no_intersection", 0.0, None, 0.0, None)
     if obstruction.z_min is None:
@@ -112,9 +119,9 @@ def check(part_id: str, mesh: trimesh.Trimesh, obstruction: Obstruction) -> Find
     low, high = z_range
     overlap = max(0.0, min(high, obstruction.z_max) - max(low, obstruction.z_min))
     gap = max(0.0, low - obstruction.z_max, obstruction.z_min - high)
-    if not mesh.is_watertight:
-        notes.append("Lưới bộ phận không kín: thể tích giao có thể sai, chỉ dùng độ chồng đứng.")
-    volume = _overlap_volume(mesh, obstruction) if overlap > 0 else 0.0
+    if not mesh.is_volume:
+        notes.append("Lưới bộ phận không kín hoặc mặt không cùng chiều: thể tích giao có thể sai, chỉ dùng độ chồng đứng.")
+    volume = _overlap_volume(mesh, obstruction, deadline) if overlap > 0 else 0.0
     if volume > VOLUME_EPS:
         result: Result = "intersects"
     else:
@@ -161,7 +168,7 @@ def _clip_polygon(points: np.ndarray, normal: np.ndarray, offset: float) -> np.n
     return np.array(out) if out else np.empty((0, points.shape[1]))
 
 
-def _plan_overlap(triangles: np.ndarray, footprint: Polygon) -> tuple[float, tuple[float, float]]:
+def _plan_overlap(triangles: np.ndarray, footprint: Polygon, deadline: float = math.inf) -> tuple[float, tuple[float, float]]:
     """Diện tích hình chiếu lưới nằm trong đa giác và khoảng cao độ phần đó.
 
     Khoảng cao độ lấy từ các tam giác cắt theo từng mảnh lồi của đa giác.
@@ -176,7 +183,8 @@ def _plan_overlap(triangles: np.ndarray, footprint: Polygon) -> tuple[float, tup
         if shapely.is_ccw(piece.exterior):
             ring = ring[::-1]
         edges = [(ring[i], ring[(i + 1) % len(ring)]) for i in range(len(ring))]
-        for triangle in candidates:
+        for triangle in candidates[_bbox_hits(candidates, piece.bounds)]:
+            _in_time(deadline)
             clipped = triangle
             for a, b in edges:
                 # Mặt phẳng đứng qua cạnh a→b, giữ phía trong (đa giác theo chiều kim đồng hồ).
@@ -278,8 +286,10 @@ def _prisms(obstruction: Obstruction) -> list[_Convex]:
     return out
 
 
-def _overlap_volume(mesh: trimesh.Trimesh, obstruction: Obstruction) -> float:
+def _overlap_volume(mesh: trimesh.Trimesh, obstruction: Obstruction, deadline: float = math.inf) -> float:
     prisms = _prisms(obstruction)
+    lows = np.array([p.points.min(axis=0) for p in prisms]).reshape(-1, 3)
+    highs = np.array([p.points.max(axis=0) for p in prisms]).reshape(-1, 3)
     triangles = mesh.triangles
     x0, y0, x1, y1 = obstruction.footprint.bounds
     # Điểm tham chiếu ở tâm hộp bao lưới: tứ diện có dấu nối nó với từng tam giác.
@@ -298,6 +308,8 @@ def _overlap_volume(mesh: trimesh.Trimesh, obstruction: Obstruction) -> float:
         convex = _Convex.of(tetra)
         if convex is None:
             continue
-        for prism in prisms:
+        for i in np.flatnonzero(((lows <= hi) & (highs >= lo)).all(axis=1)):
+            _in_time(deadline)
+            prism = prisms[i]
             total += sign * _intersection_volume(convex, prism)
     return max(0.0, total)
