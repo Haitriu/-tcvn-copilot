@@ -19,6 +19,7 @@
 ## Giới hạn cần nhớ khi xem kết quả
 
 - **Ngưỡng chưa duyệt.** Mọi luật có `verified_by: null`. Chế độ "Chỉ luật đã xác minh" hiện trả "Chưa đủ căn cứ kết luận", và đó là câu trả lời đúng.
+- **Cầu** trong mô hình chỉ là hình khối: chưa tính kết cấu, chưa kiểm chịu lực. Cao độ nền do người dùng nhập, coi như phẳng.
 - **Đường đô thị** không bị kiểm bằng luật cao tốc nữa. Kết quả là "Chưa kiểm được luật nào". Danh sách vi phạm rỗng không có nghĩa là đạt.
 - **Phương án đề xuất** giữ nguyên điểm đỉnh tuyến, và chưa tính giải phóng mặt bằng hay chi phí. Khối lượng đào đắp chỉ là ước tính trên địa hình 30 m, không tham gia xếp hạng.
 - **Bộ đọc PDF** chỉ thử trên PDF tự sinh. Không đoán tỉ lệ: thiếu thì người dùng phải nhập.
