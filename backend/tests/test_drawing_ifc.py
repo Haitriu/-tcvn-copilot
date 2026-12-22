@@ -195,21 +195,21 @@ def test_station_defaults_to_zero_with_warning_and_follows_linear_placement() ->
 
 
 def test_alignment_placement_is_applied_once() -> None:
-    """Tuyến đặt lệch (10; 20; 3) m và quay 90 độ trong hệ của tệp, dưới một phép đặt cha."""
+    """Tuyến lệch (10; 0; 3) m, quay 90 độ, trong phép đặt cha lệch (0; 20) m và cũng quay 90 độ."""
     moved = _swap(
         (
             "#21=IFCLOCALPLACEMENT($,#11);",
             """#21=IFCLOCALPLACEMENT(#94,#90);#90=IFCAXIS2PLACEMENT3D(#91,#92,#93);
             #91=IFCCARTESIANPOINT((10000.,0.,3000.));#92=IFCDIRECTION((0.,0.,1.));#93=IFCDIRECTION((0.,1.,0.));
-            #94=IFCLOCALPLACEMENT($,#95);#95=IFCAXIS2PLACEMENT3D(#96,$,$);#96=IFCCARTESIANPOINT((0.,20000.,0.));""",
+            #94=IFCLOCALPLACEMENT($,#95);#95=IFCAXIS2PLACEMENT3D(#96,#92,#93);#96=IFCCARTESIANPOINT((0.,20000.,0.));""",
         ),
         ("#81=IFCLOCALPLACEMENT($,#11);", "#81=IFCLOCALPLACEMENT(#21,#11);"),
     )
     model = parse_ifc(moved, PROJECT)
     assert model.alignment.start_station == 1000
-    # Trong tệp: đầu tuyến (10, 20), hướng +y; sang lưới: Đông = 594000 - 20, Bắc = 2278900 + 10, đi về phía Tây.
-    assert point_at(model, 1000) == pytest.approx((593980, 2278910))
-    assert point_at(model, 1200) == pytest.approx((593780, 2278910))
+    # Trong tệp: đầu tuyến (0, 30), hướng -x; sang lưới: Đông = 594000 - 30, Bắc = 2278900, đi về phía Nam.
+    assert point_at(model, 1000) == pytest.approx((593970, 2278900))
+    assert point_at(model, 1200) == pytest.approx((593970, 2278700))
     assert elev_at(model, 1000) == pytest.approx(15)
     tilted = moved.replace(b"#92=IFCDIRECTION((0.,0.,1.))", b"#92=IFCDIRECTION((0.,1.,1.))")
     with pytest.raises(IfcError, match="nghiêng"):
@@ -377,6 +377,12 @@ def client(settings: Settings, db: Session) -> Iterator[TestClient]:
         yield client
 
 
+_BRIDGE = {
+    "id": "C1", "sta_from": 1800, "ground_m": 5, "spans": [{"length": 40, "girder_type": "Dầm I", "deck_depth": 2}] * 2,
+    "pier": {"type": "Trụ đặc", "along": 1.8, "across": 5}, "abutment": {"type": "Mố chữ U", "length": 3},
+}  # fmt: skip
+
+
 def _project(client: TestClient, **changes: object) -> str:
     created = client.post("/drawing/projects", json=PROJECT.model_dump() | {"road_class": "cao_toc", "design_speed_kmh": 100} | changes)
     return f"/drawing/projects/{created.json()['id']}"
@@ -403,6 +409,16 @@ def test_exported_ifc_gives_the_same_review_as_landxml(client: TestClient) -> No
     revisions = client.get(url + "/revisions").json()
     assert [(r["filename"], r["format"]) for r in revisions] == [("tuyen_mau.IFC", "ifc")]
 
+    # Đi tiếp: khai báo cầu trên tuyến lấy từ IFC, xuất IFC có cầu rồi đọc lại vẫn đúng tuyến đó.
+    placed = client.post(url + "/infra/bridge", json=_BRIDGE)
+    assert placed.status_code == 200, placed.text
+    exported = client.get(url + "/infra.ifc", params={"placed": True, "ground_m": 5})
+    assert exported.status_code == 200 and b"IFCBRIDGE(" in exported.content
+    back, source = parse_ifc(exported.content), parse_landxml(data)
+    for sta in (0, 850, 2700, 3000, 5000):
+        assert dist(point_at(back, sta), point_at(source, sta)) < 1e-4
+    assert client.post(url + "/variants", json={"budget": 20}).status_code == 200
+
 
 def test_upload_choose_and_reject_through_api(client: TestClient) -> None:
     url = _project(client)
@@ -418,6 +434,8 @@ def test_upload_choose_and_reject_through_api(client: TestClient) -> None:
     assert len(model["alignment"]["horizontal"]) == 7
     assert any("chưa dựng được thân đường" in w for w in model["source"]["warnings"])
     assert client.get(url + "/corridor.glb").status_code == 409
+    refused = client.post(url + "/infra/bridge", json=_BRIDGE)
+    assert refused.status_code == 422 and "mặt cắt" in str(refused.json()["detail"])
     assert client.get(url + "/legal").json()["source"] == "nhieu.ifc"
     for name, data in (("a.xml", HAND), ("a.ifc", b"?"), ("a.ifc", _step("", "IFC2X3"))):
         assert client.post(url + "/ifc-plan", files={"file": (name, data)}).status_code == 422

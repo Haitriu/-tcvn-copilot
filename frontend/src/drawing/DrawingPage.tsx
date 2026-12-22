@@ -260,6 +260,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
         <button className="s" disabled={!!busy} onClick={reset}>Dự án mới</button>
       </div>
     </>}
+    {error && <div className="msg bad" role="alert">{error}</div>}
     {!result && <div className="site-work">
       <div>
         {id&&<div className="row tools">
@@ -308,7 +309,6 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
       </fieldset>}
     </div>}
     <div role="status">{busy}</div>
-    {error && <div className="msg bad" role="alert">{error}</div>}
     {!!warnings.length && <div className="msg warning">
       {warnings[0]}
       {warnings.length > 1 && <details><summary>Cảnh báo khác ({warnings.length - 1})</summary>

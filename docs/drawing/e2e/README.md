@@ -21,6 +21,9 @@ Chạy riêng với máy chủ đang mở ở cổng khác: đặt `E2E_BASE_URL
 
 `dxf.cjs` tải bản vẽ có tên lớp lạ, chọn tim tuyến trong các nét, rồi chạy kiểm.
 
+`ifc.cjs` tải IFC chỉ có hình khối (bị từ chối), IFC hai tuyến (người dùng chọn) và IFC do dự án xuất (dựng 3D).
+Sinh tệp giả trước: `PYTHONPATH=backend uv run python docs/drawing/e2e/make_ifc_sample.py <thư mục>`, rồi đặt `E2E_IFC` là thư mục đó.
+
 `pdf.cjs` đi hết luồng bình đồ PDF: báo bản quét, đọc cung tròn, đặt hai điểm, nhập trắc dọc, xác nhận
 rồi thấy vi phạm bán kính. Dùng `samples/drawing/binh_do_mau_gia.pdf` (mẫu giả, sinh lại bằng `make_pdf_sample.py`).
 Đặt `E2E_BASE_URL` khi web không chạy ở `http://127.0.0.1:5173`.
