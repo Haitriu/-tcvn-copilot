@@ -11,6 +11,9 @@ RUN uv sync --frozen --no-dev --no-install-project
 ENV PATH="/app/.venv/bin:$PATH"
 COPY backend ./backend
 COPY data/samples ./data/samples
+# Bộ luật bản vẽ, gói hiện trạng và DEM mẫu: thiếu thì mọi lần kiểm bản vẽ đều hỏng.
+COPY rules ./rules
+COPY samples/drawing ./samples/drawing
 RUN useradd -m app && mkdir -p /app/data && chown -R app /app/data
 USER app
 EXPOSE 8000
