@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createProject, processProject, uploadFile, readPlan, sendArea, sendSketch, saveDrawing, loadProject, type DxfCandidate, type DxfPlan, type Position, type RecentProject, type RuleMode } from "./api";
+import { createProject, processProject, uploadFile, readPlan, sendArea, sendSketch, saveDrawing, openReport, loadProject, type DxfCandidate, type DxfPlan, type Position, type RecentProject, type RuleMode } from "./api";
 import { RuleCoverage, RuleModeSelect } from "./RuleCoverage";
 import { RecentProjects } from "./RecentProjects";
 import { MapViewer } from "./MapViewer";
@@ -320,6 +320,9 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
       <button className="s" data-testid="drawing-process" onClick={()=>void process(false)}>Chạy lại kiểm tra</button>
     </fieldset>}
     {result&&<div className="row tools">
+      <button className="p" disabled={!!busy} data-testid="open-report" onClick={()=>void run("Đang lập báo cáo…",async()=>{
+        if(await openReport(id)==="downloaded")setWarnings(w=>[...new Set(["Trình duyệt chặn thẻ mới nên báo cáo đã được tải về máy. Mở tệp bao-cao-so-bo.html để xem và in.",...w])]);
+      })}>Xem báo cáo</button>
       <button className="s" disabled={!!busy} onClick={()=>void run("Đang tải DXF…",()=>saveDrawing(id,"plan.dxf"))}>Tải bình đồ DXF</button>
       {result.drawing.model.typical_sections.length>0&&result.drawing.model.alignment.vertical.length>1&&
         <button className="s" disabled={!!busy} onClick={()=>void run("Đang tải GLB…",()=>saveDrawing(id,"corridor.glb"))}>Tải mô hình 3D GLB</button>}

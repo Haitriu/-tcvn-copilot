@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import re
+import time
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
@@ -26,7 +27,10 @@ from app.site import SiteProvider
 DISCLAIMER = "Số đo hình học, chưa phải kết luận về tĩnh không hay tuân thủ tiêu chuẩn. Cần kỹ sư kiểm tra."
 #: Nửa bề rộng dải dùng để đo tại tim đường (m). Không phải bề rộng đường.
 ROAD_PROBE = 0.05
+#: Lớp mỏng trên mặt nền đại diện cho mặt đường: trụ, mố, khối đắp đứng trên tim đường phải thành giao nhau.
 _ROAD_DEPTH = 0.01
+#: Hạn thời gian cho một lần kiểm (giây).
+TIME_LIMIT = 20.0
 
 type LonLat = tuple[Annotated[float, Field(ge=-180, le=180)], Annotated[float, Field(ge=-90, le=90)]]
 type Kind = Literal["user", "building", "road"]
@@ -148,6 +152,7 @@ def check_site(
     findings: list[ClearanceFinding] = []
     checked = {"user": 0, "building": 0, "road": 0}
     needs_ground = False
+    deadline = time.monotonic() + TIME_LIMIT
 
     layers = {"building": None, "road": None}
     if request.use_site:
@@ -221,7 +226,7 @@ def check_site(
                     needs_ground |= base is None
                     candidates.append((
                         "road", _name(properties, name),
-                        Obstruction(name, piece, None if base is None else base - _ROAD_DEPTH, base),
+                        Obstruction(name, piece, base, None if base is None else base + _ROAD_DEPTH),
                         ["Đo tại tim đường OSM; chưa có bề rộng và cao độ mặt đường thật."],
                     ))
 
@@ -231,12 +236,17 @@ def check_site(
             for part_id, mesh in parts.items():
                 if not _near(obstruction.footprint, {part_id: boxes[part_id]}):
                     continue
-                found = check(part_id, mesh, obstruction)
+                found = check(part_id, mesh, obstruction, deadline)
                 if found.plan_overlap_m2 == 0:
                     continue
                 findings.append(_row(found, kind, label, notes, request.required_clearance,
                                      _lonlat(obstruction.footprint, back, east0, north0)))
 
+    if checked["road"]:
+        warnings.append(
+            "Đường chỉ được đo tại tim đường OSM, chưa có bề rộng. Trụ hoặc mố nằm trong mặt đường nhưng lệch khỏi tim "
+            "sẽ không hiện trong bảng; hãy vẽ mặt đường làm vật cản để kiểm."
+        )
     if needs_ground and ground.reason:
         warnings.append(ground.reason)
     if request.ground_m is not None:
@@ -255,9 +265,11 @@ def check_site(
 def _row(
     found: Finding, kind: Kind, label: str, notes: list[str], required: RequiredClearance | None, lonlat: tuple[float, float]
 ) -> ClearanceFinding:
-    below = None
-    if required is not None and found.vertical_gap_m is not None:
-        below = found.geometric_result == "intersects" or found.vertical_gap_m < required.value_m
+    below, gap = None, found.vertical_gap_m
+    if kind == "road" and gap:
+        gap = round(gap + _ROAD_DEPTH, 6)  # đo từ mặt nền, không phải từ đỉnh lớp mỏng
+    if required is not None and gap is not None:
+        below = found.geometric_result == "intersects" or gap < required.value_m
     return ClearanceFinding(
         part_id=found.pair[0],
         obstruction_id=found.pair[1],
@@ -267,7 +279,7 @@ def _row(
         plan_overlap_m2=found.plan_overlap_m2,
         vertical_overlap_m=found.vertical_overlap_m,
         overlap_m3=found.overlap_m3,
-        vertical_gap_m=found.vertical_gap_m,
+        vertical_gap_m=gap,
         below_required=below,
         lonlat=lonlat,
         notes=notes + found.notes,

@@ -42,16 +42,18 @@ export function ReviewSummary({ id, violations, coverage, bridgePlaced, findings
   };
   const hits = findings.filter(f => f.geometric_result === "intersects").length;
   const unsure = findings.filter(f => f.geometric_result === "insufficient_data").length;
+  const low = findings.filter(f => f.below_required && f.geometric_result !== "intersects").length;
   const clash: Item<SummaryTab> = {
     tab: "clearance", title: "Giao cắt với hiện trạng",
-    tone: hits ? "issue" : unsure ? "review" : findings.length ? "clear" : "todo",
-    text: findings.length ? `${hits} chỗ giao nhau, ${unsure} chỗ thiếu dữ liệu, trong ${findings.length} kết quả.`
+    tone: hits || low ? "issue" : unsure ? "review" : findings.length ? "clear" : "todo",
+    text: findings.length ? `${hits} chỗ giao nhau, ${low ? low + " chỗ hở thấp hơn yêu cầu đã nhập, " : ""}${unsure} chỗ thiếu dữ liệu, trong ${findings.length} kết quả.`
       : bridgePlaced ? "Đã đặt cầu. Khai báo vật cản rồi bấm kiểm." : "Cần đặt cầu lên bản đồ trước.",
   };
   const better: Item<SummaryTab> = {
     tab: "variants", title: "Phương án tốt hơn", tone: applied ? "review" : "todo",
     text: applied ? "Đang xem phương án do hệ thống đề xuất. Cần kỹ sư duyệt."
-      : violations.length ? "Có thể tìm phương án giảm vi phạm." : "Không có vi phạm để tìm cách giảm.",
+      : violations.length ? "Có thể tìm phương án giảm vi phạm."
+      : evaluated ? "Các luật đã kiểm không báo vi phạm, nên chưa có gì để giảm." : "Chưa kiểm được luật nào, nên chưa có gì để tối ưu.",
   };
   return <section className="review-summary" aria-label="Tóm tắt thẩm tra sơ bộ" data-testid="review-summary">
     {[rules, law, clash, better].map(item => <button key={item.tab} type="button" data-tone={item.tone} onClick={() => onOpen(item.tab)}>

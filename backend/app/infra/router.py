@@ -8,7 +8,7 @@ import json
 from typing import Annotated, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, FiniteFloat
 from pyproj.exceptions import CRSError, ProjError
 from rasterio.errors import RasterioIOError
@@ -20,6 +20,7 @@ from app.core.db import utcnow
 from app.drawing import pipeline
 from app.drawing.geo import DEFAULT_DEM, DEM, grid_convergence
 from app.drawing.geometry import point_at
+from app.drawing.sketch import require_metric_crs
 from app.infra import placement as pl
 from app.infra import store
 from app.infra.bridge import BridgeBuildError, build_bridge
@@ -33,6 +34,7 @@ router = APIRouter(prefix="/drawing", tags=["drawing"])
 _VIEW = [Depends(require_role("viewer"))]
 _WRITE = [Depends(require_role("contributor"))]
 _SETTINGS = Annotated[Settings, Depends(get_settings)]
+_GROUND = Annotated[FiniteFloat | None, Query()]
 
 type Pair = tuple[FiniteFloat, FiniteFloat]
 
@@ -151,6 +153,10 @@ def _infra(local: pipeline.LocalStorage, key: str, *, placed: bool = False) -> I
 def put_infra(id: str, infra: InfraModel, settings: _SETTINGS) -> InfraSaved:
     """Tải mô hình hạ tầng làm bản thiết kế mới. Phép đặt cũ không còn áp dụng cho bản mới."""
     local = _store(settings, id)
+    try:
+        require_metric_crs(infra.project)
+    except (ValueError, CRSError) as exc:
+        raise HTTPException(422, f"Hệ tọa độ của mô hình không hợp lệ: {exc}") from exc
     revision = store.save_design(local, id, infra)
     return InfraSaved(revision=revision, alignments=len(infra.alignments), structures=len(infra.structures))
 
@@ -167,9 +173,13 @@ def get_infra(id: str, settings: _SETTINGS, placed: bool = False) -> InfraModel:
 def place_infra(id: str, request: PlacementRequest, settings: _SETTINGS) -> PlacementResult:
     """Đặt bản thiết kế hiện hành lên bản đồ. Luôn tính từ bản thiết kế nên gọi lại không cộng dồn."""
     local = _store(settings, id)
-    design = _infra(local, id)
+    try:
+        revision = store.current(local, id)
+        design = store.load(local, id, revision=revision)
+    except FileNotFoundError:
+        raise HTTPException(409, "Dự án chưa có mô hình hạ tầng.") from None
     placement, result = _solve(request)
-    store.save_placement(local, id, result.model_dump_json().encode(), pl.apply_placement(design, placement))
+    store.save_placement(local, id, revision, result.model_dump_json().encode(), pl.apply_placement(design, placement))
     return result
 
 
@@ -219,6 +229,12 @@ def _state(local: pipeline.LocalStorage, key: str) -> BridgeState:
     )
 
 
+def _stale(local: pipeline.LocalStorage, key: str) -> list[str]:
+    """Lời báo tuyến đã đổi sau khi khai báo cầu; mọi kết quả dựng từ cầu cũ phải kèm theo."""
+    note = _state(local, key).note
+    return [note] if note else []
+
+
 @router.get("/projects/{id}/infra/bridge", dependencies=_VIEW)
 def get_bridge(id: str, settings: _SETTINGS) -> BridgeState:
     """Cầu đang có, số liệu đã khai báo và việc tuyến có đổi từ lúc khai báo hay không."""
@@ -258,9 +274,10 @@ def declare_bridge(
         crs=placement.crs, rotation_deg=0, translation=(0, 0), lift_m=0, residual_m=0,
         anchor_lonlat=placement.to_lonlat(point_at(road, bridge.sta_from)),
     )
-    revision = store.save_design(local, id, infra)
-    store.save_declaration(local, id, record)
-    store.save_placement(local, id, result.model_dump_json().encode(), pl.apply_placement(infra, placement))
+    revision = store.save_design(
+        local, id, infra, record=record,
+        placement=(result.model_dump_json().encode(), pl.apply_placement(infra, placement)),
+    )
     return BridgeDeclared(
         **_state(local, id).model_dump(), revision=revision, sta_from=bridge.sta_from, sta_to=bridge.sta_to,
         parts=build.parts, warnings=build.warnings,
@@ -308,7 +325,7 @@ def get_road_beside_bridge(id: str, settings: _SETTINGS) -> Response:
         }
     },
 )
-def get_bridge_glb(id: str, structure_id: str, settings: _SETTINGS, ground_m: float | None = None) -> Response:
+def get_bridge_glb(id: str, structure_id: str, settings: _SETTINGS, ground_m: _GROUND = None) -> Response:
     """`ground_m`: cao độ đất nền phẳng (m). Không có thì chỉ dựng bản mặt cầu và ghi cảnh báo."""
     local = _store(settings, id)
     infra = _infra(local, id, placed=store.has_placement(local, id))
@@ -316,7 +333,7 @@ def get_bridge_glb(id: str, structure_id: str, settings: _SETTINGS, ground_m: fl
         raise HTTPException(404, "Không tìm thấy kết cấu cầu.")
     try:
         build = build_bridge(infra, structure_id, ground=ground_m)
-    except BridgeBuildError as exc:
+    except (ValueError, ProjError) as exc:
         raise HTTPException(422, str(exc)) from exc
     lon, lat, height = build.origin
     bridge = next(s for s in infra.structures if s.id == structure_id)
@@ -329,7 +346,7 @@ def get_bridge_glb(id: str, structure_id: str, settings: _SETTINGS, ground_m: fl
             "X-Origin-Height": str(height),
             "X-Grid-Convergence": str(grid_convergence(infra.project.crs, (lon, lat))),
             "X-Bridge-Line": json.dumps(centerline(infra, bridge)),
-            "X-Build-Warnings": quote(" | ".join(build.warnings)),
+            "X-Build-Warnings": quote(" | ".join(_stale(local, id) + build.warnings)),
             "Access-Control-Expose-Headers": "X-Origin-Lon, X-Origin-Lat, X-Origin-Height, X-Grid-Convergence, "
             "X-Bridge-Line, X-Build-Warnings",
         },
@@ -350,7 +367,7 @@ def get_bridge_glb(id: str, structure_id: str, settings: _SETTINGS, ground_m: fl
         }
     },
 )
-def get_infra_ifc(id: str, settings: _SETTINGS, placed: bool = False, ground_m: float | None = None) -> Response:
+def get_infra_ifc(id: str, settings: _SETTINGS, placed: bool = False, ground_m: _GROUND = None) -> Response:
     """`placed`: dùng bản đã đặt lên bản đồ. `ground_m`: cao độ đất nền phẳng (m) để dựng trụ, mố, cầu dẫn."""
     local = _store(settings, id)
     if placed and not store.has_placement(local, id):
@@ -365,7 +382,7 @@ def get_infra_ifc(id: str, settings: _SETTINGS, placed: bool = False, ground_m: 
         media_type=MEDIA_TYPE,
         headers={
             "Content-Disposition": f'attachment; filename="{quote(id, safe="")}.ifc"',
-            "X-Build-Warnings": quote(" | ".join(built.warnings)),
+            "X-Build-Warnings": quote(" | ".join(_stale(local, id) + built.warnings)),
             "Access-Control-Expose-Headers": "X-Build-Warnings",
         },
     )
@@ -383,6 +400,8 @@ def check_clearance(id: str, request: ClearanceRequest, settings: _SETTINGS) -> 
     manifest = settings.drawing_site_manifest
     try:
         site = LocalSiteProvider(manifest) if manifest and request.use_site else None
-        return check_site(_infra(local, id, placed=True), request, site)
-    except (BridgeBuildError, ValueError) as exc:
+        report = check_site(_infra(local, id, placed=True), request, site)
+    except (ValueError, ProjError) as exc:
         raise HTTPException(422, str(exc)) from exc
+    report.warnings[:0] = _stale(local, id)
+    return report

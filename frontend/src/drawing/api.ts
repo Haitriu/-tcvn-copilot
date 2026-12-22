@@ -138,6 +138,30 @@ export async function exportReport(id: string): Promise<void> {
   download(await get<Blob>(`${root}/${id}/report.xlsx`), "report.xlsx");
 }
 
+/** Mở báo cáo ở thẻ mới. API cần header Authorization nên tải trước rồi mở bằng blob; thẻ bị chặn thì tải tệp về. */
+export async function openReport(id: string): Promise<"opened" | "downloaded"> {
+  // Phải mở ngay trong lúc bấm, chờ tải xong mới mở thì trình duyệt coi là cửa sổ tự bật.
+  const page = window.open("", "_blank");
+  try {
+    if (page) {
+      page.opener = null;
+      page.document.title = "Đang lập báo cáo…";
+      page.document.body.textContent = "Đang lập báo cáo…";
+    }
+    const report = await get<Blob>(`${root}/${encodeURIComponent(id)}/report.html`);
+    if (!page || page.closed) {
+      download(report, "bao-cao-so-bo.html");
+      return "downloaded";
+    }
+    // Không thu hồi URL: người đọc còn tải lại hoặc lưu trang. Trình duyệt tự giải phóng khi đóng ứng dụng.
+    page.location.replace(URL.createObjectURL(report));
+    return "opened";
+  } catch (error) {
+    page?.close();
+    throw error;
+  }
+}
+
 export async function sendArea(id:string,points:Position[]){
   const data=new FormData();
   data.append("file",new Blob([JSON.stringify({type:"Feature",properties:{check_centerline:true},geometry:{type:"Polygon",coordinates:[[...points,points[0]]]}})],{type:"application/geo+json"}),"ranh-gioi.geojson");

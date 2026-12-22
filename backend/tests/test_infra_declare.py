@@ -3,8 +3,9 @@
 import io
 import json
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from math import cos, dist, radians
+from math import cos, dist, radians, sin
 from urllib.parse import unquote
 
 import numpy as np
@@ -12,15 +13,21 @@ import pytest
 import trimesh
 from app.api.main import create_app
 from app.core.config import Settings
-from app.drawing.geo import from_wgs84, grid_convergence
-from app.drawing.geometry import elev_at, point_at
-from app.drawing.models import RoadModel
+from app.drawing.geo import from_wgs84, grid_convergence, to_wgs84
+from app.drawing.geometry import elev_at, point_at, tangent_at
+from app.drawing.models import Project, RoadModel
 from app.drawing.samples import build_model
+from app.drawing.sketch import Sketch, build_sketch
+from app.infra.clearance import Obstruction, bridge_parts, check
+from app.infra.declare import BridgeForm, declare
 from app.infra.models import Bridge, InfraModel, infra_from_road
+from app.infra.site_check import ClearanceRequest, check_site
 from fastapi.testclient import TestClient
+from shapely.geometry import box
 from sqlalchemy.orm import Session
 
 from tests.conftest import login_headers, make_user
+from tests.test_infra_site_check import _road, _site
 
 _ROOT = "/drawing/projects"
 _CRS = "EPSG:5897"
@@ -370,3 +377,77 @@ def test_deck_follows_a_sharp_profile_vertex() -> None:
     x = point_at(road, 132.5)[0] - point_at(road, 0)[0]  # tuyến mẫu mở đầu bằng đoạn thẳng hướng Đông
     at_vertex = np.abs(vertices[:, 0] - x) < 0.01
     assert at_vertex.sum() == 4 and vertices[at_vertex, 2].max() == vertices[:, 2].max()
+
+
+def _across(infra: InfraModel, sta: float) -> list[list[float]]:
+    """Đường thẳng cắt vuông góc tim cầu tại một lý trình."""
+    road = infra.road_view("A1")
+    (x, y), bearing = point_at(road, sta), radians(tangent_at(road, sta))
+    return [list(to_wgs84(_CRS, (x + t * cos(bearing), y - t * sin(bearing)))) for t in (-40, 40)]
+
+
+@pytest.mark.parametrize(("sta", "part"), [(275, "C1/pier"), (246, "C1/abutment"), (215, "C1/approach")])
+def test_part_standing_on_a_road_intersects_it(client: TestClient, path: str, sta: float, part: str) -> None:
+    client.post(f"{path}/infra/bridge", json=_FORM).raise_for_status()
+    infra = InfraModel.model_validate(client.get(f"{path}/infra?placed=true").json())
+    report = check_site(infra, ClearanceRequest(ground_m=6.0), _site(roads=[_road(*_across(infra, sta))], buildings=[]))
+    results = {f.part_id: f.geometric_result for f in report.findings}
+    assert results[part] == "intersects"
+    assert any("chưa có bề rộng" in w for w in report.warnings)
+
+
+def test_every_part_is_a_solid_and_its_overlap_volume_is_exact() -> None:
+    project = Project(name="x", crs=_CRS, design_speed_kmh=40, terrain="dong_bang", road_class="do_thi")
+    _, build = declare(build_sketch(Sketch.model_validate(_SKETCH), project), BridgeForm.model_validate(_FORM), note="thử")
+    parts = bridge_parts(build, "C1")
+    assert {k.split("/")[1] for k in parts} == {"deck", "pier", "abutment", "approach"}
+    for key, mesh in parts.items():
+        assert mesh.is_volume, key
+        for solid in mesh.split():
+            x0, y0, z0, x1, y1, z1 = solid.bounds.ravel()
+            whole = Obstruction("bao trùm", box(x0 - 1, y0 - 1, x1 + 1, y1 + 1), z0 - 1, z1 + 1)
+            assert check(key, solid, whole).overlap_m3 == pytest.approx(solid.volume, rel=1e-4), key
+    # Trụ 2 × 6 m, vật cản trùm cả mặt bằng từ nền 6 m tới 8 m: 24 m³ mỗi trụ.
+    pier = parts["C1/pier"].split()[0]
+    x0, y0, _, x1, y1, _ = pier.bounds.ravel()
+    assert check("C1/pier", pier, Obstruction("v", box(x0 - 1, y0 - 1, x1 + 1, y1 + 1), 6, 8)).overlap_m3 == pytest.approx(24, rel=1e-4)
+
+
+def test_results_from_an_outdated_bridge_say_so(client: TestClient, path: str) -> None:
+    client.post(f"{path}/infra/bridge", json=_FORM).raise_for_status()
+    urls = [f"{path}/infra.ifc?placed=true", f"{path}/structures/C1/bridge.glb"]
+    assert not any("Tuyến đã đổi" in unquote(client.get(u).headers["X-Build-Warnings"]) for u in urls)
+    client.post(f"{path}/sketch", json={**_SKETCH, "lanes": 3}).raise_for_status()
+    client.post(f"{path}/process").raise_for_status()
+    assert all("Tuyến đã đổi" in unquote(client.get(u).headers["X-Build-Warnings"]) for u in urls)
+    assert "Tuyến đã đổi" in client.post(f"{path}/clearance", json={}).json()["warnings"][0]
+
+
+def test_simultaneous_declarations_do_not_mix(client: TestClient, path: str) -> None:
+    def declare_as(name: str) -> int:
+        return client.post(f"{path}/infra/bridge", json={**_FORM, "id": name}).status_code
+
+    with ThreadPoolExecutor(4) as pool:
+        assert set(pool.map(declare_as, ["AAA", "BBB"] * 4)) == {200}
+    design, placed = (client.get(f"{path}/infra?placed={flag}").json()["structures"][0]["id"] for flag in ("false", "true"))
+    assert design == placed == client.get(f"{path}/infra/bridge").json()["declaration"]["form"]["id"]
+
+
+@pytest.mark.parametrize("ground", ["nan", "inf", "-inf"])
+def test_ground_level_must_be_finite(client: TestClient, path: str, ground: str) -> None:
+    client.post(f"{path}/infra/bridge", json=_FORM).raise_for_status()
+    assert client.get(f"{path}/structures/C1/bridge.glb?ground_m={ground}").status_code == 422
+    assert client.get(f"{path}/infra.ifc?ground_m={ground}").status_code == 422
+
+
+def test_uploaded_model_errors_are_422_not_500(client: TestClient, path: str) -> None:
+    parts = {"pier": None, "abutment": None, "approach_start": None, "approach_end": None}
+    client.post(f"{path}/infra/bridge", json={**_FORM, **parts}).raise_for_status()
+    infra = client.get(f"{path}/infra").json()
+    assert client.put(f"{path}/infra", json={**infra, "project": {**infra["project"], "crs": "abc"}}).status_code == 422
+    bridge = infra["structures"][0]
+    outside = {**bridge, "sta_from": 9000, "sta_to": 9000 + bridge["sta_to"] - bridge["sta_from"]}
+    huge = {**bridge, "sta_to": bridge["sta_from"] + 1e6, "spans": [{**bridge["spans"][0], "length": 1e6}]}
+    for changed in (outside, huge):
+        client.put(f"{path}/infra", json={**infra, "structures": [changed]}).raise_for_status()
+        assert client.get(f"{path}/structures/C1/bridge.glb?ground_m=6").status_code == 422
