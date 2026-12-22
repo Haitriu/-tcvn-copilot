@@ -6,6 +6,7 @@ chưa hiệu chỉnh với số đếm thực.
 
 import copy
 import csv
+import dataclasses
 import json
 from math import isclose
 from pathlib import Path
@@ -77,7 +78,7 @@ def test_webster_cycle_split_and_delay_match_hand_calculation():
 
 
 def test_webster_cycle_is_clamped_and_refuses_y_above_one():
-    narrow = copy.replace(HAND_PLAN, min_cycle_s=60, max_cycle_s=90)
+    narrow = dataclasses.replace(HAND_PLAN, min_cycle_s=60, max_cycle_s=90)
     timing = webster_timing(narrow, HAND_FLOWS)
     assert timing.cycle_s == 60 and timing.cycle_method == "webster_bi_chan"
     assert "48.0 s nằm ngoài" in timing.warnings[0]
