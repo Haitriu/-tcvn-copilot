@@ -10,13 +10,14 @@ const centers: Record<string,XY> = {
   "Bắc Giang":[106.19,21.28], "Đồng Nai":[106.82,10.95], "Long An":[106.41,10.54],
   "Bắc Ninh":[106.08,21.18], "Nghệ An":[105.68,18.68],
 };
-function Picker({province,onPoint,reset}:{province:string;onPoint:(point:XY)=>void;reset:number}){
+function Picker({province,onPoint,reset,focus}:{province:string;onPoint:(point:XY)=>void;reset:number;focus:Rectangle|null}){
   const {viewer}=useCesium();
   useEffect(()=>{
     if(!viewer)return;
     const [lon,lat]=centers[province];
     viewer.camera.setView({destination:Rectangle.fromDegrees(lon-.07,lat-.052,lon+.07,lat+.052)});
   },[viewer,province,reset]);
+  useEffect(()=>{if(viewer&&focus)viewer.camera.setView({destination:focus});},[viewer,focus]);
   useEffect(()=>{
     if(!viewer)return;
     const handler=new ScreenSpaceEventHandler(viewer.scene.canvas);
@@ -31,23 +32,32 @@ function Picker({province,onPoint,reset}:{province:string;onPoint:(point:XY)=>vo
   return null;
 }
 
-export function SiteMap({province,area,points,onPoint}:{province:string;area:XY[];points:XY[];onPoint:(point:XY)=>void}){
+// `line` là tim tuyến vẽ riêng khi các điểm bấm chỉ là mốc đặt, không phải đỉnh tuyến.
+export function SiteMap({province,area,points,line,onPoint}:{province:string;area:XY[];points:XY[];line?:XY[];onPoint:(point:XY)=>void}){
   const [available]=useState(supportsWebGL);
   const [message,setMessage]=useState("");
   const [reset,setReset]=useState(0);
-  const path=points.map(([x,y])=>Cartesian3.fromDegrees(x,y));
+  const [focus,setFocus]=useState<Rectangle|null>(null);
+  const marks=points.map(([x,y])=>Cartesian3.fromDegrees(x,y));
+  const path=line?line.map(([x,y])=>Cartesian3.fromDegrees(x,y)):marks;
+  function showLine(){
+    const xs=line!.map(p=>p[0]),ys=line!.map(p=>p[1]);
+    const [w,e,s,n]=[Math.min(...xs),Math.max(...xs),Math.min(...ys),Math.max(...ys)],pad=Math.max(e-w,n-s,.0005)*.35;
+    setFocus(Rectangle.fromDegrees(w-pad,s-pad,e+pad,n+pad));
+  }
   if(!available)return <p className="msg warning">Cần WebGL để vẽ trên bản đồ. Bạn vẫn có thể nhập tệp XML hoặc DXF.</p>;
   return <div className="drawing-map site-map">
     <Viewer full sceneMode={SceneMode.SCENE2D} baseLayer={false} baseLayerPicker={false}
       animation={false} timeline={false} geocoder={false} homeButton={false} navigationHelpButton={false}
       sceneModePicker={false} selectionIndicator={false} infoBox={false} fullscreenButton={false}>
       <Background onWarning={setMessage}/>
-      <Picker province={province} onPoint={onPoint} reset={reset}/>
+      <Picker province={province} onPoint={onPoint} reset={reset} focus={focus}/>
       <Boundary area={area}/>
       {path.length>1&&<Entity polyline={{positions:path,material:Color.DEEPSKYBLUE,width:5,clampToGround:true}}/>}
-      {path.map((p,i)=><Entity key={i} position={p} point={{color:Color.DEEPSKYBLUE,pixelSize:9,outlineWidth:2,outlineColor:Color.WHITE}}/>)}
+      {marks.map((p,i)=><Entity key={i} position={p} point={{color:Color.DEEPSKYBLUE,pixelSize:9,outlineWidth:2,outlineColor:Color.WHITE}}/>)}
     </Viewer>
-    <div className="drawing-controls"><button className="s" onClick={()=>setReset(n=>n+1)}>Về {province}</button></div>
+    <div className="drawing-controls"><button className="s" onClick={()=>setReset(n=>n+1)}>Về {province}</button>
+      {!!line?.length&&<button className="s" onClick={showLine}>Phóng tới tuyến</button>}</div>
     {message&&<div className="drawing-map-status"><span className="msg warning">{message}</span></div>}
   </div>;
 }

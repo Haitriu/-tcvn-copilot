@@ -67,6 +67,7 @@ viewer_tests() {
 workflow_tests() {
   E2E_OUT="$(out variants)" node docs/drawing/e2e/variants.cjs
   node docs/drawing/e2e/traffic.cjs
+  E2E_OUT="$(out pdf)" node docs/drawing/e2e/pdf.cjs
 }
 case "${E2E_GROUP:-all}" in
   viewer) viewer_tests ;;

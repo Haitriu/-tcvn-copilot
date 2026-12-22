@@ -129,6 +129,65 @@ export async function sendArea(id:string,points:Position[]){
 export function sendSketch(id:string,body:unknown){
   return postJson<Awaited<ReturnType<typeof uploadFile>>>(root+"/"+id+"/sketch",body);
 }
+export type PdfPoint = [number, number];
+export interface PdfElement {
+  type: "line" | "arc";
+  start_pt: PdfPoint;
+  end_pt: PdfPoint;
+  length_pt: number;
+  radius_pt: number | null;
+  dir: "left" | "right" | null;
+  length_m: number | null;
+  radius_m: number | null;
+  label_radius_m: number | null;
+  radius_deviation_pct: number | null;
+}
+export interface PdfPlanResult {
+  status: "ok" | "needs_ocr" | "no_vector" | "no_candidate";
+  page: number | null;
+  page_count: number;
+  scale_denominator: number | null;
+  scale_source: "text" | "parameter" | null;
+  candidates: {
+    id: string;
+    layer: string | null;
+    length_pt: number;
+    length_m: number | null;
+    bbox: [number, number, number, number];
+    points_pt: PdfPoint[];
+    points_local_m: PdfPoint[] | null;
+    elements: PdfElement[];
+  }[];
+  labels: { kind: "station" | "radius" | "scale"; text: string; along_m: number | null }[];
+  warnings: string[];
+}
+export interface PdfConfirmation {
+  page: number | null;
+  scale: number | null;
+  layer: string | null;
+  color: string | null;
+  width: number | null;
+  fit_tolerance_pt?: number;
+  candidate: string;
+  start: PdfPoint;
+  toward: PdfPoint;
+  lanes: number;
+  lane_width: number;
+  profile: { sta: number; elev: number; curve_length?: number }[];
+  confirmed: boolean;
+}
+export function readPdfPlan(id: string, file: File, options: Record<string, string>, signal: AbortSignal) {
+  const data = new FormData();
+  data.append("file", file);
+  return request<PdfPlanResult>(`${root}/${id}/pdf-plan?${new URLSearchParams(options)}`, { method: "POST", body: data, signal });
+}
+/** Gửi lại PDF cùng lựa chọn của người dùng. Máy chủ tự đọc lại hình học, không nhận tọa độ tuyến từ đây. */
+export function confirmPdfPlan(id: string, file: File, confirmation: PdfConfirmation) {
+  const data = new FormData();
+  data.append("file", file);
+  data.append("confirmation", JSON.stringify(confirmation));
+  return postForm<{ filename: string; warnings: string[] }>(`${root}/${id}/pdf-plan/confirm`, data);
+}
 export async function saveDrawing(id:string,kind:"plan.dxf"|"corridor.glb"){
   const response=await requestResponse(root+"/"+id+"/"+kind);
   download(await response.blob(),kind);

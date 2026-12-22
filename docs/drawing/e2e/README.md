@@ -18,3 +18,7 @@ mỗi định dạng có thư mục riêng. CI không tải các ảnh lên.
 `traffic.cjs` kiểm trang Giao thông: nạp ví dụ giả, đối chiếu số trên màn hình với phản hồi
 `POST /traffic/estimate`, quá tải, phương án xấu hơn, ô trống, tệp JSON và vai viewer.
 Chạy riêng với máy chủ đang mở ở cổng khác: đặt `E2E_BASE_URL` (mặc định `http://127.0.0.1:5173`).
+
+`pdf.cjs` đi hết luồng bình đồ PDF: báo bản quét, đọc cung tròn, đặt hai điểm, nhập trắc dọc, xác nhận
+rồi thấy vi phạm bán kính. Dùng `samples/drawing/binh_do_mau_gia.pdf` (mẫu giả, sinh lại bằng `make_pdf_sample.py`).
+Đặt `E2E_BASE_URL` khi web không chạy ở `http://127.0.0.1:5173`.

@@ -8,7 +8,7 @@
 
 | Mục tiêu | Làm được | Chưa làm được |
 |---|---|---|
-| Tải bản vẽ mọi dạng | LandXML, DXF (lớp `TIM_TUYEN`), PDF vector (bình đồ, có người xác nhận), ảnh (dò tay), tự vẽ trên bản đồ | DWG (chờ quyết định #62), đọc IFC, PDF quét hoặc ảnh tự động, trắc dọc và mặt cắt trong PDF |
+| Tải bản vẽ mọi dạng | LandXML, DXF (lớp `TIM_TUYEN`), PDF vector (bình đồ: đọc nét, người dùng xác nhận và đặt lên bản đồ), ảnh (dò tay), tự vẽ trên bản đồ | DWG (chờ quyết định #62), đọc IFC, PDF quét hoặc ảnh tự động, trắc dọc và mặt cắt trong PDF |
 | Dựng 3D trên bản đồ thật | Thân đường, cầu (bản mặt, trụ, mố, cầu dẫn), khai báo cầu bằng biểu mẫu, đặt theo điểm neo hoặc theo tuyến | Chi tiết kết cấu, vật liệu, nhà thật ngoài lớp OSM thử nghiệm |
 | 1. Đạt chuẩn kỹ thuật không | 16 luật đường cao tốc, chạy ở chế độ minh họa; giao cắt hình học giữa cầu và vật cản | Luật đường đô thị (TCVN 13592:2022), luật cầu (TCVN 11823:2017), tính kết cấu, tầm nhìn |
 | 2. Có vi phạm pháp luật không | Hiệu lực của tiêu chuẩn và văn bản ghi trong bản vẽ; vùng mặt bằng do người dùng khoanh | Thành phần hồ sơ, thẩm quyền, quy hoạch, chỉ giới; nội dung từng điều khoản |

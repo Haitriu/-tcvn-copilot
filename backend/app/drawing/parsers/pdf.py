@@ -31,6 +31,14 @@ _MAX_ITEMS = 200_000
 _MAX_CANDIDATES = 5
 _MAX_CHAIN_ITEMS = 5_000  # giới hạn thời gian khớp tham lam O(n²) trên một chuỗi
 
+LOCAL_FRAME_WARNING = (
+    "PDF không có gốc tọa độ dự án và hướng Bắc: tọa độ mét chỉ là cục bộ theo trang "
+    "(gốc tại đầu ứng viên, trục y theo mép trên trang). Cần đặt bằng điểm neo trước khi dùng."
+)
+UNCONFIRMED_WARNING = (
+    "Kết quả là ứng viên chưa xác nhận: người dùng phải kiểm tra và xác nhận trước khi chạy kiểm tra."
+)
+
 type XY = tuple[float, float]
 type BBox = tuple[float, float, float, float]
 type Selection = Literal["layer", "style", "longest"]
@@ -790,10 +798,7 @@ def _read(doc: pymupdf.Document, sha: str, o: _Options) -> PdfPlanResult:
         "meters_per_pt": k,
         "labels": labels,
     }
-    warnings.append(
-        "PDF không có gốc tọa độ dự án và hướng Bắc: tọa độ mét chỉ là cục bộ theo trang "
-        "(gốc tại đầu ứng viên, trục y theo mép trên trang). Cần đặt bằng điểm neo trước khi dùng."
-    )
+    warnings.append(LOCAL_FRAME_WARNING)
     selection, picked = _select(paths, o.layer, o.color, o.width)
     if selection == "longest":
         warnings.append(
@@ -818,13 +823,11 @@ def _read(doc: pymupdf.Document, sha: str, o: _Options) -> PdfPlanResult:
         _candidate(n, c, paths, selection, k, stations, o, warnings) for n, c in enumerate(chains, start=1)
     ]
     _attach_labels(built[0][0], built[0][1], labels, k, o, warnings)
-    warnings.append(
-        "Kết quả là ứng viên chưa xác nhận: người dùng phải kiểm tra và xác nhận trước khi chạy kiểm tra."
-    )
+    warnings.append(UNCONFIRMED_WARNING)
     return result("ok", chosen, **scale_fields, candidates=[c for c, _ in built])
 
 
-def _heading(element: PdfElement) -> float:
+def heading(element: PdfElement) -> float:
     """Phương vị (độ, theo chiều kim đồng hồ từ trục y của trang) tại đầu yếu tố."""
     sx, sy = element.start_pt
     if element.type == "line" or element.center_pt is None:
@@ -868,12 +871,12 @@ def draft_infra(
         sta, length = element.sta_start_m or 0.0, element.length_m or 0.0
         if element.type == "line":
             horizontal.append(
-                Line(type="line", sta_start=sta, length=length, start=start, bearing_deg=_heading(element))
+                Line(type="line", sta_start=sta, length=length, start=start, bearing_deg=heading(element))
             )
         else:
             if not horizontal:  # RoadModel lưu gốc và phương vị trên Line, như bộ đọc DXF
                 horizontal.append(
-                    Line(type="line", sta_start=0, length=0, start=start, bearing_deg=_heading(element))
+                    Line(type="line", sta_start=0, length=0, start=start, bearing_deg=heading(element))
                 )
             horizontal.append(
                 Arc(
