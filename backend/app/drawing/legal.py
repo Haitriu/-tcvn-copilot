@@ -61,7 +61,7 @@ class LegalCheck(BaseModel):
 
 
 NOT_CHECKED = [
-    "Thành phần hồ sơ, thẩm quyền và trình tự phê duyệt.",
+    "Hồ sơ có đủ và đúng hay không. Danh mục hồ sơ chỉ nhắc mục cần có, theo khai báo của người dùng.",
     "Quy hoạch, chỉ giới đường đỏ và quyền sử dụng đất. Hệ thống chỉ so với vùng mà người dùng tự khoanh.",
     "Nội dung điều khoản: chỉ kiểm văn bản còn hiệu lực hay không, không kiểm hồ sơ có làm đúng điều khoản.",
     "Chữ nằm trong ảnh quét, chữ đã nổ thành nét và phông tiếng Việt cũ (TCVN3, VNI).",

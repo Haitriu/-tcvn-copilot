@@ -68,6 +68,14 @@ const out = process.env.E2E_OUT;
     const legal = page.getByTestId('legal-panel');
     await legal.getByRole('row', {name:/QCVN 117:2024\/BGTVT/}).getByText('Chưa tra được').waitFor();
     await legal.getByText('Phần pháp lý chưa kiểm').waitFor();
+    // Danh mục hồ sơ: lọc theo khai báo, đánh dấu còn nguyên sau khi tải lại trang dữ liệu.
+    const dossier = page.getByTestId('dossier');
+    await dossier.getByLabel(/Báo cáo phải lập/).selectOption('ktkt');
+    await dossier.locator('[data-item=bcnckt]').waitFor({state:'detached'});
+    await dossier.locator('[data-item=khao-sat]').getByRole('button', {name:'Đã có'}).click();
+    await dossier.getByRole('button', {name:'Lưu đánh dấu'}).click();
+    await dossier.getByText(/1 đã có, 0 chưa có/).waitFor();
+    assert.match(await page.getByTestId('dossier-message').textContent(), /không phải kết luận hồ sơ hợp pháp/);
     if (out) await page.screenshot({path:path.join(out, 'phap-ly.png')});
 
     await strip.getByText('do hệ thống đề xuất').waitFor({state:'detached'});

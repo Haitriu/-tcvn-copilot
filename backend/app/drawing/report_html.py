@@ -21,9 +21,10 @@ from app.auth.deps import require_role
 from app.core.config import Settings, get_settings
 from app.core.db import get_db, utcnow
 from app.drawing import index, pipeline
+from app.drawing.dossier import MARK_TEXT, NEED_TEXT, Dossier
 from app.drawing.geometry import elev_at, point_at
 from app.drawing.legal import LegalCheck
-from app.drawing.legal_router import project_legal
+from app.drawing.legal_router import project_dossier, project_legal
 from app.drawing.models import RoadModel, RuleOutcome, Violation
 from app.drawing.report import VALIDITY, format_station
 from app.drawing.rules import Rule, load_rules, rules_path
@@ -447,6 +448,7 @@ class ReportData:
     rules: list[Rule]
     rules_sha256: str | None  # của tệp luật đang có trên máy chủ
     legal: LegalCheck
+    dossier: Dossier
     state: BridgeState
     bridges: list[Bridge]
     clearance: tuple[ClearanceRecord, bool] | None  # lần kiểm giao cắt gần nhất, còn khớp vị trí cầu không
@@ -617,6 +619,22 @@ def _legal(legal: LegalCheck) -> Html:
     return join([*parts, el("h3", "Phần pháp lý chưa kiểm"), bullets(legal.not_checked)])
 
 
+def _dossier(dossier: Dossier) -> Html:
+    title = el("h3", "Danh mục hồ sơ pháp lý")
+    if dossier.version is None:
+        return join([title, el("p", "Người dùng chưa khai loại dự án và chưa đánh dấu giấy tờ nào.")])
+    rows = [
+        (i.stage, i.title, NEED_TEXT[i.need], MARK_TEXT[i.state] + (f": {i.user_note}" if i.user_note else ""),
+         "; ".join(f"{c.at}, {c.title} {c.doc}, trang {c.page}" for c in i.cites))
+        for i in dossier.items if i.need != "not_applicable"
+    ]
+    columns = [("Giai đoạn", None), ("Giấy tờ, bước", None), ("Yêu cầu", None), ("Tình trạng", None), ("Căn cứ", None)]
+    return join([
+        title, el("p", el("strong", dossier.message)), bullets(dossier.warnings), table(columns, rows),
+        el("p", "Chưa có căn cứ trong kho, có thể vẫn bắt buộc:"), bullets(dossier.no_basis),
+    ])
+
+
 def _bridge_fields(bridge: Bridge, state: BridgeState) -> Html:
     record = state.declaration
     spans = "; ".join(
@@ -749,6 +767,7 @@ def build_report_html(d: ReportData) -> str:
             _findings(violations, notes),
             _coverage(d),
             _legal(d.legal),
+            _dossier(d.dossier),
             _structures(d),
             _assumptions(d),
             _signature(),
@@ -786,6 +805,7 @@ def collect(db: Session, settings: Settings, key: str, at: date) -> ReportData:
         rules=load_rules(rules_path(road_class), allow_unverified=True),
         rules_sha256=index.rules_sha256(rules_path(road_class)),
         legal=project_legal(db, settings, key, at),
+        dossier=project_dossier(settings, key, at),
         state=state,
         bridges=[s for s in infra.structures if isinstance(s, Bridge)] if infra else [],
         clearance=infra_store.last_clearance(local, key) if state.bridges else None,
