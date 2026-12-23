@@ -86,6 +86,7 @@ export function BridgeForm({ id, drawing, bridge, onBridge }: {
   async function show(next: State, signal: AbortSignal) {
     const file = await loadBridge(id, next.bridges[0], next.declaration?.form.ground_m ?? undefined, signal);
     if (next.declaration && !next.road_changed) {
+      if (next.declaration.form.id === file.id) file.declaration = next.declaration.form;
       // Chỉ để nhìn cho đúng: thiếu tệp này thì vẫn hiện thân đường đầy đủ.
       file.road = await request<Blob>(base + "/road.glb", { signal, cache: "no-store" }).catch(() => undefined);
     }

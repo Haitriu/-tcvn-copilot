@@ -3,6 +3,13 @@ import { download, requestResponse } from "../api";
 import type { Position } from "./api";
 
 export type BridgeFile = {
+  id: string;
+  declaration?: {
+    sta_from: number | null;
+    spans: { length: number | null; girder_type: string; deck_depth: number | null }[];
+    abutment: { length: number | null } | null;
+    pier: { along: number | null; across: number | null } | null;
+  };
   blob: Blob; lon: number; lat: number; height: number; warnings: string;
   convergence: number;    // phương vị thật của trục Bắc lưới chiếu (độ)
   line: Position[];       // tim cầu, để đưa khung nhìn tới đúng cầu
@@ -29,7 +36,7 @@ export async function loadBridge(id: string, bridge: string, ground: number | un
     return Number(value);
   });
   return {
-    lon, lat, height, ground, blob: await response.blob(), warnings: buildWarnings(response),
+    id: bridge, lon, lat, height, ground, blob: await response.blob(), warnings: buildWarnings(response),
     convergence: Number(response.headers.get("X-Grid-Convergence")) || 0,
     line: JSON.parse(response.headers.get("X-Bridge-Line") ?? "[]") as Position[],
   };
