@@ -16,7 +16,7 @@ from app.ingest import official
 from app.ingest.chunker import parse
 from app.ingest.extract import Line, RawDocument, _is_broken, _is_grid, _notes_from
 from app.ingest.models import SourceDocument
-from app.qa.service import NO_MODEL, ask
+from app.qa.service import NO_MODEL, OFF_TOPIC, ask
 from app.retrieval.embed import FakeEmbedder
 from app.retrieval.index import build_index, promote_index
 from app.validity.importer import import_docs_csv, import_relations_csv
@@ -109,8 +109,11 @@ def test_shipped_files_agree(db: Session) -> None:
     def status(ref: str, at: date) -> str:
         return resolve(db, ref, at).status_at_date
 
-    assert status("35/2024/QH15", date(2026, 6, 30)) == "in_force"
-    assert status("35/2024/QH15", date(2026, 7, 1)) == "partially_amended"
+    assert status("35/2024/QH15", date(2026, 2, 28)) == "in_force"
+    assert status("35/2024/QH15", date(2026, 3, 1)) == "partially_amended"
+    assert status("QCVN 07:2023/BXD", date(2026, 1, 23)) == "partially_amended"
+    assert status("QCVN 07-4:2023/BXD", date(2026, 12, 23)) == "in_force"
+    assert status("QCVN 07-11:2026/BXD", date(2026, 12, 23)) == "not_yet_effective"
     assert status("135/2025/QH15", date(2026, 6, 30)) == "not_yet_effective"
     assert status("50/2014/QH13", date(2026, 7, 1)) == "expired"
     assert resolve(db, "QCVN 115:2024/BGTVT", date(2025, 1, 1)).current_doc_key == "QCVN 117:2024/BGTVT"
@@ -157,8 +160,11 @@ def test_load_once_then_answers_warn_about_amended_law(db: Session, shop, tmp_pa
     promote_index(db, build_index(db, FakeEmbedder(), root=tmp_path / "index").id)
     answer, sources = ask(db, get_settings(), "lane width class 120", date(2026, 12, 22))
     assert answer.answer == NO_MODEL and not answer.grounded
+    # Câu ngoài phạm vi vẫn thấy đoạn gần nhất, nhưng phải được báo là có thể không liên quan.
+    answer, _ = ask(db, get_settings(), "Ai vô địch giải bóng đá năm ngoái?")
+    assert answer.answer == OFF_TOPIC
     assert sources[0]["doc_number"] == "35/2024/QH15" and "118/2025/QH15" in sources[0]["note"]
-    _, sources = ask(db, get_settings(), "lane width class 120", date(2026, 6, 30))
+    _, sources = ask(db, get_settings(), "lane width class 120", date(2026, 2, 28))
     assert sources[0]["note"] is None
 
 

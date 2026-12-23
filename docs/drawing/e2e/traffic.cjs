@@ -158,7 +158,7 @@ const vi = (v, d) => v.toLocaleString('vi-VN', { minimumFractionDigits: d, maxim
     // Vai viewer dùng được trọn vẹn.
     const viewer = { username: `xem_${Date.now()}`, password: crypto.randomBytes(18).toString('base64url') };
     const status = await page.evaluate(async body => (await fetch('/api/admin/users', {
-      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionStorage.getItem('access')}` }, body: JSON.stringify(body),
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('access')}` }, body: JSON.stringify(body),
     })).status, { ...viewer, role: 'viewer' });
     assert.equal(status, 201);
     const other = await open(viewer.username, viewer.password);

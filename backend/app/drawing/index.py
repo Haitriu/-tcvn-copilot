@@ -12,11 +12,11 @@ from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel
-from sqlalchemy import JSON, DateTime, ForeignKey, Index, func, select
+from sqlalchemy import JSON, DateTime, ForeignKey, Index, func, select, true
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.core.db import Base, utcnow
-from app.drawing.rules import DEFAULT_RULES_PATH
+from app.drawing.rules import DEFAULT_RULES_PATH, rules_path
 from app.jobs.models import Job
 
 _KEY = "[0-9a-f]{32}"
@@ -162,7 +162,8 @@ def record_run(
     db: Session, key: str, revision: str, job: Job, mode: str, dem_path: str | None
 ) -> int | None:
     """Ghi lần chạy gắn với job. Dự án cũ chưa nhập chỉ mục thì bỏ qua và trả None."""
-    if db.get(DrawingRevision, revision) is None:
+    project = db.get(DrawingProject, key)
+    if project is None or db.get(DrawingRevision, revision) is None:
         return None
     run = DrawingRun(
         project_id=key,
@@ -172,7 +173,7 @@ def record_run(
         params={
             "mode": mode,
             "dem": Path(dem_path).name if dem_path else None,
-            "rules_sha256": rules_sha256(),
+            "rules_sha256": rules_sha256(rules_path(project.road_class)),
         },
     )
     db.add(run)
@@ -193,10 +194,12 @@ def _status(job: Job | None) -> RunStatus:
     return job.status if job is not None else "unknown"  # type: ignore[return-value]
 
 
-def list_projects(db: Session, limit: int, offset: int) -> ProjectPage:
-    total = db.scalar(select(func.count()).select_from(DrawingProject)) or 0
+def list_projects(db: Session, limit: int, offset: int, owner_id: int | None = None) -> ProjectPage:
+    visible = true() if owner_id is None else DrawingProject.owner_id == owner_id
+    total = db.scalar(select(func.count()).select_from(DrawingProject).where(visible)) or 0
     projects = db.scalars(
         select(DrawingProject)
+        .where(visible)
         .order_by(DrawingProject.created_at.desc(), DrawingProject.id)
         .limit(limit)
         .offset(offset)

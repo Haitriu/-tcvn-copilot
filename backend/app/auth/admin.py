@@ -1,3 +1,4 @@
+import secrets
 from typing import Annotated, Literal, Self
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -6,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth.deps import forbidden, require_role, unauthorized
-from app.auth.models import User, lock_auth_state
+from app.auth.models import User, UserIdentity, lock_auth_state
 from app.auth.security import hash_password, revoke_all, validate_password
 from app.core.db import get_db
 from app.documents.service import audit
@@ -61,6 +62,19 @@ class UserPatch(BaseModel):
 
 class UsernameTaken(ValueError):
     pass
+
+
+def uses_google(db: Session, user_id: int) -> bool:
+    return db.scalar(select(UserIdentity.user_id).where(UserIdentity.user_id == user_id).limit(1)) is not None
+
+
+def reset_password(db: Session, user: User, actor_id: int | None) -> str:
+    """Đặt mật khẩu tạm và đăng xuất mọi thiết bị. Bên gọi commit và chỉ hiện mật khẩu một lần."""
+    password = secrets.token_urlsafe(12)
+    user.password_hash = hash_password(password)
+    revoke_all(db, user.id)
+    audit(db, actor_id, "user.reset_password", "user", user.id)
+    return password
 
 
 def insert_user(db: Session, user: User, actor_id: int | None) -> None:
@@ -122,6 +136,19 @@ def change_user(id: int, data: UserPatch, actor: Admin, db: Database) -> UserInf
     )
     db.commit()
     return UserInfo.model_validate(user)
+
+
+@router.post("/{id}/password")
+def reset_user_password(id: int, actor: Admin, db: Database) -> dict[str, str]:
+    _lock_and_check_admin(db, actor)
+    user = db.get(User, id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy người dùng")
+    if uses_google(db, id):
+        raise HTTPException(status_code=409, detail="Người này đăng nhập bằng Google, không có mật khẩu ở đây.")
+    password = reset_password(db, user, actor.id)
+    db.commit()
+    return {"password": password}
 
 
 @router.get("")

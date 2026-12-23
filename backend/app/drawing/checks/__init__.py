@@ -53,6 +53,14 @@ def _spiral(model: RoadModel, limits: dict[str, float]) -> Iterator[_Finding]:
             yield _Finding(arc.sta_start, arc.sta_start + arc.length, 0, minimum)
 
 
+def _spiral_present(model: RoadModel, limit: float) -> Iterator[_Finding]:
+    """Chỉ đòi có đường cong chuyển tiếp giữa đoạn thẳng và cung tròn, không đòi chiều dài."""
+    elements = model.alignment.horizontal
+    for i, arc in enumerate(elements):
+        if isinstance(arc, Arc) and any(isinstance(elements[j], Line) for j in (i - 1, i + 1) if 0 <= j < len(elements)):
+            yield _Finding(arc.sta_start, arc.sta_start + arc.length, 0, limit, ">")
+
+
 def _neighbor(elements: list[Horizontal], i: int, step: int) -> Arc | None:
     j = i + step
     if 0 <= j < len(elements) and isinstance(elements[j], Spiral):
@@ -134,6 +142,20 @@ def _sag(model: RoadModel, limit: float) -> Iterator[_Finding]:
     return _vertical(model, limit, False)
 
 
+def _curve_required(model: RoadModel, limit: float) -> Iterator[_Finding]:
+    points = model.alignment.vertical
+    for i, p in enumerate(points[1:-1], 1):
+        change = round(abs(_grade(p, points[i + 1]) - _grade(points[i - 1], p)), 9)
+        if not p.curve_length and change >= limit:
+            yield _Finding(p.sta, p.sta, change, limit, "<", "Chỗ đổi dốc này không có đường cong đứng.")
+
+
+def _curve_length(model: RoadModel, limit: float) -> Iterator[_Finding]:
+    for p in model.alignment.vertical[1:-1]:
+        if p.curve_length and p.curve_length < limit:
+            yield _Finding(p.sta - p.curve_length / 2, p.sta + p.curve_length / 2, p.curve_length, limit)
+
+
 def _section(model: RoadModel, limit: float, name: str, count: bool = False) -> Iterator[_Finding]:
     for section in model.typical_sections:
         for e in section.elements:
@@ -161,12 +183,15 @@ def _median(model: RoadModel, limit: float) -> Iterator[_Finding]:
 _CHECKS = {
     "horizontal_radius_min": _radius,
     "spiral_requirement": _spiral,
+    "spiral_present": _spiral_present,
     "tangent_length_min": _tangent,
     "superelevation": _superelevation,
     "grade_max": _grade_max,
     "grade_length": _grade_length,
     "crest_radius_min": _crest,
     "sag_radius_min": _sag,
+    "vertical_curve_required": _curve_required,
+    "vertical_curve_length_min": _curve_length,
     "lane_width_min": _lane,
     "lane_count_min": _count,
     "shoulder_width_min": _shoulder,
@@ -223,6 +248,13 @@ def _violation(model: RoadModel, rule: Rule, f: _Finding, index: int, wgs84: boo
     )
 
 
+_CURVE_CHECKS = {"horizontal_radius_min", "spiral_requirement", "spiral_present", "superelevation"}
+
+
+def _turns(a: Line, b: Line) -> bool:
+    return abs((b.bearing_deg - a.bearing_deg + 180) % 360 - 180) > 0.01
+
+
 class Evaluation(NamedTuple):
     violations: list[Violation]
     outcomes: list[RuleOutcome]
@@ -233,6 +265,10 @@ def _missing_input(model: RoadModel, rule: Rule) -> str | None:
         return "Thiếu trắc dọc."
     if rule.id.startswith("X-") and not model.typical_sections:
         return "Thiếu mặt cắt ngang điển hình."
+    lines = [e for e in model.alignment.horizontal if isinstance(e, Line) and e.length > 0]
+    curved = any(isinstance(e, (Arc, Spiral)) for e in model.alignment.horizontal)
+    if rule.check in _CURVE_CHECKS and not curved and any(_turns(a, b) for a, b in pairwise(lines)):
+        return "Tuyến gãy góc mà chưa có đường cong, nên chưa có bán kính để kiểm."
     if rule.check == "superelevation" and not model.alignment.superelevation:
         return "Thiếu bảng siêu cao."
     return None
@@ -285,6 +321,10 @@ def evaluate(
             check = _CHECKS.get(rule.check)
             if not check:
                 raise RuleError(f"Chưa hỗ trợ phép kiểm tra {rule.check}")
+            if rule.thresholds[speed] is None:
+                reason = f"Quy chuẩn không yêu cầu ở {speed} km/h."
+                outcomes.append(RuleOutcome(rule_id=rule.id, status="not_applicable", reason=reason))
+                continue
             if reason := _missing_input(model, rule):
                 outcomes.append(RuleOutcome(rule_id=rule.id, status="insufficient_data", reason=reason))
                 continue

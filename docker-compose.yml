@@ -26,6 +26,12 @@ services:
       EMBEDDER: ${EMBEDDER:-fake}
       RULES_PATH: ${RULES_PATH:-/app/data/samples/rules_sample.yaml}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPEN_SIGNUP: ${OPEN_SIGNUP:-0}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      AI_USER_MONTHLY_USD: ${AI_USER_MONTHLY_USD:-0.5}
+      AI_TOTAL_MONTHLY_USD: ${AI_TOTAL_MONTHLY_USD:-20}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-200}
+      USER_STORAGE_MB: ${USER_STORAGE_MB:-500}
     volumes: [appdata:/app/data]
 
   worker:
@@ -38,6 +44,19 @@ services:
     restart: unless-stopped
     depends_on: [api]
     ports: ["80:80"]
+
+  backup:
+    image: postgres:16
+    restart: unless-stopped
+    depends_on: { db: { condition: service_healthy } }
+    entrypoint: ["sh", "/sao-luu.sh"]
+    environment:
+      PGHOST: db
+      PGUSER: tcvn
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: tcvn
+      KEEP: ${BACKUP_KEEP:-3}
+    volumes: ["appdata:/data", "./sao-luu:/sao-luu", "./deploy/sao-luu.sh:/sao-luu.sh:ro"]
 
 volumes:
   pgdata:

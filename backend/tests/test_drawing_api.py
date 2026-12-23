@@ -134,6 +134,7 @@ def test_drawing_openapi_describes_stub_endpoints() -> None:
         "/drawing/references",
         "/drawing/samples/tuyen_mau.xml",
         "/drawing/placement",
+        "/drawing/clearance-presets",
         "/drawing/projects/{id}/clearance",
         f"{_ROOT}/{{id}}/sketch",
         f"{_ROOT}/{{id}}/infra",

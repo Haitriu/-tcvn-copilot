@@ -6,16 +6,21 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, ValidationError, field_validator
 from sqlalchemy.orm import Session
 
-from app.auth.deps import get_current_user, unauthorized
+from app.auth.access import only_own
+from app.auth.admin import uses_google
+from app.auth.deps import get_current_user, has_role, unauthorized
 from app.auth.models import User
 from app.auth.ratelimit import admit_login, is_login_limited, record_failure
 from app.auth.security import (
     InvalidToken,
     RefreshTokenReused,
     authenticate,
+    hash_password,
     issue_tokens,
+    revoke_all,
     revoke_refresh,
     rotate_refresh,
+    validate_password,
 )
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
@@ -39,6 +44,11 @@ class LoginIn(BaseModel):
         return value
 
 
+class PasswordIn(BaseModel):
+    current: str = Field(max_length=1024)
+    new: str = Field(max_length=1024)
+
+
 class RefreshIn(BaseModel):
     refresh_token: str
 
@@ -55,6 +65,8 @@ class MeOut(BaseModel):
     username: str
     role: str
     is_active: bool
+    can_curate: bool  # được sửa kho văn bản dùng chung
+    google: bool  # đăng nhập bằng Google, không có mật khẩu ở đây
 
 
 def _too_many() -> HTTPException:
@@ -130,6 +142,36 @@ def logout(data: RefreshIn, db: Database, settings: AppSettings) -> None:
     db.commit()
 
 
+@router.post("/password")
+def change_password(data: PasswordIn, request: Request, user: Annotated[User, Depends(get_current_user)],
+                    db: Database, settings: AppSettings) -> TokenOut:
+    """Đổi mật khẩu của mình. Các thiết bị khác bị đăng xuất, thiết bị này nhận phiên mới."""
+    if uses_google(db, user.id):
+        raise HTTPException(409, "Bạn đăng nhập bằng Google, không có mật khẩu ở đây.")
+    ip_address = request.client.host if request.client else "unknown"
+    # Đếm chung với đăng nhập sai, để không dò được mật khẩu từ một phiên bị lấy cắp.
+    if not admit_login(db, user.username, ip_address):
+        db.rollback()
+        raise _too_many()
+    if authenticate(db, user.username, data.current) is None:
+        record_failure(db, user.username, ip_address)
+        db.commit()
+        raise HTTPException(400, "Mật khẩu hiện tại chưa đúng.")
+    try:
+        validate_password(user.username, data.new)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(422, str(exc)) from None
+    user.password_hash = hash_password(data.new)
+    revoke_all(db, user.id)
+    pair = issue_tokens(db, user, settings)
+    audit(db, user.id, "auth.password", "user", user.id, ip=ip_address)
+    db.commit()
+    return _token_out(pair)
+
+
 @router.get("/me")
-def me(user: Annotated[User, Depends(get_current_user)]) -> MeOut:
-    return MeOut(id=user.id, username=user.username, role=user.role, is_active=user.is_active)
+def me(user: Annotated[User, Depends(get_current_user)], db: Database, settings: AppSettings) -> MeOut:
+    return MeOut(id=user.id, username=user.username, role=user.role, is_active=user.is_active,
+                 can_curate=has_role(user, "contributor") and not only_own(user, settings),
+                 google=uses_google(db, user.id))

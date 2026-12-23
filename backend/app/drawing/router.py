@@ -13,6 +13,7 @@ from pyproj.exceptions import ProjError
 from shapely.errors import GEOSException
 from sqlalchemy.orm import Session
 
+from app.auth.access import Owner, has_room
 from app.auth.deps import get_current_user, require_role
 from app.auth.models import User
 from app.core.config import Settings, get_settings
@@ -34,6 +35,10 @@ _VIEW = [Depends(require_role("viewer"))]
 _WRITE = [Depends(require_role("contributor"))]
 _SAMPLE_WARNING = "Dữ liệu minh họa, ngưỡng chưa xác minh."
 _DRAWING_FORMATS = {".xml": "landxml", ".dxf": "dxf", ".pdf": "pdf", ".ifc": "ifc"}
+_DWG = (
+    "Chưa đọc được DWG. Hãy mở bản vẽ bằng phần mềm đã lập nó, chọn Lưu thành (Save As) DXF rồi tải tệp DXF lên. "
+    "Giữ tệp DWG gốc để đối chiếu."
+)
 _LAYER_FORMATS = {".geojson": "geojson", ".kml": "kml"}
 _GLB_TRANSFORM = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 _XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -82,10 +87,11 @@ class ModelResult(BaseModel):
 @router.get("/projects", dependencies=_VIEW)
 def list_projects(
     db: Annotated[Session, Depends(get_db)],
+    owner: Owner,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> index.ProjectPage:
-    return index.list_projects(db, limit, offset)
+    return index.list_projects(db, limit, offset, owner)
 
 
 @router.get("/projects/{id}/revisions", dependencies=_VIEW)
@@ -118,7 +124,7 @@ def list_runs(id: str, db: Annotated[Session, Depends(get_db)]) -> list[index.Ru
     return items
 
 
-@router.post("/projects", status_code=201, dependencies=_WRITE)
+@router.post("/projects", status_code=201, dependencies=[*_WRITE, Depends(has_room)])
 def create_project(
     project: ProjectCreate,
     settings: _SETTINGS,
@@ -163,6 +169,8 @@ def _upload_result(id: str, file: UploadFile, settings: Settings, formats: dict[
     if file.size is not None and file.size > settings.max_upload_mb * 1024**2:
         raise HTTPException(413, f"Tệp vượt quá giới hạn {settings.max_upload_mb} MiB.")
     filename = file.filename or "tệp"
+    if filename.lower().endswith(".dwg"):
+        raise HTTPException(422, _DWG)
     warnings = [_SAMPLE_WARNING]
     file_format = formats.get(PurePath(filename).suffix.lower())
     if file_format is None:

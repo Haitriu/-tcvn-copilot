@@ -57,6 +57,8 @@ def init_db(engine: Engine) -> None:
     from app.feedback import models as feedback_models  # noqa: F401
     from app.ingest import models as ingest_models  # noqa: F401
     from app.jobs import models as job_models  # noqa: F401
+    from app.knowledge import models as knowledge_models  # noqa: F401
+    from app.llm import usage as llm_usage  # noqa: F401
     from app.retrieval import models as retrieval_models  # noqa: F401
     from app.review import models as review_models  # noqa: F401
     from app.validity import models as validity_models  # noqa: F401

@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$(realpath "$0")")"
 umask 077
-export PYTHONPATH="$PWD/backend" ENV=dev LLM_PROVIDER=fake EMBEDDER=fake
+export PYTHONPATH="$PWD/backend" ENV=dev LLM_PROVIDER=fake EMBEDDER=fake PERSONAL_AI=1
 # Lần đầu, hoặc sau khi lấy mã mới: cài đúng phiên bản thư viện đã khóa.
 command -v uv >/dev/null || { echo "Cần cài uv trước: https://docs.astral.sh/uv/"; exit 1; }
 uv sync --frozen --quiet

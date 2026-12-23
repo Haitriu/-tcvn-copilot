@@ -4,6 +4,7 @@ import type { BridgeFile } from "./bridge";
 import type { Pair, Picker } from "./PlacementPanel";
 
 export type Obstacle = { id:string; footprint:Pair[]; z_min:number|null; z_max:number|null };
+type Preset = { id:string; label:string; value_m:number; source:string; verified_by:string|null };
 type Outcome = "intersects" | "insufficient_data" | "no_intersection";
 export type ClearanceFinding = {
   part_id:string; obstruction_id:string; kind:"user"|"building"|"road"; label:string; geometric_result:Outcome;
@@ -39,12 +40,15 @@ export function ClearancePanel({id, active, placed, onPicker, onObstacles, onFin
   const [ground,setGround] = useState("");
   const [required,setRequired] = useState("");
   const [source,setSource] = useState("");
+  const [presets,setPresets] = useState<Preset[]>([]);
   const [report,setReport] = useState<Report>();
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
   const [serial,setSerial] = useState(1);
   const call = useRef<AbortController>();
   useEffect(()=>()=>call.current?.abort(),[]);
+  // Không tải được thì vẫn tự nhập được khoảng hở, nên không báo lỗi.
+  useEffect(()=>{ request<Preset[]>("/drawing/clearance-presets").then(setPresets).catch(()=>{}); },[]);
 
   useEffect(()=>{ if (!active) { setDraft(null); onPicker(null); } },[active,onPicker]);
   // Đặt lại cầu thì kết quả cũ không còn đúng.
@@ -53,6 +57,10 @@ export function ClearancePanel({id, active, placed, onPicker, onObstacles, onFin
   useEffect(()=>{ if (placed?.ground !== undefined) setGround(String(placed.ground)); },[placed]);
 
   function stale() { call.current?.abort(); setBusy(false); setReport(undefined); onFindings([]); }
+  function choose(preset?:Preset) {
+    setRequired(preset ? String(preset.value_m) : "");
+    setSource(preset ? preset.source+(preset.verified_by ? "" : " (chưa có kỹ sư duyệt)") : ""); stale();
+  }
   function replace(next:Obstacle[]) { setItems(next); onObstacles(next); stale(); }
   function draw() {
     setError(""); setDraft([]);
@@ -94,6 +102,11 @@ export function ClearancePanel({id, active, placed, onPicker, onObstacles, onFin
     <fieldset disabled={busy}>
       <label className="check"><span><input type="checkbox" checked={useSite} onChange={e=>{setUseSite(e.target.checked);stale();}}/> Dùng gói hiện trạng</span></label>
       <label>Cao độ nền giả định (m) <input type="number" step="any" value={ground} onChange={e=>{setGround(e.target.value);stale();}}/></label>
+      {presets.length>0 && <label>Lấy tĩnh không theo quy chuẩn <select data-testid="clearance-preset"
+        value={presets.find(p=>required===String(p.value_m) && source.startsWith(p.source))?.id ?? ""}
+        onChange={e=>choose(presets.find(p=>p.id===e.target.value))}>
+        <option value="">Không lấy, tự nhập</option>
+        {presets.map(p=><option key={p.id} value={p.id}>{p.label}: {p.value_m} m</option>)}</select></label>}
       <label>Khoảng hở yêu cầu (m) <input type="number" step="any" min="0" value={required} onChange={e=>{setRequired(e.target.value);stale();}}/></label>
       <label>Nguồn của yêu cầu <input value={source} maxLength={500} onChange={e=>{setSource(e.target.value);stale();}}/></label>
     </fieldset>

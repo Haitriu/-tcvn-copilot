@@ -29,7 +29,7 @@ git pull
 Đăng nhập, chọn **Duyệt bản vẽ**.
 
 1. **Cầu vượt gần Ngã Tư Sở:** bấm **Mở mẫu**. Bạn thấy cầu 3D trên bản đồ. Sang thẻ **Đặt cầu** để đổi nhịp, trụ, mố rồi dựng lại.
-2. **Kiểm va chạm:** thẻ **Giao cắt**, khai báo vật cản, nhập khoảng hở yêu cầu và nguồn của yêu cầu, rồi bấm kiểm.
+2. **Kiểm va chạm:** thẻ **Giao cắt**, khai báo vật cản, lấy tĩnh không theo quy chuẩn hoặc tự nhập kèm nguồn, rồi bấm kiểm.
 3. **Tuyến cao tốc có 8 lỗi gài sẵn:** bấm **Dự án mới**, rồi **Mở mẫu** ở mẫu thứ hai. Bấm từng lỗi để xem vị trí, số đo được và điều khoản.
 4. **Phương án:** thẻ **Phương án**, bấm **Tìm phương án**. Hệ thống đổi bán kính và trắc dọc rồi chạy lại kiểm tra.
 5. **Báo cáo:** bấm **Xem báo cáo**, in ra giấy A4 hoặc lưu PDF.
@@ -49,16 +49,41 @@ Lệnh tải Luật Đường bộ (bản gốc và bản hợp nhất) cùng Th
 
 Trên 20 câu hỏi mẫu, 13 câu có điều khoản đúng trong 5 kết quả đầu. Hãy luôn đọc điều khoản gốc. Luật Xây dựng 135/2025/QH15 và QCVN 07:2023/BXD là bản quét nên **chưa tra được nội dung**, chỉ tra được hiệu lực.
 
-## 5. Đọc kết quả thế nào
+## 5. Dùng gói Claude hoặc ChatGPT của bạn (tùy chọn)
+
+Hệ thống gọi phần mềm gốc của hãng đã đăng nhập trên máy này, nên dùng đúng model và hạn mức gói tháng của bạn. Không cần API key.
+
+1. Cài [Claude Code](https://code.claude.com/docs/en/setup) hoặc [Codex](https://github.com/openai/codex). Nếu dùng WSL2 thì cài bên trong WSL2.
+2. Đăng nhập, với Claude:
+
+```bash
+claude auth login
+```
+
+   hoặc với ChatGPT:
+
+```bash
+codex login
+```
+
+3. Chạy lại `bash bat-drawing.sh`, mở mục **Kết nối AI**, chọn model, bấm **Dùng gói này** rồi **Gọi thử**.
+
+Sau đó mục **Hỏi đáp** tự viết câu trả lời kèm trích dẫn nguyên văn, và **Rà soát hồ sơ** đọc được thông số trong thuyết minh. Một lần rà soát gọi AI nhiều lượt, hồ sơ càng dài càng tốn hạn mức.
+
+- Câu hỏi, điều khoản liên quan và nội dung hồ sơ được gửi tới Anthropic hoặc OpenAI. Đánh dấu **Hồ sơ mật** để không gửi.
+- Hệ thống không giữ mật khẩu hay mã đăng nhập. Chỉ tài khoản đã bật mới dùng được gói, và tính năng tự khóa khi chạy ở chế độ máy chủ.
+- Anthropic [không cho ứng dụng bên thứ ba dùng gói cá nhân thay cho người dùng của họ](https://code.claude.com/docs/en/legal-and-compliance), và chưa xác nhận kiểu nối này. Chỉ dùng cho chính bạn, trên máy của bạn. Muốn chắc chắn thì dùng API key.
+
+## 6. Đọc kết quả thế nào
 
 - Số liệu trong hai mẫu và ví dụ giao thông là **số giả định**.
 - **Chưa ngưỡng nào được chuyên gia xác minh.** Kết quả chỉ để tham khảo, không dùng để kết luận thiết kế đạt hay vi phạm.
-- **Đường đô thị và cầu chưa có bộ luật**, nên mẫu cầu vượt ghi "Chưa kiểm được luật nào". Đó là câu trả lời đúng, không phải lỗi.
-- Mục **Hỏi đáp** chỉ tìm điều khoản gần nhất với câu hỏi, chưa tự viết câu trả lời vì chưa nối mô hình ngôn ngữ. Cần nạp văn bản trước, xem mục 4.
+- **Đường đô thị** được kiểm theo QCVN 07-4:2023/BXD, chưa gồm nút giao, số làn và dải phân cách. **Kết cấu cầu chưa có bộ luật.**
+- Mục **Hỏi đáp** chỉ tìm điều khoản gần nhất với câu hỏi, trừ khi bạn nối gói AI ở mục 5. Cần nạp văn bản trước, xem mục 4.
 
 Danh sách đầy đủ những gì có và chưa có: [docs/ke-hoach/TIEN_DO.md](docs/ke-hoach/TIEN_DO.md).
 
-## 6. Khi gặp lỗi
+## 7. Khi gặp lỗi
 
 | Thấy gì | Làm gì |
 |---|---|
@@ -66,6 +91,7 @@ Danh sách đầy đủ những gì có và chưa có: [docs/ke-hoach/TIEN_DO.md
 | "Không thể mở cổng 8000" hoặc "5173" | Đóng chương trình đang dùng cổng đó, chạy lại |
 | "Demo đang chạy" | Dùng cửa sổ đã mở trước đó |
 | Bản đồ nền trống | Kiểm tra mạng. Tuyến, cầu và kết quả kiểm vẫn dùng được |
+| "chưa đăng nhập" hoặc "hết hạn mức" ở Hỏi đáp | Vào **Kết nối AI**, bấm **Kiểm tra lại**, hoặc chờ hạn mức mở lại |
 | Lỗi khác | Xem nhật ký trong `data/drawing-demo/` |
 
 Đưa lên máy chủ cho nhiều người dùng: xem dòng đầu của `docker-compose.yml` và `deploy/.env.example`. Bước này chưa được thử trên máy chủ thật.

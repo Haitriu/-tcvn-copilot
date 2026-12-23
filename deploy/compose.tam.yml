@@ -1,0 +1,12 @@
+# Chưa có máy chủ và tên miền: Cloudflare cấp một địa chỉ https tạm trỏ về máy đang chạy. Chỉ để dùng thử.
+# Địa chỉ đổi mỗi lần dịch vụ này khởi động lại. Không cần tài khoản, không mở cổng nào trên máy.
+services:
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    depends_on: [web]
+    command: ["tunnel", "--no-autoupdate", "--url", "http://web:80"]
+
+  web:
+    ports: !reset []
+    volumes: ["./deploy/realip.conf:/etc/nginx/conf.d/00-realip.conf:ro"]

@@ -2,15 +2,15 @@
 
 Đọc cùng `KE_HOACH_TONG_THE.md` và `PHAN_CONG_DOT_DUET.md`. File này chỉ ghi trạng thái, không đổi kế hoạch.
 
-**Tóm lại:** luồng từ bản vẽ tới mô hình 3D trên bản đồ, kiểm tra, đề xuất phương án và ước tính giao thông đã chạy liền mạch trên một trang. Hệ thống **chưa dùng để kết luận được**: chưa luật nào có chuyên gia duyệt, chưa có hồ sơ thiết kế thật nào để đo độ chính xác, và chưa có bộ luật cho đường đô thị hay cầu.
+**Tóm lại:** luồng từ bản vẽ tới mô hình 3D trên bản đồ, kiểm tra, đề xuất phương án và ước tính giao thông đã chạy liền mạch trên một trang. Hệ thống **chưa dùng để kết luận được**: chưa luật nào có chuyên gia duyệt, chưa có hồ sơ thiết kế thật nào để đo độ chính xác, và chưa có bộ luật cho kết cấu cầu.
 
 ## Theo mục tiêu ban đầu
 
 | Mục tiêu | Làm được | Chưa làm được |
 |---|---|---|
-| Tải bản vẽ mọi dạng | LandXML, DXF (lớp `TIM_TUYEN`, hoặc người dùng chọn nét trên lớp khác), IFC 4.3 có `IfcAlignment` (đường thẳng, cung tròn, clothoid, dốc đều, cong đứng; nhiều tuyến thì người dùng chọn), PDF vector (bình đồ: đọc nét, người dùng xác nhận và đặt lên bản đồ), ảnh (dò tay), tự vẽ trên bản đồ | DWG (chờ quyết định #62), IFC chỉ có hình khối (IFC2X3, IFC4), mặt cắt ngang và siêu cao trong IFC, PDF quét hoặc ảnh tự động, trắc dọc và mặt cắt trong PDF |
+| Tải bản vẽ mọi dạng | LandXML, DXF (lớp `TIM_TUYEN`, hoặc người dùng chọn nét trên lớp khác), IFC 4.3 có `IfcAlignment` (đường thẳng, cung tròn, clothoid, dốc đều, cong đứng; nhiều tuyến thì người dùng chọn), PDF vector (bình đồ: đọc nét, người dùng xác nhận và đặt lên bản đồ), ảnh (dò tay), tự vẽ trên bản đồ | DWG (cần lưu thành DXF), IFC chỉ có hình khối (IFC2X3, IFC4), mặt cắt ngang và siêu cao trong IFC, PDF quét hoặc ảnh tự động, trắc dọc và mặt cắt trong PDF |
 | Dựng 3D trên bản đồ thật | Thân đường, cầu (bản mặt, trụ, mố, cầu dẫn), khai báo cầu bằng biểu mẫu, đặt theo điểm neo hoặc theo tuyến | Chi tiết kết cấu, vật liệu, nhà thật ngoài lớp OSM thử nghiệm |
-| 1. Đạt chuẩn kỹ thuật không | 16 luật đường cao tốc, chạy ở chế độ minh họa; giao cắt hình học giữa cầu và vật cản | Luật đường đô thị (TCVN 13592:2022), luật cầu (TCVN 11823:2017), tính kết cấu, tầm nhìn |
+| 1. Đạt chuẩn kỹ thuật không | 16 luật đường cao tốc và 13 luật đường đô thị (QCVN 07-4:2023/BXD), chạy ở chế độ minh họa; giao cắt hình học giữa cầu và vật cản, tĩnh không lấy theo quy chuẩn | Nút giao, số làn và dải phân cách trong đô thị, luật cầu (TCVN 11823:2017), tính kết cấu, tầm nhìn |
 | 2. Có vi phạm pháp luật không | Hiệu lực của tiêu chuẩn và văn bản ghi trong bản vẽ; vùng mặt bằng do người dùng khoanh; tìm điều khoản trong Luật Đường bộ và QCVN 117 (sau khi chạy `nap-phap-ly.sh`) | Thành phần hồ sơ, thẩm quyền, quy hoạch, chỉ giới; nội dung từng điều khoản |
 | 3. Phương án tối ưu hơn | Tự tìm phương án giảm vi phạm, so sánh vi phạm và đào đắp sơ bộ, áp dụng thành phiên bản mới, quay lại bản cũ | Đổi hướng tuyến, chi phí, tối ưu theo giao thông |
 | Luồng giao thông | So sánh trước và sau cho một nút có đèn: định thời Webster, độ trễ HCM 2000, đoạn đường BPR | Hiệu chỉnh theo số đếm thật, mô phỏng vi mô, mạng nhiều nút trên giao diện |
@@ -20,7 +20,7 @@
 
 - **Ngưỡng chưa duyệt.** Mọi luật có `verified_by: null`. Chế độ "Chỉ luật đã xác minh" hiện trả "Chưa đủ căn cứ kết luận", và đó là câu trả lời đúng.
 - **Cầu** trong mô hình chỉ là hình khối: chưa tính kết cấu, chưa kiểm chịu lực. Cao độ nền do người dùng nhập, coi như phẳng.
-- **Đường đô thị** không bị kiểm bằng luật cao tốc nữa. Kết quả là "Chưa kiểm được luật nào". Danh sách vi phạm rỗng không có nghĩa là đạt.
+- **Đường đô thị** kiểm theo QCVN 07-4:2023/BXD, chưa gồm các mục liệt kê ở `QUYET_DINH_2026-12-23.md` mục 2. Danh sách vi phạm rỗng không có nghĩa là đạt.
 - **Phương án đề xuất** giữ nguyên điểm đỉnh tuyến, và chưa tính giải phóng mặt bằng hay chi phí. Khối lượng đào đắp chỉ là ước tính trên địa hình 30 m, không tham gia xếp hạng.
 - **Bộ đọc PDF** chỉ thử trên PDF tự sinh. Không đoán tỉ lệ: thiếu thì người dùng phải nhập. PDF quá nặng (quá 10 giây hoặc 450 MB) bị từ chối.
 - **Ước tính giao thông** chưa hiệu chỉnh. Ví dụ có sẵn là số giả, không phải số liệu Ngã Tư Sở.
@@ -29,18 +29,20 @@
 - **Giao cắt** với đường OSM chỉ đo tại tim đường, chưa có bề rộng mặt đường. Kết quả có kèm lời báo này.
 - **DEM Copernicus 30 m là DSM**, không dùng được cho cao độ thiết kế hay khối lượng. **OSM không phải số liệu khảo sát.**
 - **Kho văn bản** chỉ có ba tệp có lớp chữ. Các bản quét (Luật Xây dựng 135/2025/QH15, bản hợp nhất 146/2026, QCVN 07:2023/BXD) chưa OCR nên chưa tra được nội dung. Tìm kiếm so theo từ, không hiểu nghĩa: `hit@5` 0,65 và MRR 0,50 trên 20 câu. Số đo này do Duet tự soạn câu hỏi, chưa có người duyệt.
+- **Gói AI cá nhân** (mục Kết nối AI) chạy Claude Code hoặc Codex đã đăng nhập trên máy, dùng cho Hỏi đáp và Rà soát hồ sơ. Đã thử thật với Claude, chưa thử thật với ChatGPT. Chưa dùng cho Duyệt bản vẽ. Chỉ cho một người trên máy của họ.
+- **Mở cho người ngoài** (`trien-khai.sh`, `OPEN_SIGNUP=1`): đăng ký hoặc bấm nút Google là dùng được, AI chạy bằng API key của hệ thống và có hạn mức theo người. Mỗi người chỉ thấy dữ liệu của mình. Có đổi và đặt lại mật khẩu, giới hạn dung lượng từng người, sao lưu hằng ngày và khôi phục. Chưa có tên miền thì nhận địa chỉ tạm để thử. Chưa chạy trên máy chủ thật, chưa thử với Google thật.
+- **Kho kiến thức kỹ thuật** (`/knowledge`, CCR-003 phần A và B) nhận bảng số CSV, XLSX và tách khỏi kho pháp lý. Chưa có dữ liệu thật, chưa có giao diện, chưa dùng trong hỏi đáp.
 - **Trị số dẫn QCVN 117** trong 9 luật (H-RMIN, H-SPIRAL, H-SE, V-GMAX, V-RCREST, V-RSAG, X-LANE, X-COUNT, X-SHOULDER) khớp bản chính thức khi Duet dò lại ngày 23/12. Đây chưa phải chuyên gia duyệt, `verified_by` vẫn để trống. Bốn luật dẫn TCVN 5729:2012 (H-TANGENT, V-GLEN, X-MEDIAN, G-CUTFILL) chưa dò được vì chưa có bản chính thức.
 - Mọi PR vào `main` chỉ có CI kiểm tra, chưa có người thứ hai xem lại, vì Dot và Duet dùng chung một tài khoản.
 
 ## Việc chỉ chủ dự án làm được
 
-1. **Chuyên gia duyệt luật** và ghi tên vào `verified_by`. Chưa có bước này thì không kết quả nào được dùng để kết luận.
+Các mục khác đã quyết ngày 23/12, xem `QUYET_DINH_2026-12-23.md`.
+
+1. **Kỹ sư ký phiếu duyệt trị số** (`python -m app.drawing.review_sheet`). Chưa có bước này thì không kết quả nào được dùng để kết luận.
 2. **Vài hồ sơ thiết kế thật, đã biết đáp án**, để đo bộ đọc và bộ kiểm.
-3. Bản chính thức TCVN 13592:2022 và TCVN 11823:2017, để làm bộ luật đô thị và cầu (#58).
-4. Trả lời CCR-001 (#9) và CCR-002 (#23).
-5. Cách nhận DWG (#62), phạm vi dữ liệu ranh giới tỉnh (#18), nơi lưu dữ liệu (#7), nguồn nhà 3D (#10).
-6. Số đếm xe thật tại nút cần xét.
-7. Người đọc lại bảng hiệu lực và 20 câu hỏi mẫu trong `data/phap-ly` do Duet soạn (#22).
+3. Bản TCVN 11823:2017 hợp pháp, để làm bộ luật kết cấu cầu (#58).
+4. Số đếm xe thật tại nút cần xét.
 
 ## Dữ liệu Dot đã thu (22/12, #81)
 

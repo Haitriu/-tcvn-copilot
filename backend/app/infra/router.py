@@ -20,6 +20,7 @@ from app.core.db import utcnow
 from app.drawing import pipeline
 from app.drawing.geo import DEFAULT_DEM, DEM, grid_convergence
 from app.drawing.geometry import point_at
+from app.drawing.rules import ClearancePreset, load_clearances
 from app.drawing.sketch import require_metric_crs
 from app.infra import placement as pl
 from app.infra import store
@@ -386,6 +387,12 @@ def get_infra_ifc(id: str, settings: _SETTINGS, placed: bool = False, ground_m: 
             "Access-Control-Expose-Headers": "X-Build-Warnings",
         },
     )
+
+
+@router.get("/clearance-presets", dependencies=_VIEW)
+def clearance_presets() -> list[ClearancePreset]:
+    """Tĩnh không tối thiểu trong quy chuẩn, chưa có kỹ sư duyệt. Người dùng chọn loại đường bên dưới."""
+    return load_clearances()
 
 
 @router.post("/projects/{id}/clearance")
