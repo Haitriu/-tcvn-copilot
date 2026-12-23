@@ -18,3 +18,11 @@
 {"question": "Sửa đường ở chỗ giao cắt đồng mức với đường sắt có phải xin phép không?", "expected": [{"doc_number": "35/2024/QH15", "label": "Điều 33 Khoản 1"}, {"doc_number": "49/VBHN-VPQH", "label": "Điều 33 Khoản 1"}], "at_date": "2026-12-22"}
 {"question": "Cơ quan nào công bố tải trọng và khổ giới hạn của đường bộ?", "expected": [{"doc_number": "49/VBHN-VPQH", "label": "Điều 27 Khoản 3"}], "at_date": "2026-12-22"}
 {"question": "Bộ nào quản lý quốc lộ?", "expected": [{"doc_number": "49/VBHN-VPQH", "label": "Điều 8 Khoản 2 – Điều 8 Khoản 3"}], "at_date": "2026-12-22"}
+{"question": "Khi nào được cấp giấy phép xây dựng, cần những điều kiện gì?", "expected": [{"doc_number": "135/2025/QH15", "label": "Điều 44 Khoản 1"}], "at_date": "2026-12-22"}
+{"question": "Những công trình nào được miễn giấy phép xây dựng?", "expected": [{"doc_number": "135/2025/QH15", "label": "Điều 43 Khoản 2"}], "at_date": "2026-12-22"}
+{"question": "Thiết kế xây dựng phải đáp ứng những yêu cầu gì về quy chuẩn và tiêu chuẩn?", "expected": [{"doc_number": "135/2025/QH15", "label": "Điều 20 Khoản 2"}], "at_date": "2026-12-22"}
+{"question": "Báo cáo nghiên cứu khả thi gồm những phần nào?", "expected": [{"doc_number": "135/2025/QH15", "label": "Điều 24 Khoản 1"}, {"doc_number": "135/2025/QH15", "label": "Điều 24 Khoản 2"}], "at_date": "2026-12-22"}
+{"question": "Ủy ban nhân dân cấp xã chịu trách nhiệm gì về trật tự xây dựng?", "expected": [{"doc_number": "135/2025/QH15", "label": "Điều 47 Khoản 3"}], "at_date": "2026-12-22"}
+{"question": "Luật Xây dựng 2025 có hiệu lực từ ngày nào?", "expected": [{"doc_number": "135/2025/QH15", "label": "Điều 94 Khoản 1"}], "at_date": "2026-12-22"}
+{"question": "Hợp đồng xây dựng ký trước ngày 01/7/2026 thì áp dụng luật nào?", "expected": [{"doc_number": "135/2025/QH15", "label": "Điều 95 Khoản 7"}], "at_date": "2026-12-22"}
+{"question": "Hệ thống định mức xây dựng bao gồm những loại định mức nào?", "expected": [{"doc_number": "135/2025/QH15", "label": "Điều 77 Khoản 1"}], "at_date": "2026-12-22"}

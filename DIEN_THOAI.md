@@ -12,7 +12,7 @@ Hệ thống chạy trên máy của GitHub (GitHub Codespaces) bằng tài kho�
 ## Dùng thử
 
 - **Duyệt bản vẽ**, bấm **Mở mẫu** ở mẫu cầu vượt: một ngón để xoay, hai ngón để dịch và thu phóng.
-- **Chỉ mục & Eval**, bấm **Dùng kho văn bản này** một lần, sau đó mục **Hỏi đáp** tra được Luật Đường bộ và quy chuẩn đường cao tốc.
+- **Chỉ mục & Eval**, bấm **Dùng kho văn bản này** một lần, sau đó mục **Hỏi đáp** tra được Luật Đường bộ, Luật Xây dựng 2025 và quy chuẩn đường cao tốc.
 - Bản vẽ của bạn: tải tệp LandXML, DXF, IFC 4.3 hoặc PDF từ bộ nhớ điện thoại.
 
 ## Những lần sau

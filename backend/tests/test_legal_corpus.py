@@ -12,10 +12,11 @@ from app.auth.security import hash_password
 from app.core.config import get_settings
 from app.documents.models import DatasetFile
 from app.eval.runner import load_golden
-from app.ingest import official
+from app.ingest import ocr, official
 from app.ingest.chunker import parse
-from app.ingest.extract import Line, RawDocument, _is_broken, _is_grid, _notes_from
-from app.ingest.models import SourceDocument
+from app.ingest.extract import Line, RawDocument, _is_broken, _is_grid, _notes_from, extract
+from app.ingest.models import Chunk, SourceDocument
+from app.ingest.service import ingest_file
 from app.qa.service import NO_MODEL, OFF_TOPIC, ask
 from app.retrieval.embed import FakeEmbedder
 from app.retrieval.index import build_index, promote_index
@@ -103,7 +104,7 @@ def test_shipped_files_agree(db: Session) -> None:
             assert load(db, stream).errors == []
     sources = json.loads((official.DATA / "nguon.json").read_text(encoding="utf-8"))
     cases = load_golden((official.DATA / "cau-hoi.jsonl").read_text(encoding="utf-8"))
-    assert len(cases) == 20 and {d for c in cases for d, _ in c.expected} == {s["doc_number"] for s in sources}
+    assert len(cases) == 28 and {d for c in cases for d, _ in c.expected} == {s["doc_number"] for s in sources}
     assert all(resolve(db, s["doc_number"], date(2026, 12, 22)).found for s in sources)
 
     def status(ref: str, at: date) -> str:
@@ -177,3 +178,77 @@ def test_changed_file_or_foreign_host_is_refused(db: Session, shop) -> None:
     with pytest.raises(ValueError, match="ngoài kho"):
         official.download(client, "https://datafiles.chinhphu.vn.example.com/a.pdf", "0" * 64)
     assert len(calls) == 1
+
+
+SCAN_LINES = ["^ˆ <*", "Chương TV", "Điều 20. Yêu cầu đối với thiết kế xây dựng",
+              "1. Tuân thủ quy chuẩn xây dựng, tiêu chuẩn áp dụng và yêu cầu về công năng sử dụng."]
+
+
+def _scan(path: Path, pages: int = 1) -> bytes:
+    """PDF chỉ có ảnh, như bản quét."""
+    import pymupdf
+
+    pdf = pymupdf.open()
+    dot = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, 40, 40), False)
+    dot.clear_with(200)
+    for _ in range(pages):
+        pdf.new_page().insert_image((50, 50, 300, 300), pixmap=dot)
+    path.write_bytes(data := pdf.tobytes())
+    return data
+
+
+def test_noise_dropped_and_chapter_numerals_repaired() -> None:
+    assert ocr.keep(["^ˆ <*", "", "—", "13", "a", "Chương TV", "Chương Ï", "Chương VH", "Chương trình"]) == [
+        "13", "Chương IV", "Chương I", "Chương VII", "Chương trình"]
+
+
+def test_only_full_scans_are_read(tmp_path: Path) -> None:
+    import pymupdf
+
+    path = tmp_path / "quet.pdf"
+    _scan(path, 2)
+    raw = extract(path, None, lambda _, pages: {n: [["Trang đầu tiên", "Trang tiếp theo"][n - 1]] for n in pages})
+    assert [(e.text, e.page) for e in raw.elements] == [("Trang đầu tiên", 1), ("Trang tiếp theo", 2)] and raw.needs_ocr
+    assert extract(path).elements == []
+    # Tệp có lớp chữ kèm một trang ảnh: không trộn chữ nhận dạng vào mà không báo.
+    with pymupdf.open(path) as pdf:
+        pdf.new_page().insert_text((72, 72), "Lane width shall be at least 3.75 metres.")
+        pdf.new_page().insert_text((72, 72), "Shoulders shall be paved and kept clear.")
+        pdf.save(tmp_path / "lan.pdf")
+    assert all(e.page > 2 for e in extract(tmp_path / "lan.pdf", None, lambda *_: pytest.fail("không được đọc ảnh")).elements)
+
+
+def test_scanned_law_waits_for_ocr_then_warns(db: Session, shop, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder, user, client, calls, body = shop
+    body[0] = _scan(tmp_path / "quet.pdf")
+    item = json.loads((folder / "nguon.json").read_text())[0] | {
+        "doc_number": "135/2025/QH15", "sha256": hashlib.sha256(body[0]).hexdigest(), "scan": True}
+    (folder / "nguon.json").write_text(json.dumps([item]))
+    monkeypatch.setattr(ocr, "available", lambda: False)
+    assert official.load(db, client, user, folder) == [] and calls == []
+
+    monkeypatch.setattr(ocr, "available", lambda: True)
+    monkeypatch.setattr(ocr, "_read", lambda _: ocr.keep(SCAN_LINES))
+    law = official.load(db, client, user, folder)[0]
+    chunk = db.scalar(select(Chunk).where(Chunk.source_document_id == law.id))
+    assert chunk.path == ["135/2025/QH15", "Chương IV", "Điều 20", "Khoản 1"] and law.needs_ocr
+    promote_index(db, build_index(db, FakeEmbedder(), root=tmp_path / "index").id)
+    _, sources = ask(db, get_settings(), "quy chuẩn thiết kế xây dựng", date(2026, 12, 22))
+    assert ocr.SCAN_NOTE in sources[0]["note"] and sources[0]["note"].endswith("Trang 1.")
+
+    # Hồ sơ rà soát dạng quét không được lấy số liệu từ chữ nhận dạng.
+    from app.documents.models import StoredFile
+    draft = ingest_file(db, db.get(StoredFile, law.stored_file_id), None)
+    assert draft.needs_ocr and db.scalar(select(Chunk.id).where(Chunk.source_document_id == draft.id)) is None
+
+
+@pytest.mark.skipif(not ocr.available(), reason="máy không có Tesseract tiếng Việt")
+def test_real_tesseract_reads_an_image_page(tmp_path: Path) -> None:
+    import pymupdf
+
+    text = pymupdf.open()
+    text.new_page().insert_text((60, 100), "Khoan 1 rong 3.75 met", fontsize=22)
+    scan = pymupdf.open()
+    scan.new_page().insert_image((0, 0, 595, 842), pixmap=text[0].get_pixmap(dpi=200))
+    scan.save(tmp_path / "anh.pdf")
+    assert "3.75" in " ".join(ocr.read_pages(tmp_path / "anh.pdf", [1])[1])

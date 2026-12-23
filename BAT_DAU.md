@@ -47,9 +47,15 @@ Sau khi đã mở hệ thống ít nhất một lần, mở thêm một cửa s�
 bash nap-phap-ly.sh
 ```
 
-Lệnh tải Luật Đường bộ (bản gốc và bản hợp nhất) cùng Thông tư 57/2024/TT-BGTVT kèm QCVN 117:2024/BGTVT từ kho văn bản Chính phủ, mất khoảng một phút. Khi được hỏi, gõ `c` để dùng. Sau đó thử mục **Hỏi đáp** và **Hiệu lực**.
+Lệnh tải Luật Đường bộ (bản gốc và bản hợp nhất), Luật Xây dựng 135/2025/QH15 cùng Thông tư 57/2024/TT-BGTVT kèm QCVN 117:2024/BGTVT từ kho văn bản Chính phủ, mất vài phút. Khi được hỏi, gõ `c` để dùng. Sau đó thử mục **Hỏi đáp** và **Hiệu lực**.
 
-Trên 20 câu hỏi mẫu, 13 câu có điều khoản đúng trong 5 kết quả đầu. Hãy luôn đọc điều khoản gốc. Luật Xây dựng 135/2025/QH15 và QCVN 07:2023/BXD là bản quét nên **chưa tra được nội dung**, chỉ tra được hiệu lực.
+Luật Xây dựng là bản quét nên cần Tesseract để đọc chữ. Chưa cài thì lệnh bỏ qua luật này. Trên Ubuntu hoặc WSL2:
+
+```bash
+sudo apt-get install -y tesseract-ocr-vie
+```
+
+Trên 28 câu hỏi mẫu, 16 câu có điều khoản đúng trong 5 kết quả đầu. Hãy luôn đọc điều khoản gốc. Chữ đọc từ bản quét có thể sai dấu, sai số nên kết quả luôn kèm lời nhắc và số trang. QCVN 07:2023/BXD **chưa tra được nội dung**, chỉ tra được hiệu lực.
 
 ## 5. Dùng gói Claude hoặc ChatGPT của bạn (tùy chọn)
 

@@ -6,7 +6,8 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.documents.models import StoredFile
+from app.documents.models import Dataset, DatasetVersion, StoredFile
+from app.ingest import ocr
 from app.ingest.chunker import parse
 from app.ingest.extract import extract
 from app.ingest.models import Chunk, SourceDocument
@@ -16,7 +17,11 @@ from app.jobs.registry import job_handler
 def ingest_file(
     db: Session, stored_file: StoredFile, dataset_version_id: int | None, overrides: dict[str, Any] | None = None
 ) -> SourceDocument:
-    raw = extract(Path(stored_file.path), stored_file.content_type)
+    # Chỉ đọc bản quét của kho pháp luật. Số liệu trong hồ sơ rà soát không được lấy từ chữ nhận dạng.
+    kind = db.scalar(select(Dataset.kind).join(DatasetVersion, DatasetVersion.dataset_id == Dataset.id)
+                     .where(DatasetVersion.id == dataset_version_id))
+    scans = ocr.read_pages if kind == "legal_corpus" and ocr.available() else None
+    raw = extract(Path(stored_file.path), stored_file.content_type, scans)
     parsed = parse(raw, overrides)
     # Nạp lại cùng tệp trong cùng phiên bản dữ liệu thì thay thế, không nhân đôi.
     old = db.scalars(select(SourceDocument).where(

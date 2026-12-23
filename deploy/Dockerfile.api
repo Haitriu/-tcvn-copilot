@@ -2,7 +2,7 @@ FROM python:3.12-slim
 ENV PYTHONUNBUFFERED=1 PYTHONPATH=/app/backend UV_LINK_MODE=copy
 # Rasterio/GDAL wheels need the system expat library on Debian slim.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libexpat1 \
+    && apt-get install -y --no-install-recommends libexpat1 tesseract-ocr tesseract-ocr-vie \
     && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir uv
 WORKDIR /app

@@ -130,7 +130,7 @@ export function Corpus({ canWrite }: { canWrite: boolean }) {
         <button className="p" disabled={!file || source.trim().length < 3} onClick={submit}>Nạp</button></div><Msg ok={ok} err={err} /></div>}
     <div className="card"><h2>Văn bản trong kho</h2>
       <div className="scroll"><table><thead><tr><th>Số hiệu</th><th>Loại</th><th>Tiêu đề</th><th>Trang</th><th /></tr></thead><tbody>
-        {docs.data?.map((d) => <tr key={d.id}><td>{d.doc_number ?? "—"}</td><td>{d.doc_type}</td><td>{d.title}{d.needs_ocr && <> <Badge v="warning" text="cần OCR" /></>}</td><td>{d.page_count}</td>
+        {docs.data?.map((d) => <tr key={d.id}><td>{d.doc_number ?? "—"}</td><td>{d.doc_type}</td><td>{d.title}{d.needs_ocr && <> <Badge v="warning" text="bản quét" /></>}</td><td>{d.page_count}</td>
           <td><button className="s" onClick={async () => setChunks(await get(`/documents/${d.id}/chunks`))}>Xem đoạn</button></td></tr>)}
       </tbody></table></div></div>
     {chunks && <div className="card"><h2>Các đoạn ({chunks.length})</h2>{chunks.map((c) => <div key={c.id} style={{ marginBottom: 10 }}><b>{c.label}</b> <span className="muted">trang {c.page_from} · #{c.id}</span><pre>{c.text}</pre></div>)}</div>}

@@ -1,4 +1,4 @@
-"""Trích văn bản thô từ PDF/DOCX theo thứ tự đọc: dòng chữ + bảng. Không OCR (chỉ đánh dấu trang cần OCR)."""
+"""Trích văn bản thô từ PDF/DOCX theo thứ tự đọc: dòng chữ + bảng. Trang quét chỉ được đọc khi nơi gọi đưa `read_scans`."""
 
 import re
 import unicodedata
@@ -8,6 +8,8 @@ from itertools import islice
 from pathlib import Path
 from statistics import median
 from zipfile import BadZipFile, ZipFile
+
+from app.ingest.ocr import PageReader
 
 MAX_DOCX_UNCOMPRESSED_BYTES = 200 * 1024 * 1024
 MAX_DOCX_ENTRIES = 5_000
@@ -62,18 +64,18 @@ def clean(text: str) -> str:
     return re.sub(r"[ \t]+", " ", text).strip()
 
 
-def extract(path: Path, content_type: str | None = None) -> RawDocument:
+def extract(path: Path, content_type: str | None = None, read_scans: PageReader | None = None) -> RawDocument:
     suffix = path.suffix.lower()
     kind = (content_type or "").lower()
     if suffix == ".docx" or "wordprocessingml" in kind:
         return _extract_docx(path)
     if suffix == ".pdf" or "pdf" in kind:
-        return _extract_pdf(path)
+        return _extract_pdf(path, read_scans)
     # Tệp lưu theo sha256 không có đuôi: nhận diện bằng chữ ký.
     with path.open("rb", buffering=0) as stream:
         head = stream.read(4)
     if head.startswith(b"%PDF"):
-        return _extract_pdf(path)
+        return _extract_pdf(path, read_scans)
     if head.startswith(b"PK"):
         return _extract_docx(path)
     raise ValueError("Chỉ hỗ trợ tệp PDF hoặc DOCX")
@@ -105,7 +107,7 @@ def _notes_from(lines: list[tuple[str, float]]) -> int:
     return len(lines)
 
 
-def _extract_pdf(path: Path) -> RawDocument:
+def _extract_pdf(path: Path, read_scans: PageReader | None = None) -> RawDocument:
     import pdfplumber
     from pdfminer.pdfpage import PDFPage
 
@@ -137,6 +139,11 @@ def _extract_pdf(path: Path) -> RawDocument:
             pages.append(sorted(items, key=lambda it: it[0]))
             # pdfplumber giữ mọi đối tượng của trang đã đọc tới khi đóng tệp: tài liệu vài trăm trang sẽ hết bộ nhớ.
             page.close()
+    # Chỉ khi cả tệp là bản quét: lời nhắc đối chiếu bản gốc gắn theo tệp, không gắn theo trang.
+    if read_scans and doc.needs_ocr:
+        for number, lines in read_scans(path, doc.ocr_pages).items():
+            texts = [text for line in lines if (text := clean(line))]
+            pages[number - 1] = [(float(i), Line(text, number)) for i, text in enumerate(texts)]
     doc.elements = _drop_running_headers(pages)
     return doc
 
