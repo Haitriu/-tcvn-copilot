@@ -1,0 +1,198 @@
+# Danh mục giấy tờ và bước pháp lý của dự án đường, cầu. Duet soạn 23/12/2026, chưa có luật sư hay kỹ sư duyệt.
+# `quote` chép theo ảnh trang gốc (chữ OCR có lỗi dấu và số khoản), "…" là phần lược bớt. `page` là trang của tệp PDF.
+# `when`: danh sách trường hợp (chỉ cần đúng một). Trong một trường hợp mọi điều kiện phải đúng.
+#   need: câu trả lời làm mục này cần có; check: câu trả lời chưa đủ để biết.
+verified_by: null
+valid_from: 2026-07-01
+sources:
+  135/2025/QH15: {title: Luật Xây dựng, url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/01/luat135-2025.pdf"}
+  49/VBHN-VPQH: {title: Luật Đường bộ (văn bản hợp nhất), url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/3/49-vbhn-vpqh.pdf"}
+  146/2026/VBHN-LQ-VPQH: {title: Luật Xây dựng (văn bản hợp nhất), url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/10/146-vbhn-vpqh.signed.pdf"}
+
+questions:
+  - id: invest
+    label: Hình thức đầu tư
+    basis: Luật Xây dựng, khoản 1 Điều 17
+    options:
+      cong: Đầu tư công, hoặc dùng chi thường xuyên từ ngân sách
+      ppp: Đối tác công tư (PPP)
+      kinh_doanh: Đầu tư kinh doanh
+  - id: report
+    label: Báo cáo phải lập
+    basis: Luật Xây dựng, Điều 23
+    options:
+      nckt: Báo cáo nghiên cứu khả thi
+      ktkt: Báo cáo kinh tế - kỹ thuật (dự án nhỏ hoặc đơn giản)
+  - id: major
+    label: Công trình có quy mô lớn, kỹ thuật phức tạp hoặc ảnh hưởng lớn đến an toàn, lợi ích cộng đồng?
+    basis: Luật Xây dựng, khoản 5 Điều 26. Tiêu chí cụ thể nằm ở nghị định chưa có trong kho.
+    options: {co: Có, khong: Không}
+  - id: permit
+    label: Trường hợp miễn giấy phép xây dựng
+    basis: Luật Xây dựng, khoản 2 Điều 43
+    options:
+      khong: Không thuộc trường hợp nào
+      b: "Điểm b: dự án đầu tư công do Thủ tướng, Bộ, Chủ tịch UBND các cấp… quyết định đầu tư"
+      c: "Điểm c: tuyến qua từ hai tỉnh trở lên, hoặc tuyến ngoài khu vực phát triển đô thị đã có quy hoạch hay phương án tuyến được duyệt"
+      e: "Điểm e: báo cáo nghiên cứu khả thi đã được cơ quan chuyên môn về xây dựng thẩm định và đã phê duyệt"
+      khac: Thuộc điểm khác (a, d, đ, g, h)
+  - id: live_road
+    label: Có thi công trên đường đang khai thác?
+    basis: Luật Đường bộ, Điều 32
+    options: {co: Có, khong: Không}
+  - id: minor_road
+    label: Là đường cấp A, B, C, D, đường phố gom hoặc đường nội bộ đô thị?
+    basis: Luật Đường bộ, khoản 1 Điều 29
+    options: {co: Phải, khong: Không phải}
+
+items:
+  - id: khao-sat
+    stage: Chuẩn bị dự án
+    title: Nhiệm vụ, phương án kỹ thuật khảo sát và báo cáo kết quả khảo sát được phê duyệt
+    cites:
+      - {doc: 135/2025/QH15, at: khoản 1 Điều 22, page: 13, quote: "Nhiệm vụ khảo sát, phương án kỹ thuật khảo sát xây dựng phải được lập phù hợp với loại, cấp công trình xây dựng, loại hình khảo sát, bước thiết kế và yêu cầu của việc lập thiết kế xây dựng."}
+      - {doc: 135/2025/QH15, at: khoản 4 Điều 22, page: 14, quote: "Kết quả khảo sát xây dựng phải được lập thành báo cáo, bảo đảm tính trung thực, khách quan, phản ánh đúng thực tế và phải được phê duyệt."}
+  - id: quy-hoach
+    stage: Chuẩn bị dự án
+    title: Tài liệu chứng minh dự án phù hợp quy hoạch
+    note: Hệ thống không có dữ liệu quy hoạch, nên bạn cần đối chiếu với cơ quan quản lý.
+    cites:
+      - {doc: 135/2025/QH15, at: điểm a khoản 1 Điều 18, page: 12, quote: "Phù hợp với quy hoạch được sử dụng làm căn cứ lập dự án (nếu có), trừ các dự án duy tu, bảo dưỡng công trình hoặc dự án sửa chữa, cải tạo nhưng không làm thay đổi mục tiêu, quy mô, chức năng hiện hữu của các công trình xây dựng;"}
+  - id: bcnckt
+    stage: Chuẩn bị dự án
+    title: Báo cáo nghiên cứu khả thi, gồm thuyết minh và thiết kế cơ sở
+    when: [{report: {need: [nckt], check: [unknown]}}]
+    cites:
+      - {doc: 135/2025/QH15, at: khoản 1 Điều 23, page: 14, quote: "Chủ đầu tư hoặc cơ quan, tổ chức được giao nhiệm vụ chuẩn bị dự án phải lập Báo cáo nghiên cứu khả thi, Báo cáo kinh tế - kỹ thuật làm cơ sở trình thẩm định, phê duyệt dự án, trừ trường hợp quy định tại khoản 3 Điều này."}
+      - {doc: 135/2025/QH15, at: khoản 1 Điều 24, page: 15, quote: "Nội dung Báo cáo nghiên cứu khả thi bao gồm phần thuyết minh và thiết kế xây dựng."}
+      - {doc: 135/2025/QH15, at: khoản 3 Điều 24, page: 15, quote: "Thiết kế xây dựng tại Báo cáo nghiên cứu khả thi là thiết kế cơ sở, trừ trường hợp quy định tại khoản 4 Điều này."}
+  - id: bcktkt
+    stage: Chuẩn bị dự án
+    title: Báo cáo kinh tế - kỹ thuật, gồm thuyết minh và thiết kế bản vẽ thi công
+    note: Quy mô nào được coi là nhỏ hoặc đơn giản do Chính phủ quy định; nghị định đó chưa có trong kho.
+    when: [{report: {need: [ktkt], check: [unknown]}}]
+    cites:
+      - {doc: 135/2025/QH15, at: khoản 2 Điều 23, page: 14, quote: "Dự án đầu tư xây dựng chỉ cần lập Báo cáo kinh tế - kỹ thuật trong các trường hợp sau đây: … b) Dự án đầu tư xây dựng quy mô nhỏ hoặc có tính chất kỹ thuật đơn giản theo quy định của Chính phủ;"}
+      - {doc: 135/2025/QH15, at: khoản 1 Điều 25, page: 15, quote: "Nội dung Báo cáo kinh tế - kỹ thuật bao gồm phần thuyết minh và thiết kế bản vẽ thi công, thiết kế công nghệ (nếu có)."}
+  - id: tham-tra-thiet-ke
+    stage: Chuẩn bị dự án
+    title: Báo cáo thẩm tra thiết kế xây dựng
+    when: [{major: {need: [co], check: [unknown]}}]
+    cites:
+      - {doc: 135/2025/QH15, at: điểm a khoản 5 Điều 26, page: 16, quote: "Công trình xây dựng ảnh hưởng lớn đến an toàn, lợi ích cộng đồng hoặc dự án có công trình có quy mô lớn, kỹ thuật phức tạp phải được thẩm tra thiết kế xây dựng về nội dung an toàn công trình, sự tuân thủ quy chuẩn kỹ thuật, tiêu chuẩn áp dụng và các nội dung khác theo thỏa thuận hợp đồng xây dựng;"}
+  - id: an-toan-giao-thong
+    stage: Chuẩn bị dự án
+    title: Thẩm tra, thẩm định an toàn giao thông
+    note: Làm ở giai đoạn dự án, giai đoạn thiết kế và trước khi đưa vào khai thác.
+    when: [{minor_road: {need: [khong], check: [unknown]}}]
+    cites:
+      - {doc: 49/VBHN-VPQH, at: khoản 1 Điều 29, page: 27, quote: "Đường bộ được thẩm tra, thẩm định về an toàn giao thông trong giai đoạn lập dự án đầu tư xây dựng công trình; thiết kế triển khai sau thiết kế cơ sở; trước khi đưa công trình đường bộ vào khai thác và trong quá trình khai thác công trình đường bộ, trừ đường bộ có cấp kỹ thuật theo quy định tại điểm d khoản 2 Điều 10 của Luật này, đường phố gom, đường nội bộ đô thị."}
+  - id: tham-dinh-chuyen-mon
+    stage: Chuẩn bị dự án
+    title: Kết quả thẩm định của cơ quan chuyên môn về xây dựng
+    note: Với dự án đầu tư kinh doanh, tiêu chí quy mô lớn do Chính phủ quy định; nghị định đó chưa có trong kho.
+    when:
+      - {report: {need: [nckt], check: [unknown]}, invest: {need: [cong, ppp], check: [unknown]}}
+      - {report: {need: [nckt], check: [unknown]}, invest: {need: [kinh_doanh]}, major: {need: [co], check: [unknown]}}
+    cites:
+      - {doc: 135/2025/QH15, at: khoản 1 Điều 27, page: 17, quote: "Các dự án sau đây phải được cơ quan chuyên môn về xây dựng thẩm định: a) Dự án đầu tư công; b) Dự án PPP; c) Dự án đầu tư kinh doanh có quy mô lớn hoặc có công trình ảnh hưởng lớn đến an toàn, lợi ích cộng đồng theo quy định của Chính phủ."}
+      - {doc: 135/2025/QH15, at: khoản 2 Điều 27, page: 17, quote: "Trường hợp dự án chỉ cần lập Báo cáo kinh tế - kỹ thuật theo quy định tại khoản 2 Điều 23 của Luật này thì không yêu cầu thẩm định tại cơ quan chuyên môn về xây dựng."}
+  - id: tham-dinh-du-an
+    stage: Chuẩn bị dự án
+    title: Kết quả thẩm định báo cáo để phê duyệt dự án
+    cites:
+      - {doc: 135/2025/QH15, at: khoản 1 Điều 26, page: 15, quote: "Báo cáo nghiên cứu khả thi, Báo cáo kinh tế - kỹ thuật phải được thẩm định làm cơ sở phê duyệt dự án, quyết định đầu tư xây dựng."}
+  - id: quyet-dinh
+    stage: Chuẩn bị dự án
+    title: Quyết định phê duyệt dự án đầu tư xây dựng
+    note: Dự án đã phê duyệt trước 01/7/2026 không phải phê duyệt lại (khoản 1 Điều 95, trang 66).
+    cites:
+      - {doc: 135/2025/QH15, at: khoản 1 Điều 28, page: 18, quote: "Việc quyết định đầu tư được thể hiện tại Quyết định phê duyệt dự án đầu tư xây dựng."}
+
+  - id: thiet-ke-sau
+    stage: Thiết kế
+    title: Thẩm định và phê duyệt thiết kế triển khai sau khi dự án được duyệt
+    when: [{report: {need: [nckt], check: [unknown]}}]
+    cites:
+      - {doc: 135/2025/QH15, at: khoản 1 Điều 29, page: 19, quote: "Chủ đầu tư thực hiện thẩm định, kiểm soát và phê duyệt thiết kế xây dựng triển khai sau khi dự án được phê duyệt."}
+  - id: chung-chi
+    stage: Thiết kế
+    title: Chứng chỉ hành nghề của người chủ nhiệm, chủ trì khảo sát, thiết kế, thẩm tra
+    cites:
+      - {doc: 135/2025/QH15, at: khoản 1 Điều 88, page: 62, until: 2027-02-28, quote: "Cá nhân đảm nhận chức danh trong hoạt động xây dựng phải có chứng chỉ hành nghề hoạt động xây dựng tương ứng theo quy định của Luật này bao gồm chủ nhiệm, chủ trì lập thiết kế quy hoạch đô thị và nông thôn; chủ nhiệm khảo sát xây dựng; chủ nhiệm, chủ trì thiết kế, thẩm tra thiết kế xây dựng; giám sát thi công xây dựng; chủ trì xác định, thẩm tra và quản lý chi phí đầu tư xây dựng."}
+      - {doc: 146/2026/VBHN-LQ-VPQH, at: khoản 1 Điều 88, page: 55, from: 2027-03-01, quote: "Cá nhân đảm nhận chức danh trong hoạt động xây dựng phải có chứng chỉ hành nghề hoạt động xây dựng tương ứng theo quy định của Luật này, bao gồm: chủ nhiệm, chủ trì lập quy hoạch đô thị và nông thôn; chủ nhiệm khảo sát xây dựng; chủ nhiệm, chủ trì thiết kế, thẩm tra thiết kế xây dựng; giám sát thi công xây dựng."}
+
+  - id: giay-phep
+    stage: Trước khi khởi công
+    title: Giấy phép xây dựng
+    note: Thành phần hồ sơ xin cấp phép do Chính phủ quy định (khoản 3 Điều 44); nghị định đó chưa có trong kho.
+    when: [{permit: {need: [khong], check: [unknown]}}]
+    cites:
+      - {doc: 135/2025/QH15, at: khoản 2 Điều 43, page: 27, quote: "Trước khi khởi công xây dựng công trình, chủ đầu tư phải có giấy phép xây dựng trừ các trường hợp sau đây: …"}
+      - {doc: 135/2025/QH15, at: khoản 1 Điều 44, page: 29, quote: "Điều kiện để cấp giấy phép xây dựng … bao gồm: a) Phù hợp với mục đích sử dụng đất theo quy định của pháp luật về đất đai; b) Phù hợp với quy hoạch đô thị và nông thôn … c) Thiết kế xây dựng bảo đảm an toàn cho công trình và công trình lân cận; thực hiện đầy đủ quy định về bảo vệ môi trường, phòng cháy và chữa cháy; bảo đảm khả năng kết nối hạ tầng kỹ thuật."}
+  - id: ho-so-kem-thong-bao
+    stage: Trước khi khởi công
+    title: Hồ sơ gửi kèm thông báo khởi công, tương ứng hồ sơ xin giấy phép
+    note: Công trình bí mật nhà nước, khẩn cấp, cấp bách và xây dựng tạm được loại trừ ở đầu khoản 3 Điều 43.
+    when: [{permit: {need: [e], check: [khac, unknown]}}]
+    cites:
+      - {doc: 135/2025/QH15, at: điểm b khoản 3 Điều 43, page: 29, quote: "Gửi thông báo khởi công xây dựng kèm theo hồ sơ tương ứng với hồ sơ đề nghị cấp giấy phép xây dựng theo quy định (không bao gồm Đơn đề nghị cấp giấy phép xây dựng) đối với công trình quy định tại các điểm a, d, đ, e, g và h khoản 2 Điều này."}
+  - id: thong-bao
+    stage: Trước khi khởi công
+    title: Thông báo khởi công gửi cơ quan quản lý xây dựng tại địa phương
+    when: [{permit: {need: [khong, b, c, e], check: [khac, unknown]}}]
+    cites:
+      - {doc: 135/2025/QH15, at: điểm đ khoản 1 Điều 48, page: 32, quote: "Chủ đầu tư đã gửi thông báo khởi công xây dựng bằng văn bản hoặc trực tuyến (trừ công trình nhà ở riêng lẻ của hộ gia đình, cá nhân) đến cơ quan quản lý nhà nước về xây dựng tại địa phương."}
+      - {doc: 135/2025/QH15, at: khoản 3 Điều 43, page: 29, quote: "Trước khi khởi công xây dựng, chủ đầu tư xây dựng công trình quy định tại các điểm a, b, c, d, đ, e, g và h khoản 2 Điều này phải thực hiện gửi thông báo khởi công xây dựng … đến cơ quan quản lý nhà nước về xây dựng có thẩm quyền tại địa phương …"}
+  - id: mat-bang
+    stage: Trước khi khởi công
+    title: Mặt bằng xây dựng để bàn giao
+    note: Công trình khẩn cấp, cấp bách, đầu tư công đặc biệt hoặc khởi công sớm theo quyết định của Thủ tướng chỉ cần điều kiện này (khoản 2 Điều 48).
+    cites:
+      - {doc: 135/2025/QH15, at: điểm a khoản 1 Điều 48, page: 32, quote: "Có mặt bằng xây dựng để bàn giao toàn bộ hoặc từng phần;"}
+  - id: ban-ve-thi-cong
+    stage: Trước khi khởi công
+    title: Thiết kế bản vẽ thi công đã được phê duyệt
+    cites:
+      - {doc: 135/2025/QH15, at: điểm c khoản 1 Điều 48, page: 32, quote: "Có thiết kế bản vẽ thi công của phần công trình, hạng mục công trình, công trình khởi công đã được phê duyệt;"}
+  - id: hop-dong
+    stage: Trước khi khởi công
+    title: Hợp đồng xây dựng với nhà thầu
+    cites:
+      - {doc: 135/2025/QH15, at: điểm d khoản 1 Điều 48, page: 32, quote: "Chủ đầu tư đã giao kết hợp đồng xây dựng với nhà thầu thực hiện các hoạt động xây dựng liên quan đến công trình được khởi công theo tiến độ thi công xây dựng;"}
+  - id: giay-phep-thi-cong
+    stage: Trước khi khởi công
+    title: Giấy phép thi công trên đường đang khai thác
+    note: "Khoản 3 Điều 32 miễn giấy phép cho một số trường hợp, ví dụ dự án đường bộ do Thủ tướng, Bộ trưởng Bộ Xây dựng hoặc Chủ tịch UBND cấp tỉnh quyết định đầu tư. Khi được miễn vẫn phải gửi biện pháp bảo đảm an toàn giao thông (khoản 5)."
+    when: [{live_road: {check: [co, unknown]}}]
+    cites:
+      - {doc: 49/VBHN-VPQH, at: khoản 2 Điều 32, page: 30, quote: "Tổ chức, cá nhân chỉ được thi công công trình trên đường bộ đang khai thác khi có giấy phép thi công công trình trên đường bộ đang khai thác của cơ quan nhà nước có thẩm quyền, trừ trường hợp quy định tại khoản 3 Điều này."}
+
+  - id: nghiem-thu
+    stage: Hoàn thành
+    title: Biên bản nghiệm thu hoàn thành công trình
+    cites:
+      - {doc: 135/2025/QH15, at: khoản 2 Điều 57, page: 38, quote: "Hạng mục công trình, công trình xây dựng hoàn thành chỉ được phép đưa vào khai thác, sử dụng sau khi được nghiệm thu bảo đảm yêu cầu của thiết kế xây dựng, quy chuẩn kỹ thuật, tiêu chuẩn áp dụng, …"}
+  - id: kiem-tra-nghiem-thu
+    stage: Hoàn thành
+    title: Kết quả kiểm tra công tác nghiệm thu của cơ quan có thẩm quyền
+    when: [{major: {need: [co], check: [unknown]}}]
+    cites:
+      - {doc: 135/2025/QH15, at: khoản 4 Điều 57, page: 38, quote: "Các công trình xây dựng thuộc dự án quan trọng quốc gia, công trình có quy mô lớn, kỹ thuật phức tạp, công trình ảnh hưởng lớn đến an toàn, lợi ích cộng đồng phải được cơ quan có thẩm quyền kiểm tra công tác nghiệm thu trong quá trình thi công và khi hoàn thành thi công xây dựng trước khi đưa công trình vào khai thác, sử dụng …"}
+  - id: hoan-cong
+    stage: Hoàn thành
+    title: Bản vẽ hoàn công, quy trình vận hành và quy trình bảo trì
+    cites:
+      - {doc: 135/2025/QH15, at: khoản 3 Điều 58, page: 39, quote: "Trước khi bàn giao công trình xây dựng, nhà thầu thi công xây dựng phải giao cho chủ đầu tư các tài liệu bao gồm bản vẽ hoàn công, quy trình hướng dẫn vận hành, quy trình bảo trì công trình, danh mục các thiết bị, phụ tùng, vật tư dự trữ thay thế và các tài liệu cần thiết khác có liên quan."}
+  - id: ban-giao
+    stage: Hoàn thành
+    title: Biên bản bàn giao công trình
+    cites:
+      - {doc: 135/2025/QH15, at: khoản 2 Điều 58, page: 39, quote: "Việc bàn giao công trình xây dựng phải được lập thành biên bản."}
+
+no_basis:
+  - "Môi trường: thủ tục theo pháp luật về bảo vệ môi trường."
+  - "Đất đai: thu hồi đất, bồi thường, giải phóng mặt bằng."
+  - "Phòng cháy, chữa cháy và cứu nạn, cứu hộ."
+  - "Chủ trương đầu tư, đấu thầu và thủ tục riêng của dự án PPP."
+  - "Nghị định, thông tư hướng dẫn: thành phần hồ sơ, thẩm quyền, thời hạn, mẫu biểu và ngưỡng quy mô công trình."

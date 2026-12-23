@@ -1,4 +1,4 @@
-"""API kiểm hiệu lực văn bản viện dẫn trong bản vẽ (G3-07). Chỉ đọc."""
+"""API pháp lý của dự án: hiệu lực văn bản viện dẫn (G3-07) và danh mục hồ sơ."""
 
 import logging
 from datetime import date
@@ -9,10 +9,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth.deps import require_role
+from app.auth.deps import get_current_user, require_role
+from app.auth.models import User
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
-from app.drawing import pipeline
+from app.drawing import dossier, pipeline
 from app.drawing.index import DrawingRevision
 from app.drawing.legal import READERS, LegalCheck, TextItem, check_legal
 from app.drawing.rules import load_rules, rules_path
@@ -73,3 +74,41 @@ def get_legal(
         return project_legal(db, settings, id, at or date.today())
     except FileNotFoundError as exc:
         raise HTTPException(404, "Không tìm thấy bản vẽ của dự án.") from exc
+
+
+def project_dossier(settings: Settings, key: str, at: date) -> dossier.Dossier:
+    """FileNotFoundError khi không có dự án."""
+    store = pipeline.LocalStorage(settings.data_dir / "drawing")
+    pipeline.project_for(store, key)
+    return dossier.build(dossier.load(store, key), at)
+
+
+@router.get("/projects/{id}/legal-dossier", dependencies=[Depends(require_role("viewer"))])
+def get_dossier(
+    id: str, settings: Annotated[Settings, Depends(get_settings)], at: date | None = None
+) -> dossier.Dossier:
+    try:
+        return project_dossier(settings, id, at or date.today())
+    except FileNotFoundError as exc:
+        raise HTTPException(404, "Không tìm thấy dự án.") from exc
+
+
+@router.put("/projects/{id}/legal-dossier", dependencies=[Depends(require_role("contributor"))])
+def put_dossier(
+    id: str,
+    body: dossier.DossierInput,
+    settings: Annotated[Settings, Depends(get_settings)],
+    user: Annotated[User, Depends(get_current_user)],
+    at: date | None = None,
+) -> dossier.Dossier:
+    store = pipeline.LocalStorage(settings.data_dir / "drawing")
+    try:
+        pipeline.project_for(store, id)
+        saved = dossier.save(store, id, body, user.username)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, "Không tìm thấy dự án.") from exc
+    except dossier.DossierConflict as exc:
+        raise HTTPException(409, "Người khác vừa sửa danh mục này. Tải lại rồi đánh dấu tiếp.") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return dossier.build(saved, at or date.today())
