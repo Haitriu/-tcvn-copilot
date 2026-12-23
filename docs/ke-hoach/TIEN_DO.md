@@ -29,6 +29,7 @@
 - **Giao cắt** với đường OSM chỉ đo tại tim đường, chưa có bề rộng mặt đường. Kết quả có kèm lời báo này.
 - **DEM Copernicus 30 m là DSM**, không dùng được cho cao độ thiết kế hay khối lượng. **OSM không phải số liệu khảo sát.**
 - **Kho văn bản** chỉ có ba tệp có lớp chữ. Các bản quét (Luật Xây dựng 135/2025/QH15, bản hợp nhất 146/2026, QCVN 07:2023/BXD) chưa OCR nên chưa tra được nội dung. Tìm kiếm so theo từ, không hiểu nghĩa: `hit@5` 0,65 và MRR 0,50 trên 20 câu. Số đo này do Duet tự soạn câu hỏi, chưa có người duyệt.
+- **Kho kiến thức kỹ thuật** (`/knowledge`, CCR-003 phần A và B) nhận bảng số CSV, XLSX và tách khỏi kho pháp lý. Chưa có dữ liệu thật, chưa có giao diện, chưa dùng trong hỏi đáp.
 - **Trị số dẫn QCVN 117** trong 9 luật (H-RMIN, H-SPIRAL, H-SE, V-GMAX, V-RCREST, V-RSAG, X-LANE, X-COUNT, X-SHOULDER) khớp bản chính thức khi Duet dò lại ngày 23/12. Đây chưa phải chuyên gia duyệt, `verified_by` vẫn để trống. Bốn luật dẫn TCVN 5729:2012 (H-TANGENT, V-GLEN, X-MEDIAN, G-CUTFILL) chưa dò được vì chưa có bản chính thức.
 - Mọi PR vào `main` chỉ có CI kiểm tra, chưa có người thứ hai xem lại, vì Dot và Duet dùng chung một tài khoản.
 
