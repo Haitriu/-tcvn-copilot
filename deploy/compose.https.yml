@@ -1,0 +1,18 @@
+# Mở ra Internet: Caddy tự xin và gia hạn chứng chỉ HTTPS cho DOMAIN. Dùng qua trien-khai.sh.
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [web]
+    environment:
+      DOMAIN: ${DOMAIN:?đặt DOMAIN trong .env}
+    command: ["sh", "-c", "exec caddy reverse-proxy --from \"$$DOMAIN\" --to web:80"]
+    ports: ["80:80", "443:443"]
+    volumes: [caddydata:/data]
+
+  web:
+    ports: !reset []  # chỉ Caddy gọi được vào nginx
+    volumes: ["./deploy/realip.conf:/etc/nginx/conf.d/00-realip.conf:ro"]
+
+volumes:
+  caddydata:

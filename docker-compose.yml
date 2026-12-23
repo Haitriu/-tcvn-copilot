@@ -26,6 +26,11 @@ services:
       EMBEDDER: ${EMBEDDER:-fake}
       RULES_PATH: ${RULES_PATH:-/app/data/samples/rules_sample.yaml}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPEN_SIGNUP: ${OPEN_SIGNUP:-0}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      AI_USER_MONTHLY_USD: ${AI_USER_MONTHLY_USD:-0.5}
+      AI_TOTAL_MONTHLY_USD: ${AI_TOTAL_MONTHLY_USD:-20}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-200}
     volumes: [appdata:/app/data]
 
   worker:

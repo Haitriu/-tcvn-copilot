@@ -154,14 +154,14 @@ def test_codex_model_list(bin_dir: Path) -> None:
     assert personal.models("chatgpt") == []
 
 
-def test_choice_is_only_for_its_owner_and_only_on_a_personal_machine(tmp_path: Path) -> None:
+def test_choice_is_only_for_its_owner_and_only_on_a_personal_machine(tmp_path: Path, db: Session) -> None:
     local = Settings(_env_file=None, data_dir=tmp_path, llm_provider="fake", personal_ai=True)
     assert load_choice(local) is None
     save_choice(local, Choice("claude", "opus", 7))
-    assert isinstance(provider_for(local, 7), PersonalProvider)
-    assert isinstance(provider_for(local, 8), FakeLLM) and isinstance(provider_for(local, None), FakeLLM)
+    assert isinstance(provider_for(local, 7, db), PersonalProvider)
+    assert isinstance(provider_for(local, 8, db), FakeLLM) and isinstance(provider_for(local, None, db), FakeLLM)
     server = Settings(_env_file=None, data_dir=tmp_path, llm_provider="fake", personal_ai=False)
-    assert isinstance(provider_for(server, 7), FakeLLM)
+    assert isinstance(provider_for(server, 7, db), FakeLLM)
     (tmp_path / "ai-ca-nhan.json").write_text('{"provider": "claude", "model": "--dangerously-skip-permissions", "user_id": 7}')
     assert load_choice(local) is None
     save_choice(local, None)

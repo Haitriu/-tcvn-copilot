@@ -11,6 +11,7 @@ from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 
 from app.api.limits import MEBIBYTE
+from app.auth.access import Curator, Owner
 from app.auth.deps import require_role
 from app.auth.models import User
 from app.core.config import Settings, get_settings
@@ -50,7 +51,7 @@ async def _store(db: Session, file: UploadFile) -> StoredFile:
 
 # --- Kho văn bản ---------------------------------------------------------------------------------
 @router.post("/corpus/upload", status_code=202, tags=["corpus"])
-async def upload_document(user: Contributor, db: Db, file: Annotated[UploadFile, File()], source: Annotated[str, Form(min_length=3)],
+async def upload_document(user: Curator, db: Db, file: Annotated[UploadFile, File()], source: Annotated[str, Form(min_length=3)],
                           license: Annotated[str | None, Form()] = None, confidential: Annotated[bool, Form()] = False,
                           doc_type: Annotated[str | None, Form()] = None, doc_number: Annotated[str | None, Form()] = None) -> dict:
     stored = await _store(db, file)
@@ -88,7 +89,7 @@ def document_chunks(doc_id: int, _: Viewer, db: Db) -> list[dict]:
 # --- Hiệu lực văn bản ----------------------------------------------------------------------------
 @router.post("/validity/import", tags=["validity"])
 def import_validity(
-    user: Contributor, db: Db, settings: Cfg, docs: Annotated[UploadFile | None, File()] = None,
+    user: Curator, db: Db, settings: Cfg, docs: Annotated[UploadFile | None, File()] = None,
     relations: Annotated[UploadFile | None, File()] = None,
 ) -> dict[str, Any]:
     out: dict[str, Any] = {}
@@ -122,7 +123,7 @@ def list_legal_docs(_: Viewer, db: Db) -> list[dict]:
 
 # --- Chỉ mục và đánh giá -------------------------------------------------------------------------
 @router.post("/index/reindex", status_code=202, tags=["index"])
-def reindex(user: Contributor, db: Db) -> dict[str, int | bool]:
+def reindex(user: Curator, db: Db) -> dict[str, int | bool]:
     job, deduplicated = queue.enqueue_reindex(db, user.id)
     result: dict[str, int | bool] = {"job_id": job.id}
     if deduplicated:
@@ -144,7 +145,7 @@ def index_versions(_: Viewer, db: Db) -> list[dict]:
 
 
 @router.post("/index/{version_id}/evaluate", status_code=202, tags=["index"])
-async def evaluate_index(version_id: int, user: Contributor, db: Db, golden: Annotated[UploadFile, File()],
+async def evaluate_index(version_id: int, user: Curator, db: Db, golden: Annotated[UploadFile, File()],
                          k: Annotated[int, Form(ge=1, le=20)] = 5) -> dict:
     if db.get(IndexVersion, version_id) is None:
         raise HTTPException(404, "Không tìm thấy phiên bản chỉ mục")
@@ -165,10 +166,13 @@ def promote(version_id: int, user: Admin, db: Db) -> dict:
 
 
 @router.get("/jobs", tags=["jobs"])
-def list_jobs(user: Viewer, db: Db, limit: Annotated[int, Query(ge=1, le=200)] = 50) -> list[dict]:
+def list_jobs(user: Viewer, owner: Owner, db: Db, limit: Annotated[int, Query(ge=1, le=200)] = 50) -> list[dict]:
+    query = select(Job).order_by(Job.id.desc()).limit(limit)
+    if owner is not None:
+        query = query.where(Job.created_by == owner)
     return [{"id": j.id, "kind": j.kind, "status": j.status, "attempts": j.attempts,
              "error": visible_job_error(j.error, admin=user.role == "admin"),
-             "result": j.result, "created_at": j.created_at} for j in db.scalars(select(Job).order_by(Job.id.desc()).limit(limit))]
+             "result": j.result, "created_at": j.created_at} for j in db.scalars(query)]
 
 
 # --- Hỏi đáp -------------------------------------------------------------------------------------
@@ -201,14 +205,17 @@ async def create_review(user: Contributor, db: Db, file: Annotated[UploadFile, F
 
 
 @router.get("/reviews", tags=["review"])
-def list_reviews(_: Viewer, db: Db) -> list[dict]:
+def list_reviews(_: Viewer, owner: Owner, db: Db) -> list[dict]:
+    query = select(ReviewRun).order_by(ReviewRun.id.desc()).limit(100)
+    if owner is not None:
+        query = query.where(ReviewRun.created_by == owner)
     return [{"id": r.id, "document_id": r.source_document_id, "at_date": r.at_date, "created_at": r.created_at, "summary": r.summary}
-            for r in db.scalars(select(ReviewRun).order_by(ReviewRun.id.desc()).limit(100))]
+            for r in db.scalars(query)]
 
 
-def _run_findings(db: Session, run_id: int) -> tuple[ReviewRun, list[Finding]]:
+def _run_findings(db: Session, run_id: int, owner: int | None) -> tuple[ReviewRun, list[Finding]]:
     run = db.get(ReviewRun, run_id)
-    if run is None:
+    if run is None or (owner is not None and run.created_by != owner):
         raise HTTPException(404, "Không tìm thấy phiên rà soát")
     order = {"error": 0, "warning": 1, "info": 2}
     found = sorted(db.scalars(select(Finding).where(Finding.run_id == run_id)), key=lambda f: (order[f.severity], f.id))
@@ -216,8 +223,8 @@ def _run_findings(db: Session, run_id: int) -> tuple[ReviewRun, list[Finding]]:
 
 
 @router.get("/reviews/{run_id}", tags=["review"])
-def get_review(run_id: int, _: Viewer, db: Db) -> dict:
-    run, found = _run_findings(db, run_id)
+def get_review(run_id: int, _: Viewer, owner: Owner, db: Db) -> dict:
+    run, found = _run_findings(db, run_id, owner)
     return {"id": run.id, "at_date": run.at_date, "summary": run.summary,
             "findings": [{"id": f.id, "severity": f.severity, "category": f.category, "message": f.message,
                           "evidence": f.evidence, "clause": f.clause, "location": f.location, "feedback": f.feedback}
@@ -225,8 +232,9 @@ def get_review(run_id: int, _: Viewer, db: Db) -> dict:
 
 
 @router.get("/reviews/{run_id}/export", tags=["review"])
-def export_review(run_id: int, _: Viewer, db: Db, fmt: Annotated[str, Query(pattern="^(docx|xlsx)$")] = "docx") -> Response:
-    run, found = _run_findings(db, run_id)
+def export_review(run_id: int, _: Viewer, owner: Owner, db: Db,
+                  fmt: Annotated[str, Query(pattern="^(docx|xlsx)$")] = "docx") -> Response:
+    run, found = _run_findings(db, run_id, owner)
     if fmt == "docx":
         body, kind = export.to_docx(run, found), "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     else:
@@ -245,13 +253,14 @@ class FeedbackIn(BaseModel):
 
 
 @router.post("/feedback", status_code=201, tags=["feedback"])
-def add_feedback(data: FeedbackIn, user: Viewer, db: Db) -> dict:
+def add_feedback(data: FeedbackIn, user: Viewer, owner: Owner, db: Db) -> dict:
     if data.kind == "retrieval" and (data.chunk_id is None or not data.query):
         raise HTTPException(422, "Phản hồi truy xuất cần query và chunk_id")
     if data.kind == "finding":
         finding = db.get(Finding, data.finding_id or 0)
         if finding is None:
             raise HTTPException(404, "Không tìm thấy finding")
+        _run_findings(db, finding.run_id, owner)
         finding.feedback = "accepted" if data.label == "positive" else "rejected"
     row = Feedback(user_id=user.id, **data.model_dump())
     db.add(row)

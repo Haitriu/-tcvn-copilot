@@ -1,6 +1,7 @@
 """Lớp trừu tượng LLM. Mọi nơi gọi LLM đi qua `LLMProvider` để thay được (Claude / local / Fake)."""
 
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -15,6 +16,7 @@ class LLMResult:
     input_tokens: int = 0
     output_tokens: int = 0
     cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
 
 
 class LLMError(RuntimeError):
@@ -62,8 +64,14 @@ def extract_json(text: str) -> Any:
     return value
 
 
+def has_model(settings: Settings) -> bool:
+    """Chọn Claude nhưng chưa điền khoá thì coi như chưa nối mô hình, để các phần còn lại vẫn chạy."""
+    return settings.llm_provider != "fake" and (
+        settings.llm_provider != "claude" or bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")))
+
+
 def get_provider(settings: Settings) -> LLMProvider:
-    if settings.llm_provider == "fake":
+    if not has_model(settings):
         return FakeLLM()
     if settings.llm_provider == "claude":
         from app.llm.claude import ClaudeProvider

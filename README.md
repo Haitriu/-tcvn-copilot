@@ -104,6 +104,8 @@ DB: SQLite (dev) / Postgres (prod).  File: data/uploads/<sha256>.  Chỉ mục: 
 | Hiệu lực | `POST /validity/import` (contributor), `GET /validity/resolve`, `GET /validity/docs` | viewer đọc |
 | Chỉ mục | `POST /index/reindex`, `POST /index/{id}/evaluate` (contributor), `GET /index/versions`, `POST /index/{id}/promote` | **promote: admin** |
 | Hỏi đáp | `POST /qa/ask` | viewer |
+| Tự đăng ký | `GET /auth/options`, `POST /auth/signup`, `POST /auth/google` | công khai |
+| Trạng thái AI | `GET /ai/status` | viewer |
 | Gói AI cá nhân | `GET/PUT /ai/personal`, `POST /ai/personal/test` | admin |
 | Rà soát | `POST /reviews` (contributor), `GET /reviews`, `GET /reviews/{id}`, `GET /reviews/{id}/export?fmt=docx\|xlsx` | viewer đọc |
 | Phản hồi | `POST /feedback` | viewer |
@@ -161,6 +163,9 @@ uv run ruff check backend
 | `LLM_PROVIDER` | `fake` | `claude` cần `ANTHROPIC_API_KEY` |
 | `LLM_MODEL_EXTRACT` / `LLM_MODEL_JUDGE` | `claude-haiku-5-5` / `claude-sonnet-5-5` | model rẻ để trích xuất, model mạnh để phán định |
 | `PERSONAL_AI` | `0` | `1` cho phép quản trị viên dùng gói Claude/ChatGPT đã đăng nhập trên chính máy này; bị từ chối khi `ENV=prod` |
+| `OPEN_SIGNUP` | `0` | `1` cho người ngoài tự đăng ký. Khi đó mỗi người chỉ thấy dự án và hồ sơ của mình, kho văn bản chỉ quản trị viên sửa |
+| `GOOGLE_CLIENT_ID` | — | có thì trang đăng nhập hiện nút Google (chỉ khi `OPEN_SIGNUP=1`) |
+| `AI_USER_MONTHLY_USD` / `AI_TOTAL_MONTHLY_USD` | `0.5` / `20` | hạn mức tiền AI ước tính mỗi tháng cho một người và cho cả hệ thống, khi `OPEN_SIGNUP=1` |
 | `EMBEDDER` | `fake` | `bge-m3` (≈2,3 GB, cần `sentence-transformers`) |
 | `RULES_PATH` | — | tệp luật YAML |
 | `MAX_UPLOAD_MB` | 200 | trần upload |
@@ -191,7 +196,9 @@ Thử nhanh bằng `samples/drawing/tuyen_mau.xml` (8 lỗi gài sẵn) hoặc `
 **Kết quả chỉ để kiểm tra sơ bộ.** Ngưỡng trong `rules/cao_toc_v1.yaml` **chưa xác minh** (`verified_by: null`), chưa có bộ luật cho đường đô thị và cầu. Cái gì làm được và chưa được: [`docs/ke-hoach/TIEN_DO.md`](docs/ke-hoach/TIEN_DO.md). Bài kiểm trên trình duyệt: [`docs/drawing/e2e/README.md`](docs/drawing/e2e/README.md).
 
 ### Triển khai VPS
-`cp deploy/.env.example .env`, điền giá trị, rồi `docker compose up -d --build` (dịch vụ: `db` postgres, `api`, `worker`, `web` nginx). Tạo admin đầu tiên:
+`bash trien-khai.sh` trên máy chủ đã cài Docker: hỏi tên miền và khoá, tự xin chứng chỉ HTTPS, mở đăng ký cho người ngoài. Hướng dẫn: [`TRIEN_KHAI.md`](TRIEN_KHAI.md).
+
+Muốn tự đặt sau một lớp TLS khác: `cp deploy/.env.example .env`, điền giá trị, rồi `docker compose up -d --build` (dịch vụ: `db` postgres, `api`, `worker`, `web` nginx). Tạo admin đầu tiên:
 `docker compose exec -e ADMIN_PASSWORD=... api python -m app.auth.create_admin --username admin`.
 
 CI dựng ảnh Docker thật và chạy thử cả cụm ở mỗi PR. **Chưa triển khai lên VPS thật lần nào.**

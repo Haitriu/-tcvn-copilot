@@ -11,10 +11,12 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.limits import RequestBodyLimitMiddleware
 from app.api.routes import router as api_router
+from app.auth.access import Owner, own_project
 from app.auth.admin import router as admin_router
 from app.auth.deps import require_role
 from app.auth.models import User
 from app.auth.router import router as auth_router
+from app.auth.signup import router as signup_router
 from app.core.config import Settings, get_settings
 from app.core.db import engine, get_db, init_db, make_engine
 from app.drawing.legal_router import router as legal_router
@@ -49,9 +51,10 @@ def get_job(
     id: int,
     db: Annotated[Session, Depends(get_db)],
     _user: Annotated[User, Depends(require_role("viewer"))],
+    owner: Owner,
 ) -> JobStatus:
     job = db.get(Job, id)
-    if job is None:
+    if job is None or (owner is not None and job.created_by != owner):
         raise HTTPException(status_code=404, detail="Không tìm thấy job")
     return JobStatus.model_validate(job)
 
@@ -90,16 +93,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"status": "ok"}
 
     application.include_router(auth_router)
+    application.include_router(signup_router)
     application.include_router(admin_router)
     application.include_router(jobs_router)
     application.include_router(api_router)
-    application.include_router(drawing_router)
-    application.include_router(variants_router)
-    application.include_router(legal_router)
-    application.include_router(report_html_router)
-    application.include_router(placement_router)
+    for project_router in (drawing_router, variants_router, legal_router, report_html_router, placement_router, pdf_plan_router):
+        application.include_router(project_router, dependencies=[Depends(own_project)])
     application.include_router(traffic_router)
-    application.include_router(pdf_plan_router)
     application.include_router(knowledge_router)
     application.include_router(ai_router)
     return application

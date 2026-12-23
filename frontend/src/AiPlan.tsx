@@ -3,14 +3,17 @@ import { get, postJson, request } from "./api";
 import { Badge } from "./pages";
 
 type Provider = { id: "claude" | "chatgpt"; name: string; installed: boolean; ready: boolean; detail: string; login_command: string; install_url: string; models: { id: string; name: string }[] };
+type Server = { source: string | null; message: string | null; used_percent: number | null; spent_usd?: number; limit_usd?: number };
 type State = { enabled: boolean; message: string | null; active: { provider: string; model: string; mine: boolean } | null; providers: Provider[] };
 const fail = (e: unknown) => (e as Error).message;
 
 export function AiPlan() {
   const [state, setState] = useState<State | null>(null); const [models, setModels] = useState<Record<string, string>>({});
+  const [server, setServer] = useState<Server | null>(null);
   const [busy, setBusy] = useState(""); const [ok, setOk] = useState(""); const [err, setErr] = useState("");
   const load = useCallback(async () => {
     const next = await get<State>("/ai/personal"); setState(next);
+    if (!next.enabled) setServer(await get<Server>("/ai/status"));
     if (next.active?.mine) setModels((m) => ({ ...m, [next.active!.provider]: next.active!.model }));
   }, []);
   const run = useCallback(async (name: string, work: () => Promise<string>) => {
@@ -29,10 +32,14 @@ export function AiPlan() {
   });
 
   return (<div className="card" data-testid="ai-plan">
-    <h2>Dùng gói AI cá nhân làm mô hình chính</h2>
+    <h2>{state && !state.enabled ? "AI của hệ thống" : "Dùng gói AI cá nhân làm mô hình chính"}</h2>
     {ok && <div className="msg good" data-testid="ai-ok">{ok}</div>}{err && <div className="msg bad" data-testid="ai-error">{err}</div>}
     {!state && busy && <p className="muted">Đang kiểm tra các gói trên máy…</p>}
-    {state && !state.enabled && <p className="msg warning">{state.message}</p>}
+    {state && !state.enabled && server && (server.source === "system" ? <>
+      <p>Mọi người dùng đăng nhập là có AI ngay, chạy bằng API key của hệ thống.</p>
+      {server.message && <p className="msg warning">{server.message}</p>}
+      {server.limit_usd !== undefined && <p>Ước tính đã dùng <b>{server.spent_usd} USD</b> trên trần {server.limit_usd} USD của tháng này ({server.used_percent}%).</p>}
+    </> : <p className="msg warning">AI chưa được bật. Đặt ANTHROPIC_API_KEY và LLM_PROVIDER=claude trên máy chủ rồi khởi động lại.</p>)}
     {state?.enabled && <>
       <p>Hỏi đáp và Rà soát hồ sơ sẽ dùng model và hạn mức của gói bạn chọn. Câu hỏi, điều khoản liên quan và nội dung hồ sơ được gửi tới Anthropic hoặc OpenAI, trừ hồ sơ bạn đánh dấu mật.</p>
       {state.active && !state.active.mine && <p className="msg warning">Một quản trị viên khác đang dùng gói của họ. Chọn gói ở đây sẽ thay lựa chọn đó.</p>}

@@ -37,7 +37,7 @@ def ask(db: Session, settings: Settings, question: str, at_date: date | None = N
     hits = retriever.search(question, k=k, at_date=at_date)
     chunks = {c.id: c for c in db.query(Chunk).filter(Chunk.id.in_([h.chunk_id for h in hits]))}
     passages = [Passage(h.chunk_id, chunks[h.chunk_id].text, chunks[h.chunk_id].label) for h in hits]
-    llm = provider_for(settings, user_id)
+    llm = provider_for(settings, user_id, db)
     no_model = isinstance(llm, FakeLLM)
     try:
         answer = answer_question(llm, question, passages, model=settings.llm_model_judge)

@@ -13,10 +13,12 @@ from app.core.config import Settings, get_settings
 from app.core.db import get_db
 from app.documents.service import audit
 from app.llm import personal
-from app.llm.base import LLMError
+from app.llm.base import LLMError, has_model
+from app.llm.usage import limit_message, spent
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 Admin = Annotated[User, Depends(require_role("admin"))]
+Db = Annotated[Session, Depends(get_db)]
 Cfg = Annotated[Settings, Depends(get_settings)]
 OFF = "Chỉ dùng được gói AI cá nhân khi hệ thống chạy trên máy của bạn (bash bat-drawing.sh)."
 
@@ -41,8 +43,24 @@ def personal_ai(user: Admin, settings: Cfg) -> dict:
             "active": {"provider": choice.provider, "model": choice.model, "mine": choice.user_id == user.id} if choice else None}
 
 
+@router.get("/status")
+def ai_status(user: Annotated[User, Depends(require_role("viewer"))], settings: Cfg, db: Db) -> dict:
+    """Người dùng có AI chưa và còn bao nhiêu hạn mức. Số tiền chỉ quản trị viên thấy."""
+    choice = personal.load_choice(settings)
+    if choice is not None and choice.user_id == user.id:
+        return {"source": "plan", "message": None, "used_percent": None}
+    if not has_model(settings):
+        return {"source": None, "message": None, "used_percent": None}
+    if not settings.open_signup:
+        return {"source": "system", "message": None, "used_percent": None}
+    admin = user.role == "admin"
+    used, limit = (spent(db), settings.ai_total_monthly_usd) if admin else (spent(db, user.id), settings.ai_user_monthly_usd)
+    out = {"source": "system", "message": limit_message(db, settings, user.id), "used_percent": min(100, round(100 * used / limit))}
+    return out | ({"spent_usd": round(used, 2), "limit_usd": limit} if admin else {})
+
+
 @router.put("/personal")
-def choose(data: ChoiceIn, user: Admin, settings: Cfg, db: Annotated[Session, Depends(get_db)]) -> dict:
+def choose(data: ChoiceIn, user: Admin, settings: Cfg, db: Db) -> dict:
     if not settings.personal_ai:
         raise HTTPException(409, OFF)
     choice = None

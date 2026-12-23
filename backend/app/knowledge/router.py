@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.limits import MEBIBYTE
+from app.auth.access import Curator
 from app.auth.deps import require_role
 from app.auth.models import User
 from app.core.config import Settings, get_settings
@@ -28,7 +29,6 @@ from app.knowledge.service import (
 router = APIRouter(prefix="/knowledge", tags=["knowledge"])
 Db = Annotated[Session, Depends(get_db)]
 Viewer = Annotated[User, Depends(require_role("viewer"))]
-Contributor = Annotated[User, Depends(require_role("contributor"))]
 Text = Annotated[str | None, Form()]
 MIXED = "Kết quả gồm cả số đo và số mô phỏng. Không gộp hai loại vào một thống kê; xem số dòng của từng loại ở by_evidence."
 
@@ -52,7 +52,7 @@ def _sources(db: Session, *where: object) -> list[dict]:
 # Các trường bắt buộc để None ở đây và kiểm trong SourceInput, để báo thiếu bằng tiếng Việt.
 @router.post("/sources", status_code=201)
 def upload_source(
-    user: Contributor, db: Db, settings: Annotated[Settings, Depends(get_settings)],
+    user: Curator, db: Db, settings: Annotated[Settings, Depends(get_settings)],
     file: Annotated[UploadFile | None, File(description="Bắt buộc. Tệp CSV (UTF-8) hoặc XLSX")] = None,
     title: Text = None, license: Text = None, origin: Text = None, evidence: Text = None, url: Text = None,
     doi: Text = None, authors: Text = None, year: Annotated[int | None, Form(ge=1800, le=2100)] = None,
