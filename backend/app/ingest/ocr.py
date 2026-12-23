@@ -11,6 +11,7 @@ from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from functools import cache
 from pathlib import Path
+from typing import Any
 
 SCAN_NOTE = "Chữ đọc tự động từ bản quét, có thể sai dấu hoặc sai số. Hãy đối chiếu bản gốc trước khi dùng."
 DPI = 300
@@ -58,6 +59,20 @@ def keep(lines: list[str]) -> list[str]:
             chapter = _CHAPTER.match(line.strip())
             kept.append(f"{chapter[1]} {chapter[2].translate(_ROMAN)}" if chapter else line)
     return kept
+
+
+def corrected(read: PageReader, misreads: list[dict[str, Any]]) -> PageReader:
+    """Sửa đầu dòng bị đọc sai, theo danh sách người đã đối chiếu với ảnh trang. Chữ khác danh sách thì giữ nguyên."""
+
+    def wrapper(path: Path, pages: list[int]) -> dict[int, list[str]]:
+        result = read(path, pages)
+        for m in misreads:
+            for i, line in enumerate(lines := result.get(m["page"], [])):
+                if line.startswith(m["read"]):
+                    lines[i] = m["printed"] + line.removeprefix(m["read"])
+        return result
+
+    return wrapper
 
 
 def read_pages(path: Path, pages: list[int]) -> dict[int, list[str]]:

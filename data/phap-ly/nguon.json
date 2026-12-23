@@ -30,6 +30,13 @@
     "url": "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/01/luat135-2025.pdf",
     "sha256": "3f4615874b8922eb05a3e955d05084ae0d9bedb399c7f59e76c15eea112f5885",
     "license": "Văn bản nhà nước công bố; Luật Sở hữu trí tuệ, Điều 15 khoản 2",
-    "scan": true
+    "scan": true,
+    "misreads": [
+      {"page": 2, "read": "53. Người quyết định", "printed": "5. Người quyết định"},
+      {"page": 11, "read": "9, Gây cản trở", "printed": "9. Gây cản trở"},
+      {"page": 17, "read": "6. Trường hợp dự án đầu tư", "printed": "8. Trường hợp dự án đầu tư"},
+      {"page": 32, "read": "4. Việc khởi công xây dựng công trình nhà ở", "printed": "3. Việc khởi công xây dựng công trình nhà ở"},
+      {"page": 55, "read": "¡. Hợp đồng xây dựng có hiệu lực khi", "printed": "1. Hợp đồng xây dựng có hiệu lực khi"}
+    ]
   }
 ]

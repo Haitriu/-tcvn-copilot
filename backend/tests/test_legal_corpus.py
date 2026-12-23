@@ -181,7 +181,7 @@ def test_changed_file_or_foreign_host_is_refused(db: Session, shop) -> None:
 
 
 SCAN_LINES = ["^ˆ <*", "Chương TV", "Điều 20. Yêu cầu đối với thiết kế xây dựng",
-              "1. Tuân thủ quy chuẩn xây dựng, tiêu chuẩn áp dụng và yêu cầu về công năng sử dụng."]
+              "7. Tuân thủ quy chuẩn xây dựng, tiêu chuẩn áp dụng và yêu cầu về công năng sử dụng."]
 
 
 def _scan(path: Path, pages: int = 1) -> bytes:
@@ -200,6 +200,13 @@ def _scan(path: Path, pages: int = 1) -> bytes:
 def test_noise_dropped_and_chapter_numerals_repaired() -> None:
     assert ocr.keep(["^ˆ <*", "", "—", "13", "a", "Chương TV", "Chương Ï", "Chương VH", "Chương trình"]) == [
         "13", "Chương IV", "Chương I", "Chương VII", "Chương trình"]
+
+
+def test_only_listed_misreads_are_corrected() -> None:
+    fixes = [{"page": 2, "read": "53. Người", "printed": "5. Người"}, {"page": 9, "read": "a", "printed": "b"}]
+    pages = {1: ["53. Người"], 2: ["53. Người quyết định", "53. Dự án", "khoản 53. Người"]}
+    assert ocr.corrected(lambda *_: pages, fixes)(Path("x"), [1, 2]) == {
+        1: ["53. Người"], 2: ["5. Người quyết định", "53. Dự án", "khoản 53. Người"]}
 
 
 def test_only_full_scans_are_read(tmp_path: Path) -> None:
@@ -222,7 +229,8 @@ def test_scanned_law_waits_for_ocr_then_warns(db: Session, shop, tmp_path: Path,
     folder, user, client, calls, body = shop
     body[0] = _scan(tmp_path / "quet.pdf")
     item = json.loads((folder / "nguon.json").read_text())[0] | {
-        "doc_number": "135/2025/QH15", "sha256": hashlib.sha256(body[0]).hexdigest(), "scan": True}
+        "doc_number": "135/2025/QH15", "sha256": hashlib.sha256(body[0]).hexdigest(), "scan": True,
+        "misreads": [{"page": 1, "read": "7. Tuân thủ", "printed": "1. Tuân thủ"}]}
     (folder / "nguon.json").write_text(json.dumps([item]))
     monkeypatch.setattr(ocr, "available", lambda: False)
     assert official.load(db, client, user, folder) == [] and calls == []
