@@ -14,6 +14,7 @@ import type { ClearanceFinding, Obstacle } from "./ClearancePanel";
 import { DemoSiteControls, DemoSiteLayers, demoLayerBounds, type SiteLayerState } from "./SiteLayers";
 import { CadSheet, gridPoint, limits, spansOf } from "./CadSheet";
 import { metres, profileAt } from "./ProfileChart";
+import { SectionTools, angle, horizontal, type Mark, type Side } from "./SectionTools";
 import { frameBridge } from "./bridgeFrame";
 import { faces, Orbit, type Command } from "./Orbit";
 import "./workspace.css";
@@ -253,11 +254,18 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
   const cad = mode === "2D CAD";
   const [start,end] = limits(drawing);
   const [station,setStation] = useState((start+end)/2);
-  const [cuts,setCuts] = useState<number[]>([]);
+  const [cuts,setCuts] = useState<Mark[]>([]);
+  const [side,setSide] = useState<Side>("forward");
+  const [sheet,setSheet] = useState("Bình đồ");
+  function chooseCut(mark:Mark) {
+    setSide(mark.side);
+    moveStation(mark.station);
+  }
   useEffect(()=>{
     const spans = spansOf(bridge);
     const a = spans[0]?.from ?? start, b = spans[spans.length-1]?.to ?? end;
-    setCuts([a+(b-a)*.25,a+(b-a)*.75].map(s=>Math.max(start,Math.min(end,s))));
+    setCuts([a+(b-a)*.25,a+(b-a)*.75].map(s=>({station:Math.max(start,Math.min(end,s)),side:"forward"})));
+    setSide("forward");
     setStation(Math.max(start,Math.min(end,(a+b)/2)));
   },[drawing,bridge,start,end]);
   useEffect(()=>{ if (picker && available) setMode(m=>m==="2D CAD"?"2D trực quan":m); },[picker,available]);
@@ -315,7 +323,7 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
   const [mapWarning, setMapWarning] = useState("");
   const [modelWarning, setModelWarning] = useState("");
   const [modelReady, setModelReady] = useState(false);
-  const [corridor, setCorridor] = useState<{ url: string; matrix: Matrix4 }>();
+  const [corridor, setCorridor] = useState<{ url: string; matrix: Matrix4; height: number }>();
   const points = useMemo(() => drawing.centerline.coordinates.map(position), [drawing]);
   const comparePoints = useMemo(() => compare && (is3D ? compare.map(position) : flat(compare, 30)), [compare, is3D]);
   const segments = useMemo(() => violations.map(v => ({ v, line: v.geometry.coordinates.map(position) })), [violations]);
@@ -339,7 +347,7 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
     void fetchCorridor(id, controller.signal).then(({ lon, lat, height, blob, convergence }) => {
       if (controller.signal.aborted) return;
       url = URL.createObjectURL(blob);
-      setCorridor({ url, matrix: gridFrame(lon, lat, height, convergence) });
+      setCorridor({ url, height, matrix: gridFrame(lon, lat, height, convergence) });
     }).catch(() => {
       if (!controller.signal.aborted) setModelWarning("Không tải được mô hình thân đường.");
     });
@@ -351,7 +359,11 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
 
   const origin = gridPoint(model.alignment.horizontal, start);
   const section = gridPoint(model.alignment.horizontal, station);
-  const canClip = !!(origin && section && (bridge?.declaration || !bridge));
+  const profile = model.alignment.vertical;
+  const level = profile.length>1 && station>=profile[0].sta && station<=profile[profile.length-1].sta
+    ? profileAt(profile,station).elev : undefined;
+  const canClip = !!(origin && section && (bridge?.declaration || !bridge)) &&
+    (!horizontal(side) || (Number.isFinite(level) && corridor!==undefined));
   const cut = technical && clipping && canClip;
   const focused = focusKind === "bridge" && bridge;
   const frame = useMemo(()=>frameBridge(drawing,bridge,spanIndex),[drawing,bridge,spanIndex]);
@@ -387,8 +399,8 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
       {["2D CAD", "2D trực quan", "3D kỹ thuật", "3D phối cảnh"].map(label =>
         <button key={label} disabled={!available && label!=="2D CAD"} aria-pressed={mode === label} onClick={()=>setMode(label)}>{label}</button>)}
     </nav>
-    {cad && <CadSheet drawing={drawing} bridge={bridge} cuts={cuts} station={station}
-      violations={violations} selected={selection.id} onSelect={onSelect} onStation={moveStation} onPick={choose} onSpan={i=>focusBridge(i)}/>}
+    {cad && <CadSheet drawing={drawing} bridge={bridge} cuts={cuts} station={station} side={side} onCut={chooseCut} view={sheet} setView={setSheet}
+      violations={violations} selected={selection.id} onSelect={onSelect} onPick={choose} onSpan={i=>focusBridge(i)}/>}
     <div className="drawing-map" hidden={cad}>
     {available && <>
     <Viewer full requestRenderMode maximumRenderTimeChange={Infinity} baseLayer={false} terrainProvider={ellipsoid} sceneMode={SceneMode.SCENE2D}
@@ -403,7 +415,8 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
         heading={focused ? besideBridge(focused.line) : undefined}/>
       {!is3D && !cad && <PlanCamera points={target} selection={selection} />}
       <RefreshModels wire={wire} layers={layers}/>
-      <CutPreview models={[deck,road]} from={origin} at={cut ? section : undefined}/>
+      <CutPreview models={[deck,road]} from={origin} at={cut ? section : undefined} side={side}
+        level={level} deckZ={bridge?.height} roadZ={corridor?.height}/>
       <PickPlacement picker={picker}/>
       <Boundary area={area}/>
       <Obstacles items={obstacles} />
@@ -482,17 +495,8 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
         if(next.buildings&&!siteLayers.buildings)set3D(true);
       }} />
     </div>}
-    {(cad || technical) && end>start && <div className="vis-tools">
-      <label className="vis-station">Lý trình
-        <input aria-label="Lý trình xem mặt cắt" type="range" min={start} max={end} step="any" value={station}
-          onChange={e=>moveStation(Number(e.target.value))}/>
-        <output>{metres(station,2)} m</output>
-      </label>
-      {cuts.map((s,i)=><span key={i}>
-        <button aria-pressed={s===station} onClick={()=>moveStation(s)}>{i?"B–B":"A–A"}</button>
-        <button aria-label={i?"Đặt B–B":"Đặt A–A"} title="Đặt tại lý trình này" onClick={()=>setCuts(cuts.map((v,j)=>i===j?station:v))}>↧</button>
-      </span>)}
-    </div>}
+    {(cad || technical) && end>start && <SectionTools id={id} drawing={drawing} bridge={bridge} start={start} end={end}
+      current={{station,side}} marks={cuts} onMarks={setCuts} onChange={chooseCut}/>}
     <div className="vis-inspector" data-station={station}>
       {(technical || cad) && model.alignment.vertical.length>1 && station>=model.alignment.vertical[0].sta &&
         station<=model.alignment.vertical[model.alignment.vertical.length-1].sta &&
@@ -507,7 +511,7 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
     <div className="drawing-map-status" role="status">
       {!available && <span className="msg warning" role="alert">Không khởi tạo được WebGL. Vẫn xem được bản vẽ CAD 2D.</span>}
       {cut && <span className="msg warning">Cắt xem trước trên lưới 3D, chưa có biên cắt để đo.</span>}
-      {technical && !canClip && <span className="msg warning">Chưa đủ tọa độ lưới hoặc khai báo cầu để cắt tại đây.</span>}
+      {technical && !canClip && <span className="msg warning">Thiếu đoạn thẳng có tọa độ, cao độ hoặc khai báo cầu khớp để cắt tại đây.</span>}
       {compare && <span className="msg info">Nét cam: tim tuyến của phương án. Nét xanh: bản đang xem.</span>}
       {picker && <span className="msg info">Đang chọn điểm đặt trên bản đồ.</span>}
       {is3D && bridge && bridgeMessage && <span className="msg info">{bridgeMessage}</span>}
@@ -523,20 +527,25 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
 
 // Hai GLB cùng gốc tuyến và trục lưới. Chỉ tác động hiển thị, không sinh mặt cắt tính toán.
 type GridPoint = ReturnType<typeof gridPoint>;
-function CutPreview({ models: [deck,road], from, at }: {
+function CutPreview({ models: [deck,road], from, at, side, level, deckZ, roadZ }: {
+  side: Side; level?: number; deckZ?: number; roadZ?: number;
   models: (GlbModel | undefined)[]; from: GridPoint; at: GridPoint;
 }) {
   const { viewer } = useCesium();
   useEffect(()=>{
     if (!viewer) return;
-    for (const item of [deck,road]) {
+    for (const [item,z0] of [[deck,deckZ],[road,roadZ]] as const) {
       if (!item || item.isDestroyed()) continue;
-      if (!at || !from) {
+      if (!at || !from || (horizontal(side) && (level===undefined || z0===undefined))) {
         if (item.clippingPlanes) item.clippingPlanes.enabled=false;
         continue;
       }
-      const normal=new Cartesian3(Math.sin(at.b),Math.cos(at.b),0);
-      const distance= -((at.x-from.x)*normal.x+(at.y-from.y)*normal.y);
+      // Pháp tuyến chỉ về nửa được giữ. Tính cao độ theo gốc riêng của từng GLB.
+      const heading=at.b+angle(side);
+      const normal=horizontal(side) ? new Cartesian3(0,0,side==="up"?1:-1)
+        : new Cartesian3(Math.sin(heading),Math.cos(heading),0);
+      const distance=horizontal(side) ? (z0!-level!)*normal.z
+        : -((at.x-from.x)*normal.x+(at.y-from.y)*normal.y);
       if (!item.clippingPlanes) {
         item.clippingPlanes = new ClippingPlaneCollection({
           planes: [new ClippingPlane(normal,distance)], edgeWidth: 1.5, edgeColor: Color.ORANGE,
@@ -549,7 +558,7 @@ function CutPreview({ models: [deck,road], from, at }: {
       }
     }
     viewer.scene.requestRender();
-  },[viewer,deck,road,at?.x,at?.y,at?.b,from?.x,from?.y]);
+  },[viewer,deck,road,side,level,deckZ,roadZ,at?.x,at?.y,at?.b,from?.x,from?.y]);
   return null;
 }
 

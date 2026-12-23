@@ -130,3 +130,34 @@ body:has(.vis[data-expanded=true]) { overflow: hidden; }
 .paper .span { stroke-width: 2.1; }
 .paper .hidden-edge { stroke-dasharray: 7 4; }
 .section-status { font-size:12px; padding:4px 12px; color:#814718; background:#fff7e8; }
+
+/* VIS-03B. Cùng một bảng điều khiển cho tờ CAD và lưới kỹ thuật. */
+.section-tools { border-block: 1px solid #c3d4df; background:#f7fafc; padding:6px 9px; display:grid; gap:5px; }
+.section-line,.section-marks,.section-marks>span,.section-number { display:flex; align-items:center; gap:6px; min-width:0; }
+.section-line .vis-station { flex:1; gap:8px; color:#30516b; font-weight:600; }
+.section-line .vis-station input { width:60px; min-width:32px; }
+.section-line .section-number { color:#30516b; margin:0; }
+.section-number input { width:90px; min-width:0; border:1px solid #9fb7c8; border-radius:4px; padding:5px; background:white; font:600 13px ui-monospace, monospace; text-align:right; color:#12354a; }
+.vis .section-tools :is(select,button) { font-size:12px; min-height:30px; padding:5px 8px; }
+.vis .section-line select { width:auto; max-width:175px; min-width:0; margin:0; }
+.vis .section-line select:first-of-type { width:110px; }
+.section-marks { flex-wrap:wrap; }
+.section-marks>span { gap:0; }
+.section-marks span button:first-child { border-radius:5px 0 0 5px; }
+.section-marks span button+button { border-radius:0 5px 5px 0; border-left:0; }
+.section-marks small { font-variant-numeric:tabular-nums; font-size:12px; font-weight:400; }
+.section-session { margin-left:auto; }
+.section-notice { color:#174662; font-size:12px; }
+.paper .cut polygon { fill:#045e76; }
+@media(max-width:800px) {
+  .section-tools { padding:5px; gap:4px; }
+  .section-line,.section-marks { display:grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap:4px; }
+  .section-marks>span button:first-child { flex:1; }
+  .section-line .section-number { justify-content:end; }
+  .section-line .vis-station { font-size:12px; }
+  .vis .section-tools :is(select,button) { padding:5px; }
+  .vis .section-line select,.vis .section-line select:first-of-type { width:100%; max-width:none; }
+  .section-session { margin:0; grid-column:1/-1; }
+  .section-session button { flex:1; }
+}
+.paper .cut circle + text { pointer-events:none; }
