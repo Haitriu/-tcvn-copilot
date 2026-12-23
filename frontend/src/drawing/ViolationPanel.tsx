@@ -1,5 +1,6 @@
 import {sourceFor} from "./Library";
 import { useEffect, useRef, useState } from "react";
+import { request } from "../api";
 import { exportReport, type Violation } from "./api";
 
 const levels = { high: "Cao", medium: "Trung bình", low: "Thấp", info: "Thông tin" };
@@ -14,6 +15,30 @@ export function comparison({ measured, required }: Violation): string {
   return `Đo được ${number.format(measured.value)} ${measured.unit} · Yêu cầu ${required.op} ${number.format(required.value)} ${required.unit}`;
 }
 
+interface Explained { reason: string; fixes: string[]; note: string }
+
+/** AI diễn giải một lỗi, chỉ gọi khi người dùng bấm. Đổi lỗi hoặc xử lý lại bản vẽ thì phần này được dựng lại. */
+function Explain({ id, violation, ready }: { id: string; violation: Violation; ready: boolean | undefined }) {
+  const [answer, setAnswer] = useState<Explained>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function ask() {
+    setBusy(true); setError("");
+    try { setAnswer(await request<Explained>(`/drawing/projects/${encodeURIComponent(id)}/violations/${encodeURIComponent(violation.id)}/explain`, { method: "POST" })); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    setBusy(false);
+  }
+  if (ready === undefined) return null;
+  if (!ready) return <p className="muted ai-explain">Hệ thống chưa nối AI nên chưa có phần giải thích thêm.</p>;
+  return <div className="ai-explain" data-testid="ai-explain" aria-live="polite">
+    {!answer && <><button type="button" disabled={busy} onClick={() => void ask()}>{busy ? "AI đang viết…" : "Nhờ AI giải thích và gợi ý sửa"}</button>
+      <small>Số liệu của lỗi này được gửi tới nhà cung cấp AI. Tên dự án, tọa độ và tệp bản vẽ không được gửi.</small></>}
+    {error && <p className="msg bad" role="alert">{error}</p>}
+    {answer && <div className="msg info"><strong>AI giải thích</strong><p>{answer.reason}</p><strong>Hướng sửa để kỹ sư cân nhắc</strong>
+      <ul>{answer.fixes.map(f => <li key={f}>{f}</li>)}</ul><small>{answer.note}</small></div>}
+  </div>;
+}
+
 interface Props {
   id: string;
   violations: Violation[];
@@ -26,6 +51,11 @@ interface Props {
 export function ViolationPanel({ id, violations, evaluated, selected, onSelect }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [ai, setAi] = useState<boolean>();
+  useEffect(() => {
+    if (!selected || ai !== undefined) return;
+    request<{ source: string | null }>("/ai/status").then(s => setAi(s.source !== null)).catch(() => {});
+  }, [selected, ai]);
   const active=useRef<HTMLButtonElement>(null);
   useEffect(()=>{active.current?.scrollIntoView({block:"nearest"});},[selected]);
   async function save() {
@@ -60,6 +90,7 @@ export function ViolationPanel({ id, violations, evaluated, selected, onSelect }
         {selected === v.id && <span>{v.explanation}</span>}
       </button>
       {selected===v.id&&sourceFor(v.citation.doc)&&<a className="reference" target="_blank" rel="noreferrer" href={sourceFor(v.citation.doc)}>Mở nguồn để đối chiếu ↗</a>}
+      {selected===v.id&&<Explain key={v.id+v.explanation} id={id} violation={v} ready={ai}/>}
       </div>)}
     </div>
   </aside>;
