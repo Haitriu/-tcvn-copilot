@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { createProject, processProject, uploadFile, readPlan, sendArea, sendSketch, saveDrawing, openReport, loadProject, type DxfCandidate, type DxfPlan, type Position, type RecentProject, type RuleMode } from "./api";
 import { RuleCoverage, RuleModeSelect } from "./RuleCoverage";
 import { RecentProjects } from "./RecentProjects";
@@ -21,6 +21,9 @@ import {Library} from "./Library";
 import { buildSample, samples, type Sample } from "./samples";
 import {locate, type XY} from "./trace";
 import "./drawing.css";
+
+// Thư viện 3D của xưởng chỉ tải khi mở.
+const Studio = lazy(() => import("./studio/Studio"));
 
 const provinces: Record<string, string> = {
   "Hà Nam": "EPSG:5897", "Ninh Bình": "EPSG:5897", "Hà Nội": "EPSG:5897",
@@ -59,6 +62,9 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
   const [findings,setFindings] = useState<ClearanceFinding[]>([]);
   useEffect(()=>{setBridge(null);setAnchor(null);onPicker(null);setObstacles([]);setFindings([]);setPreview(null);setTab("rules");},[id,onPicker]);
   const [result, setResult] = useState<Awaited<ReturnType<typeof processProject>>>();
+  const [studio,setStudio] = useState(false);
+  const [studioSaves,setStudioSaves] = useState(0);
+  const hasProfile = !!result && result.drawing.model.typical_sections.length>0 && result.drawing.model.alignment.vertical.length>1;
   const [selection, setSelection] = useState<{ id?: string; at?: Pair }>({});
   const [mode,setMode]=useState<"file"|"map"|"image"|"pdf">("file");
   const [pdfFile,setPdfFile]=useState<File>();
@@ -324,12 +330,12 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
       <button className="s" data-testid="drawing-process" onClick={()=>void process(false)}>Chạy lại kiểm tra</button>
     </fieldset>}
     {result&&<div className="row tools">
-      <button className="p" disabled={!!busy} data-testid="open-report" onClick={()=>void run("Đang lập báo cáo…",async()=>{
+      {hasProfile&&<button className="p" disabled={!!busy} data-testid="open-studio" onClick={()=>setStudio(true)}>Mở Xưởng 3D</button>}
+      <button className="s" disabled={!!busy} data-testid="open-report" onClick={()=>void run("Đang lập báo cáo…",async()=>{
         if(await openReport(id)==="downloaded")setWarnings(w=>[...new Set(["Trình duyệt chặn thẻ mới nên báo cáo đã được tải về máy. Mở tệp bao-cao-so-bo.html để xem và in.",...w])]);
       })}>Xem báo cáo</button>
       <button className="s" disabled={!!busy} onClick={()=>void run("Đang tải DXF…",()=>saveDrawing(id,"plan.dxf"))}>Tải bình đồ DXF</button>
-      {result.drawing.model.typical_sections.length>0&&result.drawing.model.alignment.vertical.length>1&&
-        <button className="s" disabled={!!busy} onClick={()=>void run("Đang tải GLB…",()=>saveDrawing(id,"corridor.glb"))}>Tải mô hình 3D GLB</button>}
+      {hasProfile&&<button className="s" disabled={!!busy} onClick={()=>void run("Đang tải GLB…",()=>saveDrawing(id,"corridor.glb"))}>Tải mô hình 3D GLB</button>}
       <span className="muted">Không dùng kết quả riêng lẻ để kết luận tuân thủ pháp luật.</span>
     </div>}
     {result && <ReviewSummary id={id} version={result} violations={result.violations} coverage={result.coverage} bridgePlaced={!!bridge}
@@ -355,7 +361,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
             onPreview={setPreview} onChanged={reload}/>
         </div>
         <div role="tabpanel" id="panel-place" aria-labelledby="tab-place" hidden={tab!=="place"}>
-          <BridgeForm key={"bridge-"+id} id={id} drawing={result.drawing} bridge={bridge} onBridge={setBridge}/>
+          <BridgeForm key={"bridge-"+id} id={id} drawing={result.drawing} bridge={bridge} version={studioSaves} onBridge={setBridge} onStudio={()=>setStudio(true)}/>
           <PlacementPanel key={id} id={id} active={tab==="place"} onPicker={onPicker} onBridge={setBridge} onAnchor={setAnchor} />
         </div>
         <div role="tabpanel" id="panel-clearance" aria-labelledby="tab-clearance" hidden={tab!=="clearance"}>
@@ -364,5 +370,8 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
         </div>
       </div>
     </div>}
+    {studio&&result&&<Suspense fallback={<div role="status">Đang mở Xưởng 3D…</div>}>
+      <Studio id={id} canWrite={canWrite} drawing={result.drawing} onClose={()=>setStudio(false)} onSaved={()=>setStudioSaves(n=>n+1)}/>
+    </Suspense>}
   </section>;
 }

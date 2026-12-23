@@ -7,7 +7,7 @@ sửa. Phép đặt lên bản đồ được tính lại từ bản thiết k�
 from hashlib import sha256
 from uuid import uuid4
 
-from app.drawing.pipeline import Storage
+from app.drawing.pipeline import LocalStorage, Storage
 from app.infra.declare import BridgeRecord
 from app.infra.models import InfraModel
 from app.infra.site_check import ClearanceRecord
@@ -68,6 +68,15 @@ def declaration(store: Storage, key: str) -> BridgeRecord | None:
         return BridgeRecord.model_validate_json(store.read(f"{key}/infra/{current(store, key)}/{DECLARED}"))
     except FileNotFoundError:
         return None
+
+
+def declarations(store: LocalStorage, key: str) -> list[tuple[str, bool, BridgeRecord]]:
+    """Mọi lần lưu bằng biểu mẫu, mới nhất trước: mã phiên bản, có phải bản hiện hành, bản khai báo."""
+    folder = store.root / key / "infra"
+    now = current(store, key) if (folder / "current").exists() else ""
+    found = [(path.parent.name, path.parent.name == now, BridgeRecord.model_validate_json(path.read_bytes()))
+             for path in folder.glob(f"*/{DECLARED}")]
+    return sorted(found, key=lambda item: item[2].declared_at, reverse=True)
 
 
 def load_placed(store: Storage, key: str) -> tuple[str, str, InfraModel]:
