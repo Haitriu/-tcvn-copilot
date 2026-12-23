@@ -232,7 +232,9 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
       return ext && gl.getParameter(ext.UNMASKED_RENDERER_WEBGL);
     });
     await page.waitForTimeout(800);
-    const sharp = await page.evaluate(()=>{window.samplesSeen=[];return window.view.msaaSamples;});
+    const settled = () => page.waitForFunction(()=>window.view.msaaSamples>1 && window.view.globe.tilesLoaded,null,{timeout:60000});
+    await settled();
+    await page.evaluate(()=>{window.samplesSeen=[];});
     const initial = await page.evaluate(()=>{window.framesSeen=[];const {x,y,z}=window.view.camera.directionWC;return {forward:[x,y,z]};});
     console.log({renderer,drag12ms:await drag('left')});
     const times = await page.evaluate(()=>window.framesSeen);
@@ -241,9 +243,11 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     await shot('drag');
     if (baseline) return;
     // Đang kéo thì bỏ khử răng cưa cho nhẹ, dừng tay thì khung cuối phải nét như trước.
-    assert.ok(sharp>1);
-    await page.waitForFunction(n=>window.samplesSeen.at(-1)===n && window.view.globe.tilesLoaded,sharp,{timeout:60000});
-    assert.ok((await page.evaluate(()=>window.samplesSeen)).includes(1),'Khi kéo phải tạm bỏ khử răng cưa');
+    await settled();
+    await page.waitForFunction(()=>window.samplesSeen.at(-1)>1,null,{timeout:60000});
+    const samples = await page.evaluate(()=>window.samplesSeen);
+    console.log({samples:samples.join('')});
+    assert.ok(samples.filter(n=>n===1).length>=5,'Khi kéo phải tạm bỏ khử răng cưa');
     const mode = async name => { console.log('Mở',name); await viewer.getByRole('button',{name,exact:true}).click({timeout:90000}); };
     const pose = () => page.evaluate(() => {
       const camera = window.view.camera;

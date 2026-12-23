@@ -107,7 +107,8 @@ export function Orbit({ cube, active, technical, points, heading, command, bound
     const busy = () => {
       window.clearTimeout(settle);
       scene.msaaSamples = 1;
-      settle = window.setTimeout(sharpen, 250);
+      // Máy chậm vẽ một khung lâu hơn 250 ms: còn giữ chuột hoặc ngón tay thì chưa vẽ nét.
+      settle = window.setTimeout(() => (pointers.size ? busy() : sharpen()), 250);
     };
     const stopTiles = scene.globe.tileLoadProgressEvent.addEventListener((waiting: number) => { if (waiting) busy(); });
     const pointers = new Map<number, PointerEvent>();
