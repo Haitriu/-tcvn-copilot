@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.deps import forbidden, get_current_user, require_role
 from app.auth.models import User
+from app.auth.quota import check_quota
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
 
@@ -26,7 +27,7 @@ def own_data_only(user: Annotated[User, Depends(get_current_user)], settings: Cf
     return user.id if only_own(user, settings) else None
 
 
-def own_project(request: Request, owner: Annotated[int | None, Depends(own_data_only)], db: Db) -> None:
+def own_project(request: Request, owner: Annotated[int | None, Depends(own_data_only)], db: Db, settings: Cfg) -> None:
     """Gắn cho cả router, nên đường dẫn `/projects/{id}` thêm sau này cũng được chặn.
 
     Báo "không tìm thấy" để không lộ dự án của người khác có tồn tại hay không.
@@ -39,6 +40,14 @@ def own_project(request: Request, owner: Annotated[int | None, Depends(own_data_
     project = db.get(DrawingProject, key)
     if project is None or project.owner_id != owner:
         raise HTTPException(404, "Không tìm thấy dự án.")
+    if request.method != "GET":
+        check_quota(db, owner, settings)
+
+
+def has_room(owner: Annotated[int | None, Depends(own_data_only)], db: Db, settings: Cfg) -> None:
+    """Cho các đường dẫn tạo dữ liệu mới mà chưa có mã dự án."""
+    if owner is not None:
+        check_quota(db, owner, settings)
 
 
 def curator(user: Annotated[User, Depends(require_role("contributor"))], settings: Cfg) -> User:

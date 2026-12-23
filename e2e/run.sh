@@ -84,6 +84,8 @@ viewer_tests() {
 }
 # Máy chủ thứ hai mở đăng ký, có kho dữ liệu riêng.
 signup_test() {
+  export E2E_ADMIN_PASSWORD="$(openssl rand -hex 12)"
+  ENV=dev DATABASE_URL="sqlite:///$tmp/mo.db" DATA_DIR="$tmp/mo" ADMIN_PASSWORD="$E2E_ADMIN_PASSWORD" .venv/bin/python -m app.auth.create_admin --username chu
   (export OPEN_SIGNUP=1 PERSONAL_AI=0 GOOGLE_CLIENT_ID=thu DATA_DIR="$tmp/mo" DATABASE_URL="sqlite:///$tmp/mo.db" UPLOAD_DIR="$tmp/mo/uploads"
    exec .venv/bin/python -m uvicorn app.api.main:app --host 127.0.0.1 --port 8001) > "$tmp/api-mo.log" 2>&1 & pids+=("$!")
   (cd frontend && API_TARGET=http://127.0.0.1:8001 exec node_modules/.bin/vite --host 127.0.0.1 --port 5174 --strictPort) > "$tmp/frontend-mo.log" 2>&1 & pids+=("$!")

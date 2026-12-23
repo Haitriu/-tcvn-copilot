@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     google_client_id: str = ""  # có giá trị thì trang đăng nhập hiện nút Google
     ai_user_monthly_usd: PositiveFloat = 0.5  # chỉ áp dụng khi OPEN_SIGNUP=1
     ai_total_monthly_usd: PositiveFloat = 20.0
+    user_storage_mb: PositiveInt = 500  # chỉ áp dụng khi OPEN_SIGNUP=1
 
     @model_validator(mode="after")
     def resolve_defaults(self) -> Self:

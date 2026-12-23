@@ -2,7 +2,24 @@
 
 Sau khi làm xong, người dùng chỉ mở trang web trên máy tính hoặc điện thoại, đăng ký hoặc bấm nút Google là dùng được. Họ không phải cài gì và không cần có gói AI.
 
-## Bạn cần chuẩn bị
+## Dùng thử ngay, chưa cần máy chủ và tên miền
+
+Trên máy tính của bạn, cài [Docker](https://docs.docker.com/get-started/get-docker/) (dùng WSL2 thì bật Docker Desktop cho WSL2), rồi chạy trong thư mục dự án:
+
+```bash
+bash trien-khai.sh
+```
+
+Khi được hỏi tên miền, nhấn Enter. Lệnh in ra một địa chỉ `https://….trycloudflare.com` mở được trên điện thoại, và mật khẩu của tài khoản quản trị.
+
+- Cloudflare cấp địa chỉ này miễn phí, không cần tài khoản, nhưng chỉ để thử: không cam kết luôn chạy.
+- Địa chỉ chỉ dùng được khi máy bạn đang bật, và đổi mỗi lần khởi động lại. Chạy lại lệnh trên để xem địa chỉ mới.
+- Ai có địa chỉ đều đăng ký được, nên chỉ gửi cho người bạn tin.
+- Bỏ trống API key thì mọi thứ vẫn chạy, chỉ thiếu phần AI viết câu trả lời.
+
+Bản thử này tách khỏi bản mở bằng `bat-drawing.sh`, nên không có các dự án cũ của bạn. Khi có tên miền, điền `DOMAIN=` trong `.env` rồi chạy lại lệnh.
+
+## Chạy thật: bạn cần chuẩn bị
 
 1. **Máy chủ** Ubuntu có [Docker](https://docs.docker.com/engine/install/), mở cổng 80 và 443. Nên từ 4 GB RAM.
 2. **Tên miền** đã trỏ (bản ghi A) về địa chỉ IP của máy chủ.
@@ -31,9 +48,29 @@ Muốn cập nhật bản mới, chạy `git pull` rồi chạy lại lệnh tr�
 
 Mỗi người chỉ thấy dự án và hồ sơ của mình. Quản trị viên thấy tất cả. Nội dung hỏi và hồ sơ không đánh dấu mật được gửi tới Anthropic; bạn cần báo điều này cho người dùng.
 
+Mỗi người lưu tối đa 500 MB (`USER_STORAGE_MB`). Hết dung lượng thì vẫn xem được, chỉ không thêm mới.
+
+## Mật khẩu
+
+- Người dùng tự đổi ở mục **Tài khoản**. Ai quên thì quản trị viên bấm **Đặt lại mật khẩu** ở cùng mục đó.
+- Chính bạn quên mật khẩu quản trị thì chạy trên máy chủ:
+
+```bash
+docker compose exec api python -m app.auth.reset_password --username admin
+```
+
+## Sao lưu
+
+Hệ thống tự sao lưu mỗi ngày vào thư mục `sao-luu/`, giữ 3 bản mới nhất (`BACKUP_KEEP`). Thư mục này nằm cùng ổ đĩa với hệ thống, nên hãy chép định kỳ sang nơi khác. Bản sao chứa toàn bộ dữ liệu người dùng, cần giữ kín.
+
+Để quay về một bản cũ (chạy không kèm tên để xem danh sách):
+
+```bash
+bash khoi-phuc.sh 20261223-030000
+```
+
 ## Chưa có
 
-- Lấy lại mật khẩu, và xác minh email cho người đăng ký bằng mật khẩu.
-- Giới hạn dung lượng lưu của từng người. Theo dõi ổ đĩa của máy chủ.
-- Sao lưu tự động.
+- Tự lấy lại mật khẩu qua email. Người dùng phải nhờ quản trị viên đặt lại.
+- Xoá dự án. Người dùng hết dung lượng thì tăng `USER_STORAGE_MB` trong `.env`.
 - Hệ thống chưa chạy trên máy chủ thật lần nào; mới kiểm bằng Docker trong CI.

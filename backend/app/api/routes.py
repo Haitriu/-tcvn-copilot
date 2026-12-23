@@ -11,7 +11,7 @@ from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 
 from app.api.limits import MEBIBYTE
-from app.auth.access import Curator, Owner
+from app.auth.access import Curator, Owner, has_room
 from app.auth.deps import require_role
 from app.auth.models import User
 from app.core.config import Settings, get_settings
@@ -191,7 +191,7 @@ def ask(data: AskIn, user: Viewer, db: Db, settings: Cfg) -> dict:
 
 
 # --- Rà soát -------------------------------------------------------------------------------------
-@router.post("/reviews", status_code=202, tags=["review"])
+@router.post("/reviews", status_code=202, tags=["review"], dependencies=[Depends(has_room)])
 async def create_review(user: Contributor, db: Db, file: Annotated[UploadFile, File()],
                         at_date: Annotated[date | None, Form()] = None, confidential: Annotated[bool, Form()] = False) -> dict:
     stored = await _store(db, file)
