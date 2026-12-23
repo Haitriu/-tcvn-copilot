@@ -41,7 +41,8 @@ const GSI = `window.google = {accounts: {id: {
     await page.getByTestId('ai-line').waitFor();
 
     const tabs = await page.locator('nav button').allTextContents();
-    assert.deepEqual(tabs, ['Hỏi đáp', 'Rà soát hồ sơ', 'Duyệt bản vẽ', 'Giao thông', 'Kho văn bản', 'Hiệu lực']);
+    assert.deepEqual(tabs, ['Hỏi đáp', 'Rà soát hồ sơ', 'Duyệt bản vẽ', 'Giao thông', 'Kho văn bản', 'Hiệu lực', 'Tài khoản']);
+    assert.equal(await page.getByRole('heading', {name:/Người dùng/}).count(), 0);
     for (const [i, name] of tabs.entries()) {
       await page.locator('nav button', {hasText:name}).click();
       await page.locator('main .card, main .drawing, main .traffic').first().waitFor();
@@ -82,6 +83,30 @@ const GSI = `window.google = {accounts: {id: {
     await page.getByLabel('Mật khẩu').waitFor();
     await second.reload();
     await second.getByLabel('Mật khẩu').waitFor();
+
+    // Quên mật khẩu: quản trị viên đặt lại, người dùng vào bằng mật khẩu tạm rồi tự đổi.
+    const login = async (p, name, password) => {
+      await p.getByLabel('Tên đăng nhập').fill(name);
+      await p.getByLabel('Mật khẩu').fill(password);
+      await p.getByRole('button', {name:'Đăng nhập', exact:true}).click();
+      await p.getByRole('button', {name:'Đăng xuất'}).waitFor();
+      await p.locator('nav button', {hasText:'Tài khoản'}).click();
+    };
+    const admin = await (await phone()).newPage();
+    admin.on('dialog', d => d.accept());
+    await admin.goto(origin);
+    await login(admin, 'chu', process.env.E2E_ADMIN_PASSWORD);
+    await admin.getByRole('row', {name:/kysu\.an/}).getByRole('button', {name:'Đặt lại mật khẩu'}).click();
+    const temporary = await admin.locator('.msg.good code').innerText();
+    await shot(admin, 'nguoi-dung');
+    assert.ok(await admin.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 0, 'trang Tài khoản tràn ngang');
+    await login(page, 'kysu.an', temporary);
+    await page.getByLabel('Mật khẩu hiện tại').fill(temporary);
+    await page.getByLabel(/Mật khẩu mới/).fill('mat-khau-rieng-789');
+    await page.getByRole('button', {name:'Đổi mật khẩu'}).click();
+    await page.getByText('Đã đổi mật khẩu').waitFor();
+    await page.getByRole('button', {name:'Đăng xuất'}).click();
+    await login(page, 'kysu.an', 'mat-khau-rieng-789');
     console.log('PASS dang-ky');
   } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exit(1); });

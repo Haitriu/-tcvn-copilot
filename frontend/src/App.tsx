@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { get, loggedIn, logout, type Me } from "./api";
+import { Account } from "./Account";
 import { AiPlan } from "./AiPlan";
 import { Login } from "./Login";
 import { Corpus, Eval, Jobs, Ask, Review, Validity } from "./pages";
@@ -8,7 +9,7 @@ const DrawingPage = lazy(() => import("./drawing/DrawingPage"));
 const TrafficPage = lazy(() => import("./traffic/TrafficPage"));
 
 const TABS = [
-  ["ask", "Hỏi đáp"], ["review", "Rà soát hồ sơ"], ["drawing", "Duyệt bản vẽ"], ["traffic", "Giao thông"], ["corpus", "Kho văn bản"], ["validity", "Hiệu lực"], ["eval", "Chỉ mục & Eval"], ["jobs", "Tác vụ"], ["ai", "Kết nối AI"],
+  ["ask", "Hỏi đáp"], ["review", "Rà soát hồ sơ"], ["drawing", "Duyệt bản vẽ"], ["traffic", "Giao thông"], ["corpus", "Kho văn bản"], ["validity", "Hiệu lực"], ["eval", "Chỉ mục & Eval"], ["jobs", "Tác vụ"], ["ai", "Kết nối AI"], ["account", "Tài khoản"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -38,6 +39,7 @@ export default function App() {
         {tab === "eval" && <Eval canWrite={me.can_curate} isAdmin={isAdmin} />}
         {tab === "jobs" && <Jobs />}
         {tab === "ai" && isAdmin && <AiPlan />}
+        {tab === "account" && <Account me={me} />}
       </main>
     </>
   );

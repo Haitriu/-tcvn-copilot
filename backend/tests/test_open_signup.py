@@ -311,3 +311,86 @@ def test_api_provider_leaves_room_to_think_and_reports_refusal() -> None:
     reason = "refusal"
     with pytest.raises(LLMError, match="từ chối"):
         provider.generate("s", "u", model="claude-sonnet-5-5")
+
+
+# --- Dung lượng ------------------------------------------------------------------------------------
+def test_storage_limit_blocks_new_data_but_not_reading(client: TestClient, opened: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    a, b = join(client, "nguoi-a"), join(client, "nguoi-b")
+    key = client.post("/drawing/projects", json=PROJECT, headers=a).json()["id"]
+    review = {"file": ("ho-so.txt", b"x" * 10, "text/plain")}
+    monkeypatch.setattr("app.auth.quota.MB", 1)  # đếm theo byte: hạn mức 500 byte
+    with (opened.data_dir / "drawing" / key / "ket-qua.glb").open("wb") as out:
+        out.write(b"0" * 600)
+    assert client.post("/drawing/projects", json=PROJECT, headers=a).status_code == 413
+    assert client.post(f"/drawing/projects/{key}/process", headers=a).status_code == 413
+    assert client.post("/reviews", files=review, headers=a).status_code == 413
+    assert client.get("/drawing/projects", headers=a).json()["total"] == 1
+    assert client.post("/drawing/projects", json=PROJECT, headers=b).status_code == 201
+    admin = login_headers(client, "admin")
+    assert client.post("/drawing/projects", json=PROJECT, headers=admin).status_code == 201
+
+
+def test_review_files_count_towards_the_limit(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    a = join(client, "nguoi-a")
+    monkeypatch.setattr("app.auth.quota.MB", 1)
+    big = {"file": ("ho-so.txt", b"x" * 600, "text/plain")}
+    assert client.post("/reviews", files=big, headers=a).status_code == 202
+    assert client.post("/reviews", files=big, headers=a).status_code == 413
+
+
+def test_team_mode_has_no_storage_limit(settings: Settings, db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    make_user(db, "a", "contributor")
+    monkeypatch.setattr("app.auth.quota.MB", 0)
+    with TestClient(create_app(settings)) as c:
+        assert c.post("/drawing/projects", json=PROJECT, headers=login_headers(c, "a")).status_code == 201
+
+
+# --- Mật khẩu --------------------------------------------------------------------------------------
+def test_changing_password_signs_out_other_devices(client: TestClient) -> None:
+    headers = join(client, "nguoi-a")
+    other = client.post("/auth/login", json={"username": "nguoi-a", "password": PASSWORD}).json()
+    assert client.get("/auth/me", headers=headers).json()["google"] is False
+    change = {"current": PASSWORD, "new": "mat-khau-moi-456"}
+    assert client.post("/auth/password", json=change | {"current": "sai-mat-khau"}, headers=headers).status_code == 400
+    assert client.post("/auth/password", json=change | {"new": "ngan"}, headers=headers).status_code == 422
+    mine = client.post("/auth/password", json=change, headers=headers).json()
+    assert client.post("/auth/refresh", json={"refresh_token": mine["refresh_token"]}).status_code == 200
+    assert client.post("/auth/login", json={"username": "nguoi-a", "password": PASSWORD}).status_code == 401
+    assert client.post("/auth/login", json={"username": "nguoi-a", "password": "mat-khau-moi-456"}).status_code == 200
+    assert client.post("/auth/refresh", json={"refresh_token": other["refresh_token"]}).status_code == 401
+
+
+def test_current_password_cannot_be_guessed_without_limit(client: TestClient) -> None:
+    headers = join(client, "nguoi-a")
+    tries = [client.post("/auth/password", json={"current": f"doan-{i}", "new": "mat-khau-moi-456"}, headers=headers).status_code
+             for i in range(6)]
+    assert tries == [400] * 5 + [429]
+
+
+def test_admin_resets_a_forgotten_password(client: TestClient) -> None:
+    headers = join(client, "nguoi-a")
+    old = client.post("/auth/login", json={"username": "nguoi-a", "password": PASSWORD}).json()
+    user_id = client.get("/auth/me", headers=headers).json()["id"]
+    assert client.post(f"/admin/users/{user_id}/password", headers=headers).status_code == 403
+    password = client.post(f"/admin/users/{user_id}/password", headers=login_headers(client, "admin")).json()["password"]
+    assert client.post("/auth/refresh", json={"refresh_token": old["refresh_token"]}).status_code == 401
+    assert client.post("/auth/login", json={"username": "nguoi-a", "password": PASSWORD}).status_code == 401
+    assert client.post("/auth/login", json={"username": "nguoi-a", "password": password}).status_code == 200
+
+
+def test_google_accounts_have_no_password_here(client: TestClient) -> None:
+    token = client.post("/auth/google", json={"credential": google_token()}).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    me = client.get("/auth/me", headers=headers).json()
+    assert me["google"] is True
+    assert client.post("/auth/password", json={"current": "x", "new": "mat-khau-moi-456"}, headers=headers).status_code == 409
+    assert client.post(f"/admin/users/{me['id']}/password", headers=login_headers(client, "admin")).status_code == 409
+
+
+def test_owner_can_reset_from_the_server(client: TestClient, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    from app.auth import reset_password
+
+    monkeypatch.setattr("sys.argv", ["reset_password", "--username", "admin"])
+    reset_password.main()
+    password = capsys.readouterr().out.strip().rsplit(" ", 1)[-1]
+    assert client.post("/auth/login", json={"username": "admin", "password": password}).status_code == 200

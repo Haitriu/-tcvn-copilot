@@ -21,7 +21,7 @@ async function pairStore<T>(mode: IDBTransactionMode, use: (store: IDBObjectStor
 const readPair = async (): Promise<Pair> => (await pairStore<Pair | undefined>("readonly", (t) => t.get("pair"))) ?? { access: "", refresh: "" };
 
 export type Role = "admin" | "contributor" | "viewer";
-export interface Me { id: number; username: string; role: Role; can_curate: boolean }
+export interface Me { id: number; username: string; role: Role; can_curate: boolean; google: boolean }
 
 async function save(access: string, refresh: string) {
   await pairStore("readwrite", (t) => t.put({ access, refresh }, "pair"));
@@ -57,6 +57,10 @@ async function enter(path: string, body: unknown): Promise<void> {
   await save(j.access_token, j.refresh_token);
 }
 export const signup = (username: string, password: string) => enter("/auth/signup", { username, password });
+export async function changePassword(current: string, next: string): Promise<void> {
+  const t = await postJson<{ access_token: string; refresh_token: string }>("/auth/password", { current, new: next });
+  await save(t.access_token, t.refresh_token);
+}
 export const googleLogin = (credential: string) => enter("/auth/google", { credential });
 
 // Một yêu cầu refresh dùng chung: nhiều request cùng gặp 401 không được đổi cùng một refresh token (server coi là bị đánh cắp và thu hồi mọi phiên).

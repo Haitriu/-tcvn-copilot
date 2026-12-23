@@ -13,7 +13,7 @@ from pyproj.exceptions import ProjError
 from shapely.errors import GEOSException
 from sqlalchemy.orm import Session
 
-from app.auth.access import Owner
+from app.auth.access import Owner, has_room
 from app.auth.deps import get_current_user, require_role
 from app.auth.models import User
 from app.core.config import Settings, get_settings
@@ -124,7 +124,7 @@ def list_runs(id: str, db: Annotated[Session, Depends(get_db)]) -> list[index.Ru
     return items
 
 
-@router.post("/projects", status_code=201, dependencies=_WRITE)
+@router.post("/projects", status_code=201, dependencies=[*_WRITE, Depends(has_room)])
 def create_project(
     project: ProjectCreate,
     settings: _SETTINGS,

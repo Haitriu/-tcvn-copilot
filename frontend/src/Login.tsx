@@ -43,7 +43,8 @@ export function Login({ onDone }: { onDone: () => void }) {
       <input id="ten" value={u} onChange={(e) => setU(joining ? e.target.value.toLowerCase() : e.target.value)} autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
       <label htmlFor="mat-khau">Mật khẩu</label>
       <input id="mat-khau" type="password" value={p} onChange={(e) => setP(e.target.value)} autoComplete={joining ? "new-password" : "current-password"} />
-      {joining && <p className="muted">Tên gồm chữ thường không dấu và số, từ 3 ký tự. Mật khẩu từ 10 ký tự. Chưa có chức năng lấy lại mật khẩu, hãy lưu lại.</p>}
+      {joining && <p className="muted">Tên gồm chữ thường không dấu và số, từ 3 ký tự. Mật khẩu từ 10 ký tự. Hãy lưu lại mật khẩu.</p>}
+      {!joining && options.signup && <p className="muted">Quên mật khẩu? Hãy nhờ quản trị viên đặt lại.</p>}
       {err && <div className="msg bad" role="alert">{err}</div>}
       <button className="p" disabled={!u || !p || busy}>{busy ? "Đang vào…" : joining ? "Tạo tài khoản" : "Đăng nhập"}</button>
       {options.signup && <button type="button" className="link" onClick={() => { setJoining(!joining); setErr(""); }}>{joining ? "Đã có tài khoản? Đăng nhập" : "Chưa có tài khoản? Đăng ký"}</button>}

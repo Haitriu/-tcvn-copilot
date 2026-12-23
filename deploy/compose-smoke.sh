@@ -47,3 +47,18 @@ PY
 export SMOKE_PASSWORD="$(openssl rand -hex 16)"
 "${compose[@]}" exec -T -e ADMIN_PASSWORD="$SMOKE_PASSWORD" api python -m app.auth.create_admin --username smoke
 "${compose[@]}" exec -T -e SMOKE_PASSWORD api python - < deploy/smoke_drawing.py
+
+# Sao lưu, phá dữ liệu, khôi phục, rồi so lại đúng số người dùng và tệp cũ.
+count() {
+  "${compose[@]}" exec -T backup sh -c 'psql -Atc "select count(*) from users"; cd /data && find . -type f -exec sha256sum {} + | sort | sha256sum'
+}
+"${compose[@]}" stop api worker
+before="$(count)"
+name="$("${compose[@]}" exec -T backup sh /sao-luu.sh mot-lan)"
+"${compose[@]}" exec -T backup sh -c 'psql -qc "drop table users cascade; create table la (x int)"; rm -rf /data/drawing; echo la > /data/la'
+"${compose[@]}" exec -T backup sh /sao-luu.sh khoi-phuc "$name"
+[[ "$(count)" == "$before" ]] || { echo "Khôi phục không khớp bản sao lưu"; exit 1; }
+"${compose[@]}" exec -T backup rm -rf "/sao-luu/$name"
+"${compose[@]}" up --wait --wait-timeout 60 api worker
+"${compose[@]}" exec -T api python -c "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=5)"
+echo "PASS sao lưu và khôi phục"
