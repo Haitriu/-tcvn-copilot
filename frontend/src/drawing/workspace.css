@@ -1,0 +1,132 @@
+.vis {
+  --ink: #162f43;
+  display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  background: #f4f7fa; border: 1px solid #bfcfdc; border-radius: 10px;
+  color: var(--ink); font-size: 13px; position: relative;
+}
+.vis .drawing-map { flex: 1; min-height: 0; border-radius: 0; }
+.vis canvas { touch-action: none; }
+.vis-modes { display: grid; grid-template-columns: repeat(4,1fr); padding: 5px; gap: 3px; background: #142d42; border-radius: 9px 9px 0 0; }
+.vis :is(button, select, summary) {
+  padding: 7px 10px; border: 1px solid #c9d7e0; border-radius: 5px; color: var(--ink);
+  font: inherit; font-weight: 600; cursor: pointer; background: white; min-height: 33px;
+}
+.vis-modes button { color: #d2e1ee; border-color: transparent; background: transparent; }
+.vis button:hover, .vis summary:hover { color: #064969; background: #e5f6fc; }
+.vis button[aria-pressed=true] { color: white; background: #006b81; border-color: #00889e; }
+.vis button:disabled { opacity: .5; cursor: default; }
+.vis .drawing-controls, .vis-inspector, .vis .drawing-map-status, .vis-tools {
+  position: static; display: flex; align-items: center; flex-wrap: wrap; gap: 5px;
+  padding: 6px 9px; background: white; border-bottom: 1px solid #d6e1e8;
+}
+.vis .drawing-controls { position: relative; inset: auto; }
+.vis .site-demo-controls { padding: 0; max-width: 100%; }
+.vis .site-demo-controls[open] { padding: 5px; }
+.vis-layers[open] > div { position: absolute; bottom: 100%; left: 8px; background: white; box-shadow: 0 3px 16px #172a4140; padding: 10px; border-radius: 6px; }
+.vis-layers label { display: block; padding: 5px; }
+.vis-inspector { background: #edf4f7; color: #33546a; justify-content: space-between; }
+.vis-inspector strong { color: #00667b; }
+.vis .drawing-map-status { border: none; border-radius: 0 0 9px 9px; max-height: 95px; overflow: auto; pointer-events: auto; }
+.vis .drawing-map-status:empty { display: none; }
+.vis .drawing-map-status .msg { font-size: 12px; padding: 4px; margin: 0; }
+.clearance-table { max-width: 100%; }
+.clearance-table table { min-width: 590px; }
+@media(max-width: 800px) {
+  .drawing .drawing-results { grid-template-rows: minmax(710px,88svh) auto; }
+  .vis :is(button, select, summary) { padding: 7px; }
+  .vis .drawing-controls { gap: 4px; }
+}
+
+.vis .drawing-map[hidden] { display: none; }
+.vis-station { display: flex; flex: 1 1 220px; gap: 10px; align-items: center; margin: 0; }
+.vis-station input { flex: 1; min-width: 60px; width: 80px; accent-color: #007b87; }
+.vis-station output { font-variant-numeric: tabular-nums; min-width: 70px; }
+.cad { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.paper { flex: 1; display: flex; overflow: auto; background: #d3dee4; padding: 14px; }
+.paper svg { margin: auto; flex: none; background: white; box-shadow: 1px 3px 12px #23374830; font: 16px Arial,sans-serif; fill: #123048; }
+.paper .title { font-size: 24px; font-weight: bold; letter-spacing: 2px; }
+.paper .caption { font-size: 18px; font-weight: bold; }
+.paper path:not(defs path), .paper polyline, .paper .hidden-edge { fill: none; stroke: #132d42; stroke-width: 1.2; }
+.paper .guide { stroke: #7991a1 !important; stroke-width: .9 !important; }
+.paper .bold { stroke-width: 2.8 !important; }
+.paper .axis { stroke: #ac4236 !important; stroke-dasharray: 20 4 3 4; }
+.paper .hidden-edge { stroke-dasharray: 4 2; }
+.paper .span { stroke: #132d42; stroke-width: 1.6; fill: #dbe9ed; cursor: pointer; }
+.paper .span.active, .paper .span:hover { fill: #87d4cd; }
+.paper .dim text { font-size: 14px; }
+.paper .cut { fill: #045e76; cursor: pointer; }
+.paper .cut text { fill: white; font-weight: bold; }
+.paper .cut path { stroke-dasharray: 15 3 3 3; stroke: #006778 !important; stroke-width: 2 !important; }
+.paper .cursor, .paper .issue { stroke: white; stroke-width: 2; fill: #d8770f; }
+.paper .issue { fill: #bf273e; cursor: pointer; }
+@media(max-width:540px) {
+  .vis-modes { grid-template-columns: repeat(2,1fr); }
+  .paper { padding: 5px; }
+  .vis-station { flex-basis: 100%; }
+}
+
+
+.cad-note { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px; padding:7px 12px; color:#29495b; background:#e6edf2; }
+.paper .witness { stroke: #7994a1 !important; stroke-width: .7 !important; stroke-dasharray: 3 4; pointer-events: none; }
+.paper .axis, .paper .cursor, .paper .hidden-edge, .paper .bold { pointer-events: none; }
+
+/* Cùng hệ trục Đông, Bắc, lên trên với camera. Danh sách hướng cung cấp cả ba mặt khuất. */
+.orientation { position: absolute; top: 24px; right: 24px; width: 52px; height: 52px; perspective: 330px; }
+.orientation > div { width: 100%; height: 100%; transform-style: preserve-3d; }
+.vis .orientation button {
+  position: absolute; inset: 0; width: 100%; height: 100%; border: 1px solid #628297;
+  border-radius: 2px; padding: 0; color: #173b53; background: #f6fbff; font-size: 11px;
+  backface-visibility: hidden; transform: var(--face) translateZ(26px);
+}
+.orientation button:nth-child(1) { --face: rotateX(90deg); }
+.orientation button:nth-child(2) { --face: rotateX(-90deg); }
+.orientation button:nth-child(3) { --face: rotateY(0deg); background: #d6e8f6; }
+.orientation button:nth-child(4) { --face: rotateY(180deg); background: #d6e8f6; }
+.orientation button:nth-child(5) { --face: rotateY(-90deg); background: #b8d3e7; }
+.orientation button:nth-child(6) { --face: rotateY(90deg); background: #b8d3e7; }
+.vis .orientation button:hover { color: white; background: #00778b; }
+
+/* Bảng vẫn được gắn để giữ bản nháp khi thu gọn. */
+@media (min-width: 1050px) {
+  .drawing .drawing-results { grid-template-columns: minmax(0,1fr) clamp(360px,30vw,490px); }
+}
+.drawing .drawing-results:has(.vis:is([data-expanded=true],[data-collapsed=true])) {
+  grid-template-columns: minmax(0,1fr); grid-template-rows: minmax(0,1fr); height: max(720px,86dvh);
+}
+.vis:is([data-expanded=true],[data-collapsed=true]) + .drawing-tools { display: none; }
+body:has(.vis[data-expanded=true]) { overflow: hidden; }
+.drawing .drawing-results:has(.vis[data-expanded=true]) {
+  position: fixed; inset: 0; z-index: 100; height: 100dvh; background: #142d42; overflow: auto;
+}
+.vis[data-expanded=true] { border-radius: 0; min-height: 530px; }
+.vis-head { display: flex; padding: 5px 8px 0; gap: 6px; align-items: center; color: #e9f5ff; background:#142d42; border-radius: 8px 8px 0 0; }
+.vis-head strong { flex: 1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.vis-head strong span { font-weight: 400; color:#a4c4d9; }
+.vis .vis-head button { color: #eef9ff; background: #214159; border-color: #466479; padding: 4px 9px; min-height: 30px; }
+.vis .vis-head button:hover { background: #006b81; }
+.vis .vis-modes { border-radius: 0; }
+.vis .drawing-controls { padding: 5px 7px; }
+.vis .drawing-controls :is(button,select,summary) { font-size: 12px; padding: 6px 8px; }
+.vis .drawing-controls select { width: auto; max-width: 150px; }
+.layer-key { display: inline-flex; align-items: center; gap: 5px; }
+.layer-key i { width: 10px; height: 10px; border-radius: 2px; background:#b3cdda; border:1px solid #7695a8; }
+.layer-key i+i { background:#466782; }
+@media(max-width:650px) {
+  .vis-head strong span { display: none; }
+  .vis .drawing-controls :is(button,select,summary) { min-height: 30px; padding:4px 6px; }
+  .vis .vis-inspector { font-size:12px; padding: 4px 8px; }
+  .vis .drawing-map-status { max-height: 72px; padding: 4px 7px; }
+}
+
+.paper.fit-sheet svg { max-height:100%; height:100%; }
+.paper .dim path, .paper .measure-depth { stroke: #215375 !important; stroke-width: 1 !important; }
+.paper .dim text { font-size: 15px; font-weight: 600; fill:#174565; }
+.paper .cut .cut-letter { fill:#045e76; }
+.paper .cut .cut-cap { stroke-width: 3 !important; stroke-dasharray: none; }
+.paper .level { stroke:#a3392c !important; }
+.paper .level-text { fill:#a3392c; font-weight: bold; }
+.paper .cut { cursor:pointer; }
+.paper .support { stroke-width: 1.5; }
+.paper .span { stroke-width: 2.1; }
+.paper .hidden-edge { stroke-dasharray: 7 4; }
+.section-status { font-size:12px; padding:4px 12px; color:#814718; background:#fff7e8; }

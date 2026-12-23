@@ -106,6 +106,7 @@ workflow_tests() {
   E2E_IFC="$tmp/ifc" E2E_OUT="$(out ifc)" node docs/drawing/e2e/ifc.cjs
 }
 case "${E2E_GROUP:-all}" in
+  workspace) E2E_OUT="$(out workspace)" node docs/drawing/e2e/workspace.cjs ;;
   viewer) viewer_tests ;;
   workflow) workflow_tests ;;
   all) viewer_tests; workflow_tests ;;
