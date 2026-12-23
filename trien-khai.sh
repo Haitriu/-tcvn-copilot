@@ -57,7 +57,9 @@ if [[ "$mode" == https ]]; then
   exit 0
 fi
 for _ in {1..30}; do
-  link="$("${compose[@]}" logs --no-log-prefix tunnel 2>/dev/null | grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' | grep -v '//api\.' | tail -1 || true)"
+  # Chỉ đọc nhật ký từ lần khởi động gần nhất: các địa chỉ trước đó đã hết hiệu lực.
+  since="$(docker inspect -f '{{.State.StartedAt}}' "$("${compose[@]}" ps -aq tunnel)" 2>/dev/null || true)"
+  link="$("${compose[@]}" logs --no-log-prefix --since "$since" tunnel 2>/dev/null | grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' | grep -v '//api\.' | tail -1 || true)"
   [[ -n "$link" ]] && break
   sleep 2
 done
