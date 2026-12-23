@@ -10,7 +10,7 @@ stop() {
   for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
   for pid in "${pids[@]}"; do wait "$pid" 2>/dev/null || true; done
   if (( status != 0 )); then
-    for log in "$tmp"/{api,worker,frontend}.log; do
+    for log in "$tmp"/{api,worker,frontend,api-mo,frontend-mo}.log; do
       if [[ -f "$log" ]]; then printf '\n--- %s ---\n' "$log"; tail -40 "$log"; fi
     done
   fi
@@ -50,7 +50,7 @@ export PATH="$E2E_AI/bin:$PATH"
 # Fail before writing anything if another service occupies a fixed test port.
 .venv/bin/python - <<'PY'
 import socket
-for port in (8000, 5173):
+for port in (8000, 5173, 8001, 5174):
     with socket.socket() as sock:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(("127.0.0.1", port))
@@ -82,7 +82,17 @@ viewer_tests() {
   node docs/drawing/e2e/placement.cjs
   E2E_OUT="$(out clearance)" node docs/drawing/e2e/clearance.cjs
 }
+# Máy chủ thứ hai mở đăng ký, có kho dữ liệu riêng.
+signup_test() {
+  (export OPEN_SIGNUP=1 PERSONAL_AI=0 GOOGLE_CLIENT_ID=thu DATA_DIR="$tmp/mo" DATABASE_URL="sqlite:///$tmp/mo.db" UPLOAD_DIR="$tmp/mo/uploads"
+   exec .venv/bin/python -m uvicorn app.api.main:app --host 127.0.0.1 --port 8001) > "$tmp/api-mo.log" 2>&1 & pids+=("$!")
+  (cd frontend && API_TARGET=http://127.0.0.1:8001 exec node_modules/.bin/vite --host 127.0.0.1 --port 5174 --strictPort) > "$tmp/frontend-mo.log" 2>&1 & pids+=("$!")
+  await_http http://127.0.0.1:8001/health
+  await_http http://127.0.0.1:5174/
+  E2E_BASE_URL=http://127.0.0.1:5174 E2E_OUT="$(out dang-ky)" node docs/drawing/e2e/dang-ky.cjs
+}
 workflow_tests() {
+  signup_test
   E2E_OUT="$(out variants)" node docs/drawing/e2e/variants.cjs
   node docs/drawing/e2e/traffic.cjs
   E2E_OUT="$(out ai-plan)" node docs/drawing/e2e/ai-plan.cjs

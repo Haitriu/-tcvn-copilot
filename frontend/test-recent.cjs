@@ -21,7 +21,8 @@ const { chromium } = require("../e2e/node_modules/playwright");
       if (!url.pathname.startsWith("/api/")) return route.continue();
       const reply = json => route.fulfill({ json });
       switch (url.pathname) {
-        case "/api/auth/me": return reply({ id: 7, username: "tester", role: "contributor" });
+        case "/api/auth/me": return reply({ id: 7, username: "tester", role: "contributor", can_curate: true });
+        case "/api/ai/status": return reply({ source: null, message: null, used_percent: null });
         case "/api/drawing/projects": {
           const offset = Number(url.searchParams.get("offset") || 0);
           offsets.push(offset);
@@ -49,7 +50,7 @@ const { chromium } = require("../e2e/node_modules/playwright");
         default: blocked.push(url.pathname); return route.abort();
       }
     });
-    await page.addInitScript(() => sessionStorage.setItem("access", "fake-test-session"));
+    await page.addInitScript(() => localStorage.setItem("access", "fake-test-session"));
     await page.goto(origin);
     await page.getByRole("button", { name: "Duyệt bản vẽ" }).click();
     await page.getByRole("heading", { name: "Dự án gần đây" }).waitFor({ timeout: 10000 });

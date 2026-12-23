@@ -6,7 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, ValidationError, field_validator
 from sqlalchemy.orm import Session
 
-from app.auth.deps import get_current_user, unauthorized
+from app.auth.access import only_own
+from app.auth.deps import get_current_user, has_role, unauthorized
 from app.auth.models import User
 from app.auth.ratelimit import admit_login, is_login_limited, record_failure
 from app.auth.security import (
@@ -55,6 +56,7 @@ class MeOut(BaseModel):
     username: str
     role: str
     is_active: bool
+    can_curate: bool  # được sửa kho văn bản dùng chung
 
 
 def _too_many() -> HTTPException:
@@ -131,5 +133,6 @@ def logout(data: RefreshIn, db: Database, settings: AppSettings) -> None:
 
 
 @router.get("/me")
-def me(user: Annotated[User, Depends(get_current_user)]) -> MeOut:
-    return MeOut(id=user.id, username=user.username, role=user.role, is_active=user.is_active)
+def me(user: Annotated[User, Depends(get_current_user)], settings: AppSettings) -> MeOut:
+    return MeOut(id=user.id, username=user.username, role=user.role, is_active=user.is_active,
+                 can_curate=has_role(user, "contributor") and not only_own(user, settings))

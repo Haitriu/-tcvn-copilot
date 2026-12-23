@@ -13,6 +13,7 @@ from pyproj.exceptions import ProjError
 from shapely.errors import GEOSException
 from sqlalchemy.orm import Session
 
+from app.auth.access import Owner
 from app.auth.deps import get_current_user, require_role
 from app.auth.models import User
 from app.core.config import Settings, get_settings
@@ -86,10 +87,11 @@ class ModelResult(BaseModel):
 @router.get("/projects", dependencies=_VIEW)
 def list_projects(
     db: Annotated[Session, Depends(get_db)],
+    owner: Owner,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> index.ProjectPage:
-    return index.list_projects(db, limit, offset)
+    return index.list_projects(db, limit, offset, owner)
 
 
 @router.get("/projects/{id}/revisions", dependencies=_VIEW)

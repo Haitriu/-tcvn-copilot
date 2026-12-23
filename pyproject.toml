@@ -10,7 +10,7 @@ dependencies = [
   "alembic",
   "pydantic>=2",
   "pydantic-settings",
-  "pyjwt",
+  "pyjwt[crypto]",
   "argon2-cffi",
   "python-multipart",
   "httpx",

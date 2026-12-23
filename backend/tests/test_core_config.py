@@ -17,6 +17,8 @@ _CONFIG_ENV_VARS = (
     "LLM_MODEL_EXTRACT",
     "LLM_MODEL_JUDGE",
     "EMBEDDER",
+    "PERSONAL_AI",
+    "OPEN_SIGNUP",
 )
 
 

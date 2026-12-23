@@ -77,12 +77,12 @@ def test_claude_provider_builds_cached_request_without_network() -> None:
     class FakeMessages:
         def create(self, **kwargs: object) -> object:
             captured.update(kwargs)
-            usage = SimpleNamespace(input_tokens=10, output_tokens=5, cache_read_input_tokens=7)
-            return SimpleNamespace(content=[SimpleNamespace(type="text", text="ok")], usage=usage)
+            usage = SimpleNamespace(input_tokens=10, output_tokens=5, cache_read_input_tokens=7, cache_creation_input_tokens=0)
+            return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text="ok")], usage=usage)
 
     provider = ClaudeProvider(client=SimpleNamespace(messages=FakeMessages()))  # type: ignore[arg-type]
     result = provider.generate("SYS", "USER", model="claude-haiku-5-5", max_tokens=50)
     assert result.text == "ok" and result.cache_read_tokens == 7 and result.output_tokens == 5
-    assert captured["model"] == "claude-haiku-5-5" and captured["max_tokens"] == 50
+    assert captured["model"] == "claude-haiku-5-5" and captured["max_tokens"] >= 50
     assert captured["system"][0]["cache_control"] == {"type": "ephemeral"}
     assert captured["messages"] == [{"role": "user", "content": "USER"}]

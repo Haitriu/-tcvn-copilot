@@ -6,10 +6,11 @@ cd "$(dirname "$0")/.."
 export POSTGRES_PASSWORD="$(openssl rand -hex 20)"
 export JWT_SECRET="$(openssl rand -hex 32)"
 export LLM_PROVIDER=fake EMBEDDER=fake ANTHROPIC_API_KEY=
+export OPEN_SIGNUP=1 DOMAIN=localhost
 export RULES_PATH=/app/data/samples/rules_sample.yaml
 project="tcvn-smoke-$(openssl rand -hex 8)"
 compose=(docker compose --env-file /dev/null --project-name "$project"
-  -f docker-compose.yml -f deploy/compose.smoke.yml)
+  -f docker-compose.yml -f deploy/compose.https.yml -f deploy/compose.smoke.yml)
 "${compose[@]}" config --quiet
 
 cleanup() {
@@ -39,6 +40,8 @@ for url in ("http://127.0.0.1:8000/health", "http://web/api/health"):
             raise SystemExit(f"Health check không đạt: {url}")
         print(f"PASS {url}")
 PY
+
+"${compose[@]}" exec -T api python - < deploy/smoke_https.py
 
 # Đi hết một lượt thật: đăng nhập, tải bản vẽ mẫu, worker kiểm, đọc vi phạm và mô hình 3D qua nginx.
 export SMOKE_PASSWORD="$(openssl rand -hex 16)"

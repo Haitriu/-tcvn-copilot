@@ -16,8 +16,11 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from sqlalchemy.orm import Session
+
 from app.core.config import Settings
-from app.llm.base import LLMProvider, LLMResult, LLMUnavailable, get_provider
+from app.llm.base import FakeLLM, LLMProvider, LLMResult, LLMUnavailable, get_provider
+from app.llm.usage import MeteredProvider
 
 TIMEOUT_S = 180
 STATUS_TIMEOUT_S = 20
@@ -213,9 +216,12 @@ def save_choice(settings: Settings, choice: Choice | None) -> None:
     temporary.replace(path)
 
 
-def provider_for(settings: Settings, user_id: int | None) -> LLMProvider:
+def provider_for(settings: Settings, user_id: int | None, db: Session) -> LLMProvider:
     """Gói cá nhân nếu chính người này đã bật, còn lại theo cấu hình chung của máy chủ."""
     choice = load_choice(settings)
     if choice is not None and choice.user_id == user_id:
         return PersonalProvider(choice)
-    return get_provider(settings)
+    provider = get_provider(settings)
+    if settings.open_signup and not isinstance(provider, FakeLLM):
+        return MeteredProvider(provider, settings, db, user_id)
+    return provider
