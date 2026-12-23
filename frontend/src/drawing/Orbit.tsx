@@ -94,6 +94,22 @@ export function Orbit({ cube, active, technical, points, heading, command, bound
     apply();
     const watch = new ResizeObserver(apply);
     watch.observe(canvas);
+    // Khử răng cưa chiếm khoảng 40% thời gian vẽ. Đang kéo hoặc đang tải bản đồ thì tạm tắt, đứng yên thì vẽ lại cho nét.
+    const samples = scene.msaaSamples;
+    let settle = 0;
+    const sharpen = () => {
+      window.clearTimeout(settle);
+      settle = 0;
+      if (viewer.isDestroyed()) return;
+      scene.msaaSamples = samples;
+      scene.requestRender();
+    };
+    const busy = () => {
+      window.clearTimeout(settle);
+      scene.msaaSamples = 1;
+      settle = window.setTimeout(sharpen, 250);
+    };
+    const stopTiles = scene.globe.tileLoadProgressEvent.addEventListener((waiting: number) => { if (waiting) busy(); });
     const pointers = new Map<number, PointerEvent>();
     const down = (e: PointerEvent) => {
       if (e.button !== 0 && e.button !== 2) return;
@@ -104,6 +120,7 @@ export function Orbit({ cube, active, technical, points, heading, command, bound
     const move = (e: PointerEvent) => {
       const prev = pointers.get(e.pointerId);
       if (!prev) return;
+      busy();
       pose.adjusted = true;
       pointers.set(e.pointerId, e);
       const second = [...pointers.values()].find(p => p.pointerId !== e.pointerId);
@@ -126,6 +143,7 @@ export function Orbit({ cube, active, technical, points, heading, command, bound
     };
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
+      busy();
       pose.adjusted = true;
       pose.zoom = clamp(pose.zoom * Math.exp(clamp(e.deltaY * (e.deltaMode ? .04 : .0014), -.65, .65)), .015, 40);
       apply();
@@ -138,6 +156,8 @@ export function Orbit({ cube, active, technical, points, heading, command, bound
     canvas.addEventListener("contextmenu", menu);
     return () => {
       watch.disconnect();
+      stopTiles();
+      if (settle) sharpen();
       canvas.removeEventListener("pointerdown", down);
       canvas.removeEventListener("pointermove", move);
       canvas.removeEventListener("lostpointercapture", end);

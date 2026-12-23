@@ -81,7 +81,10 @@ viewer_tests() {
   done
   node docs/drawing/e2e/placement.cjs
   E2E_OUT="$(out clearance)" node docs/drawing/e2e/clearance.cjs
+  workspace_tests
+  NO_GL=1 workspace_tests
 }
+workspace_tests() { E2E_OUT="$(out workspace)" node docs/drawing/e2e/workspace.cjs; }
 # Máy chủ thứ hai mở đăng ký, có kho dữ liệu riêng.
 signup_test() {
   export E2E_ADMIN_PASSWORD="$(openssl rand -hex 12)"
@@ -106,7 +109,7 @@ workflow_tests() {
   E2E_IFC="$tmp/ifc" E2E_OUT="$(out ifc)" node docs/drawing/e2e/ifc.cjs
 }
 case "${E2E_GROUP:-all}" in
-  workspace) E2E_OUT="$(out workspace)" node docs/drawing/e2e/workspace.cjs ;;
+  workspace) workspace_tests ;;
   viewer) viewer_tests ;;
   workflow) workflow_tests ;;
   all) viewer_tests; workflow_tests ;;

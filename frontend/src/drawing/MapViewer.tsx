@@ -47,6 +47,8 @@ export function Background({ onWarning }: { onWarning: (message: string) => void
     // Cesium mặc định tra thông tin ảnh nền khi bấm; ở 2D mà ô nền chưa tải xong thì nó ném lỗi. Trang này không dùng.
     viewer.screenSpaceEventHandler.removeInputAction(ScreenSpaceEventType.LEFT_CLICK);
     viewer.screenSpaceEventHandler.removeInputAction(ScreenSpaceEventType.LEFT_DOUBLE_CLICK);
+    // Ô bản đồ ở phía chân trời chiếm phần lớn lệnh vẽ. Cho phần xa dùng ô thô hơn, phần gần giữ nguyên độ nét.
+    viewer.scene.fog.screenSpaceErrorFactor = 25;
     const layers = viewer.imageryLayers;
     const provider = new OpenStreetMapImageryProvider({
       url: "https://tile.openstreetmap.org/", maximumLevel: 19,
