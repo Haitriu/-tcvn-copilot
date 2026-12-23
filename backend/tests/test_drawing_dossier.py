@@ -1,0 +1,135 @@
+"""Danh mục hồ sơ pháp lý: lọc theo khai báo, lưu đánh dấu, không bao giờ kết luận hợp pháp."""
+
+from collections.abc import Iterator
+from datetime import date
+from io import BytesIO
+
+import pytest
+from app.api.main import create_app
+from app.core.config import Settings
+from app.drawing.dossier import Catalog, build, catalog, need
+from app.drawing.samples import DEFAULT_DIR
+from fastapi.testclient import TestClient
+from openpyxl import load_workbook
+from pydantic import ValidationError
+from sqlalchemy.orm import Session
+
+from tests.conftest import login_headers, make_user
+from tests.test_drawing_legal import PROJECT, ROOT
+
+AT = date(2026, 12, 23)
+PUBLIC = {"invest": "cong", "report": "nckt", "major": "co", "permit": "e", "live_road": "co", "minor_road": "khong"}
+SMALL = {"invest": "kinh_doanh", "report": "ktkt", "major": "khong", "permit": "khong", "live_road": "khong", "minor_road": "co"}
+ALWAYS = {"khao-sat", "quy-hoach", "tham-dinh-du-an", "quyet-dinh", "chung-chi", "mat-bang", "ban-ve-thi-cong",
+          "hop-dong", "nghiem-thu", "hoan-cong", "ban-giao", "thong-bao"}
+
+
+@pytest.fixture
+def client(settings: Settings, db: Session) -> Iterator[TestClient]:
+    make_user(db, "ky-su", "contributor")
+    make_user(db, "nguoi-xem", "viewer")
+    with TestClient(create_app(settings)) as test_client:
+        yield test_client
+
+
+def _needs(answers: dict[str, str]) -> dict[str, set[str]]:
+    out: dict[str, set[str]] = {"required": set(), "check": set(), "not_applicable": set()}
+    for item in catalog().items:
+        out[need(item, answers)].add(item.id)
+    return out
+
+
+def test_public_project_with_appraised_feasibility_study() -> None:
+    needs = _needs(PUBLIC)
+    assert needs["required"] == ALWAYS | {
+        "bcnckt", "tham-tra-thiet-ke", "an-toan-giao-thong", "tham-dinh-chuyen-mon", "thiet-ke-sau",
+        "ho-so-kem-thong-bao", "kiem-tra-nghiem-thu"}
+    # Điều 32 khoản 3 miễn giấy phép thi công cho nhiều dự án, nên không khẳng định là bắt buộc.
+    assert needs["check"] == {"giay-phep-thi-cong"}
+    assert needs["not_applicable"] == {"bcktkt", "giay-phep"}
+
+
+def test_small_private_project_needs_a_permit_but_no_agency_appraisal() -> None:
+    needs = _needs(SMALL)
+    assert needs["required"] == ALWAYS | {"bcktkt", "giay-phep"} and not needs["check"]
+
+
+@pytest.mark.parametrize(("changes", "expected"), [
+    ({}, "required"),
+    ({"invest": "ppp", "major": "khong"}, "required"),
+    ({"invest": "kinh_doanh"}, "required"),
+    ({"invest": "kinh_doanh", "major": "khong"}, "not_applicable"),
+    ({"invest": "kinh_doanh", "major": "unknown"}, "check"),
+    ({"invest": "unknown", "major": "khong"}, "check"),
+    ({"report": "ktkt"}, "not_applicable"),
+])
+def test_agency_appraisal_follows_article_27(changes: dict[str, str], expected: str) -> None:
+    item = next(i for i in catalog().items if i.id == "tham-dinh-chuyen-mon")
+    assert need(item, PUBLIC | changes) == expected
+
+
+def test_nothing_is_dropped_when_nothing_is_declared() -> None:
+    dossier = build(None, AT)
+    assert all(i.need != "not_applicable" for i in dossier.items)
+    assert "không phải kết luận hồ sơ hợp pháp" in dossier.message and any("chưa có luật sư" in w for w in dossier.warnings)
+
+
+def test_quotes_follow_the_amendment_date() -> None:
+    def docs(at: date) -> list[str]:
+        return [c.doc for c in next(i for i in build(None, at).items if i.id == "chung-chi").cites]
+
+    assert docs(date(2027, 2, 28)) == ["135/2025/QH15"]
+    assert docs(date(2027, 3, 1)) == ["146/2026/VBHN-LQ-VPQH"]
+    assert all(i.cites for at in (AT, date(2027, 3, 1)) for i in build(None, at).items)
+    assert any("Không dùng danh mục này" in w for w in build(None, date(2026, 6, 30)).warnings)
+    assert not any("Không dùng danh mục này" in w for w in build(None, date(2026, 7, 1)).warnings)
+
+
+def test_catalog_rejects_unknown_answers_and_sources() -> None:
+    raw = catalog().model_dump(by_alias=True)
+    raw["items"][2]["when"][0]["report"]["need"] = ["khong-co"]
+    with pytest.raises(ValidationError, match="câu trả lời lạ"):
+        Catalog.model_validate(raw)
+    raw = catalog().model_dump(by_alias=True)
+    raw["items"][0]["cites"][0]["doc"] = "1/2000/QH1"
+    with pytest.raises(ValidationError, match="chưa khai nguồn"):
+        Catalog.model_validate(raw)
+
+
+def test_save_reload_conflict_and_reports(client: TestClient) -> None:
+    headers = login_headers(client, "ky-su")
+    key = client.post(ROOT, headers=headers, json=PROJECT).json()["id"]
+    url = f"{ROOT}/{key}/legal-dossier"
+    assert client.get(url).status_code == 401
+    assert client.get(url, headers=headers).json()["version"] is None
+
+    body = {"answers": PUBLIC, "marks": {"khao-sat": {"state": "have", "note": " =1+1 <b>số 12</b> "}, "bcktkt": {"state": "missing"}}}
+    saved = client.put(url, headers=headers, json=body)
+    assert saved.status_code == 200 and saved.json()["updated_by"] == "ky-su"
+    again = client.get(url, headers=headers).json()
+    mark = next(i for i in again["items"] if i["id"] == "khao-sat")
+    assert (mark["state"], mark["user_note"]) == ("have", "=1+1 <b>số 12</b>")
+    # Mục không áp dụng vẫn giữ đánh dấu nhưng không được đếm.
+    assert "1 đã có, 0 chưa có" in again["message"]
+
+    assert client.put(url, headers=headers, json=body).status_code == 409
+    body["based_on"] = again["version"]
+    assert client.put(url, headers=headers, json=body | {"answers": {"invest": "la"}}).status_code == 422
+    assert client.put(url, headers=headers, json=body | {"marks": {"la": {"state": "have"}}}).status_code == 422
+    assert client.put(url, headers=headers, json=body).status_code == 200
+
+    viewer = login_headers(client, "nguoi-xem")
+    assert client.get(url, headers=viewer).status_code == 200
+    assert client.put(url, headers=viewer, json=body).status_code == 403
+    missing = f"{ROOT}/{'0' * 32}/legal-dossier"
+    assert client.get(missing, headers=headers).status_code == 404
+    assert client.put(missing, headers=headers, json=body).status_code == 404
+
+    data = (DEFAULT_DIR / "tuyen_mau.xml").read_bytes()
+    client.post(f"{ROOT}/{key}/files", headers=headers, files={"file": ("tuyen_mau.xml", data)}).raise_for_status()
+    client.post(f"{ROOT}/{key}/process", headers=headers).raise_for_status()
+    page = client.get(f"{ROOT}/{key}/report.html", headers=headers).text
+    assert "Danh mục hồ sơ pháp lý" in page and "&lt;b&gt;số 12" in page and "<b>số 12" not in page
+    book = load_workbook(BytesIO(client.get(f"{ROOT}/{key}/report.xlsx", headers=headers).content))
+    note = next(r[4] for r in book["Danh mục hồ sơ"].iter_rows() if r[4].value and "số 12" in r[4].value)
+    assert note.data_type == "s"

@@ -21,7 +21,7 @@ from app.core.db import get_db
 from app.drawing import index, pipeline
 from app.drawing.checks.geographic import row_polygon
 from app.drawing.geo import SAMPLE_DIR, KmPost, grid_convergence
-from app.drawing.legal_router import project_legal
+from app.drawing.legal_router import project_dossier, project_legal
 from app.drawing.models import Conclusion, LineString, Project, RoadModel, RuleMode, RuleOutcome, Violation
 from app.drawing.parsers.dxf import DEFAULT_LAYER, DxfPlan, parse_dxf, read_dxf_plan
 from app.drawing.parsers.ifc import parse_ifc, read_ifc_plan
@@ -446,6 +446,7 @@ def get_report(id: str, settings: _SETTINGS, db: Annotated[Session, Depends(get_
                 mode=result.mode,
                 conclusion=result.conclusion,
                 legal=project_legal(db, settings, id, date.today()),
+                dossier=project_dossier(settings, id, date.today()),
             ),
             media_type=_XLSX_TYPE,
             headers={"Content-Disposition": 'attachment; filename="bao-cao.xlsx"'},

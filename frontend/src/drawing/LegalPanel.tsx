@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { request } from "../api";
+import { DossierPanel } from "./DossierPanel";
 
 type Status = "in_force" | "partially_amended" | "expired" | "not_yet_effective" | "unknown" | "not_found";
 interface Reference {
@@ -45,8 +46,9 @@ export function LegalPanel({ id, active, version }: { id: string; active: boolea
   }, [id, active, at, version]);
 
   return <div className="legal-panel" data-testid="legal-panel">
+    <label>Xét tại ngày <input type="date" value={at} onChange={e => setAt(e.target.value)}/></label>
+    <DossierPanel id={id} active={active} at={at}/>
     <h3>Hiệu lực văn bản viện dẫn</h3>
-    <label>Tra hiệu lực tại ngày <input type="date" value={at} onChange={e => setAt(e.target.value)}/></label>
     {error && <p className="msg bad" role="alert">{error}</p>}
     {!check && !error && <p role="status">Đang tra hiệu lực…</p>}
     {check && <>

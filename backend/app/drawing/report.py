@@ -5,6 +5,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+from app.drawing.dossier import MARK_TEXT, NEED_TEXT, Dossier
 from app.drawing.legal import LegalCheck
 from app.drawing.models import Conclusion, RoadModel, RuleMode, RuleOutcome, Violation
 
@@ -44,6 +45,7 @@ def build_report_xlsx(
     mode: RuleMode | None = None,
     conclusion: Conclusion | None = None,
     legal: LegalCheck | None = None,
+    dossier: Dossier | None = None,
 ) -> bytes:
     workbook = Workbook()
     sheet = workbook.active
@@ -149,6 +151,24 @@ def build_report_xlsx(
         for note in legal.not_checked:
             sheet.append([note])
         for i, width in enumerate((30, 50, 24, 26, 70), 1):
+            sheet.column_dimensions[get_column_letter(i)].width = width
+        for row in sheet:
+            for cell in row:
+                if cell.data_type == "f":
+                    cell.data_type = "s"
+    if dossier is not None and dossier.version is not None:
+        sheet = workbook.create_sheet("Danh mục hồ sơ")
+        sheet.append([dossier.message])
+        sheet.append(["Giai đoạn", "Giấy tờ, bước", "Yêu cầu", "Tình trạng", "Ghi chú", "Căn cứ"])
+        for cell in sheet[2]:
+            cell.font = Font(bold=True, color="FFFFFF")
+            cell.fill = PatternFill("solid", fgColor="18516B")
+        for item in dossier.items:
+            sheet.append([item.stage, item.title, NEED_TEXT[item.need], MARK_TEXT[item.state], item.user_note,
+                          "; ".join(f"{c.at}, {c.doc}, trang {c.page}" for c in item.cites)])
+        for note in (*dossier.warnings, *(f"Chưa có căn cứ trong kho. {n}" for n in dossier.no_basis)):
+            sheet.append([note])
+        for i, width in enumerate((22, 60, 18, 18, 40, 60), 1):
             sheet.column_dimensions[get_column_letter(i)].width = width
         for row in sheet:
             for cell in row:
