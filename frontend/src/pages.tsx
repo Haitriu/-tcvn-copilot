@@ -20,7 +20,7 @@ function Msg({ ok, err }: { ok?: string; err?: string }) {
 }
 
 // ---- Hỏi đáp ------------------------------------------------------------------------------
-type Answer = { answer: string; grounded: boolean; confidence: number; citations: { chunk_id: number; quote: string }[]; rejected_citations: number; sources: { chunk_id: number; label: string; text: string; doc_number: string | null; note: string | null }[] };
+type Answer = { answer: string; model: string | null; grounded: boolean; confidence: number; citations: { chunk_id: number; quote: string }[]; rejected_citations: number; sources: { chunk_id: number; label: string; text: string; doc_number: string | null; note: string | null }[] };
 export function Ask() {
   const [q, setQ] = useState(""); const [at, setAt] = useState(""); const [res, setRes] = useState<Answer | null>(null);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState(""); const [sent, setSent] = useState<Record<number, string>>({});
@@ -42,6 +42,7 @@ export function Ask() {
       {res && (<>
         <h3>Trả lời {res.grounded ? <Badge v="ok" text={`có căn cứ · ${Math.round(res.confidence * 100)}%`} /> : <Badge v="warning" text="chưa có câu trả lời" />}</h3>
         <p>{res.answer}</p>
+        {res.model && <p className="muted">Do {res.model} viết từ các điều khoản bên dưới. Hãy đọc điều khoản gốc trước khi dùng.</p>}
         {res.rejected_citations > 0 && <p className="muted">{res.rejected_citations} trích dẫn không khớp nguyên văn đã bị loại.</p>}
         {res.citations.map((c, i) => <div className="quote" key={i}>“{c.quote}” <span className="muted">— đoạn #{c.chunk_id}</span></div>)}
         <h3>Nguồn truy xuất</h3>

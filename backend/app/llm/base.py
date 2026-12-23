@@ -21,6 +21,10 @@ class LLMError(RuntimeError):
     pass
 
 
+class LLMUnavailable(LLMError):
+    """Không gọi được mô hình (chưa đăng nhập, hết hạn mức, lỗi mạng). Khác với mô hình trả lời sai định dạng."""
+
+
 class LLMProvider(Protocol):
     def generate(self, system: str, user: str, *, model: str, max_tokens: int = 1024) -> LLMResult: ...
 

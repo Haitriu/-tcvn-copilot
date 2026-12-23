@@ -17,6 +17,7 @@ class Judgement:
     explanation: str
     citations: list[Citation]
     rejected: list[Citation]
+    failed: bool = False  # mô hình lỗi, khác với "không đủ căn cứ"
 
 
 def judge(llm: LLMProvider, statement: str, passages: list[Passage], *, model: str) -> Judgement:
@@ -30,7 +31,7 @@ def judge(llm: LLMProvider, statement: str, passages: list[Passage], *, model: s
         raw = [Citation(int(c["chunk_id"]), str(c["quote"])) for c in data.get("citations", [])]
         explanation = str(data.get("explanation", ""))
     except (LLMError, KeyError, TypeError, ValueError, AttributeError):
-        return Judgement("unclear", "Không phân tích được phản hồi của mô hình.", [], [])
+        return Judgement("unclear", "Không phân tích được phản hồi của mô hình.", [], [], failed=True)
     valid, rejected = verify_citations(raw, passages)
     if verdict not in ("consistent", "inconsistent") or not valid:
         return Judgement("unclear", explanation or "Không đủ căn cứ.", valid, rejected)

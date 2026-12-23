@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     llm_model_extract: str = "claude-haiku-5-5"
     llm_model_judge: str = "claude-sonnet-5-5"
     embedder: str = "fake"
+    personal_ai: bool = False  # dùng gói Claude/ChatGPT đã đăng nhập trên máy này; chỉ cho máy cá nhân
 
     @model_validator(mode="after")
     def resolve_defaults(self) -> Self:
@@ -41,6 +42,8 @@ class Settings(BaseSettings):
             self.jwt_secret.strip() in ("", DEV_JWT_SECRET) or len(self.jwt_secret.encode()) < 32
         ):
             raise ValueError("Cần cấu hình JWT_SECRET riêng cho môi trường prod")
+        if self.env == "prod" and self.personal_ai:
+            raise ValueError("PERSONAL_AI chỉ dùng trên máy cá nhân, không dùng cho máy chủ nhiều người")
         return self
 
 

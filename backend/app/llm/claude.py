@@ -2,7 +2,7 @@
 
 import anthropic
 
-from app.llm.base import LLMError, LLMResult
+from app.llm.base import LLMResult, LLMUnavailable
 
 
 class ClaudeProvider:
@@ -19,7 +19,7 @@ class ClaudeProvider:
                 messages=[{"role": "user", "content": user}],
             )
         except anthropic.APIError as exc:
-            raise LLMError(f"Lỗi gọi Claude: {exc.__class__.__name__}") from None
+            raise LLMUnavailable(f"Lỗi gọi Claude: {exc.__class__.__name__}") from None
         text = "".join(block.text for block in message.content if getattr(block, "type", "") == "text")
         usage = message.usage
         return LLMResult(
