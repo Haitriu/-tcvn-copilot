@@ -3,12 +3,13 @@ import type { Drawing, Violation } from "./api";
 import type { BridgeFile } from "./bridge";
 import { angle, horizontal as isLevel, sides, type Mark, type Side } from "./SectionTools";
 import { metres, profileAt } from "./ProfileChart";
+import { CrossSectionDrawing, downloadSection, useCrossSection } from "./CrossSection";
 
 type Element = { name: string; side: string; width: number; count?: number | null };
 type Section = { sta_from: number; sta_to: number; elements: Element[] };
 type Line = { sta_start: number; length: number; type?: string; start?: number[]; bearing_deg?: number };
 type Props = {
-  drawing: Drawing; bridge: BridgeFile | null; station: number; cuts: Mark[]; side: Side;
+  id: string; drawing: Drawing; bridge: BridgeFile | null; station: number; cuts: Mark[]; side: Side;
   view: string; setView: (view:string)=>void;
   violations: Violation[]; selected?: string; onSelect: (id: string) => void;
   onSpan: (index: number) => void; onCut: (mark: Mark) => void; onPick: (id: string) => void;
@@ -60,9 +61,11 @@ function Dimension({ a, b, y, value }: { a: number; b: number; y: number; value:
 
 const labels = ["A","B"];
 const stationLabel = (x: number) => metres(x,2)+" m";
-export function CadSheet({ drawing, bridge, station, cuts, violations, selected, onSelect, onCut, onPick, onSpan, side, view, setView }: Props) {
+export function CadSheet({ id, drawing, bridge, station, cuts, violations, selected, onSelect, onCut, onPick, onSpan, side, view, setView }: Props) {
   const transverse = side==="forward" || side==="back";
   const [zoom,setZoom] = useState(1);
+  const cross = useCrossSection(id, station, bridge, drawing, view==="Mặt cắt" && transverse);
+  const [saveError, setSaveError] = useState("");
   const hatch = useId().replace(/:/g, "");
   const { horizontal, vertical } = drawing.model.alignment;
   const [start,end] = limits(drawing);
@@ -214,25 +217,25 @@ export function CadSheet({ drawing, bridge, station, cuts, violations, selected,
   }
 
   function section() {
+    if (transverse) return cross.data ? <CrossSectionDrawing data={cross.data} reverse={side==="back"} fill={ink}/> :
+      <text x="55" y="162">{cross.error ? "Chưa vẽ được: "+cross.error : "Đang tính mặt cắt…"}</text>;
     if (!width) return <text x="55" y="162">Thiếu bề rộng mặt cắt tại đây.</text>;
     const total=width.left+width.right;
     if (!(total>0)) return <text x="55" y="162">Thiếu kích thước hợp lệ.</text>;
-    const reverse=side==="back";
-    const k=700/total, c=100+k*(reverse?width.right:width.left);
+    const k=700/total, c=100+k*width.left;
     const depth=span?.deck_depth;
     const height=depth ? k*depth : 0;
     const names:Record<string,string> = {lan_xe:"Làn xe",lan_dung_khan_cap:"Làn dừng",dai_phan_cach:"Phân cách"};
     const pieces = (side: string) => width.parts.filter(e=>e.side===side || (side!=="center" && e.side==="both"))
       .flatMap(e=>Array.from({length:e.count??1},()=>e));
     const bands = [...pieces("left").reverse(),...pieces("center"),...pieces("right")];
-    if (reverse) bands.reverse();
     let u=100;
     return <>
-      <text x="50" y="100">{transverse?"BỀ RỘNG KHAI BÁO":"THAM CHIẾU NGANG"} · {stationLabel(station)}</text>
+      <text x="50" y="100">THAM CHIẾU NGANG · {stationLabel(station)}</text>
       <text x="850" y="100" textAnchor="end">{sides[side]}</text>
       <Dimension a={100} b={800} y={145} value={total}/>
-      <Dimension a={100} b={c} y={184} value={reverse?width.right:width.left}/>
-      <Dimension a={c} b={800} y={184} value={reverse?width.left:width.right}/>
+      <Dimension a={100} b={c} y={184} value={width.left}/>
+      <Dimension a={c} b={800} y={184} value={width.right}/>
       <path className="guide" d="M100 134V272 M800 134V272"/>
       {bands.map((band,i)=>{
         const a=u, b=u+band.width*k;
@@ -265,6 +268,8 @@ export function CadSheet({ drawing, bridge, station, cuts, violations, selected,
     <div className="vis-tools">
       {["Bình đồ","Trắc dọc","Mặt cắt"].map(t=><button key={t} aria-pressed={view===t} onClick={()=>setView(t)}>{t}</button>)}
       <button onClick={()=>setZoom(zoom===1?1.75:1)}>{zoom===1?"Phóng to":"Vừa tờ"}</button>
+      {view==="Mặt cắt" && cross.data && <button onClick={()=>{setSaveError("");
+        downloadSection(id,station,bridge).catch(e=>setSaveError("Chưa tải được: "+(e instanceof Error?e.message:e)));}}>Tải DXF</button>}
     </div>
     <div className={zoom===1?"paper fit-sheet":"paper"}>
       <svg viewBox="0 0 900 540" data-sheet={view} role="img" aria-label={view} style={{width:zoom*100+"%"}}>
@@ -291,7 +296,8 @@ export function CadSheet({ drawing, bridge, station, cuts, violations, selected,
       {view==="Mặt cắt" && width && <span>Trái {stationLabel(width.left)} · Phải {stationLabel(width.right)}</span>}
       {span && <span>Nhịp {spans.indexOf(span)+1} · {stationLabel(span.to-span.from)} · {span.girder_type}</span>}
     </div>
-    {view==="Mặt cắt" && <small className="section-status">{transverse?"Sơ đồ kích thước. Chưa có biên cắt thực để đo.":
-      "Chỉ có sơ đồ bề rộng ngang tại cọc. Chưa có biên cắt theo hướng này. Không dùng để đo."}</small>}
+    {view==="Mặt cắt" && <small className="section-status">{!transverse ?
+      "Chỉ có sơ đồ bề rộng ngang tại cọc. Chưa có biên cắt theo hướng này. Không dùng để đo." : cross.data ?
+      ["Tính từ mô hình, không phải từ hình 3D.", ...cross.data.warnings].join(" ") : ""}{saveError && " "+saveError}</small>}
   </div>;
 }
