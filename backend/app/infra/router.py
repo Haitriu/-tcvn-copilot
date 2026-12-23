@@ -272,7 +272,7 @@ def declare_bridge(
     )
     note = (
         f"do {user.username} khai báo bằng biểu mẫu lúc {record.declared_at:%Y-%m-%d %H:%M} UTC trên phiên bản tuyến "
-        f"{road_revision} ({road.source.file}). Chưa tính kết cấu, chưa kiểm khả năng chịu lực."
+        f"{road_revision} ({road.source.file}). {"Kích thước là số giả định. " if form.assumed else ""}Chưa tính kết cấu, chưa kiểm khả năng chịu lực."
     )
     try:
         infra, build = declare(road, form, note=note)
@@ -402,6 +402,8 @@ def export_bridge(
     except (ValueError, ProjError) as exc:
         raise HTTPException(422, str(exc)) from exc
     if format == "step":
+        if sum(len(p.mesh.faces) for p in pieces) > export.MAX_STEP_FACES:
+            raise HTTPException(422, "Cầu có quá nhiều chi tiết nhỏ để xuất STEP. Hãy bỏ cột lan can hoặc bớt cọc, hoặc tải 3MF.")
         data, media = export.to_step(pieces, f"Cầu {bridge.id}"), export.STEP
     else:
         make, media = (export.to_stl, export.STL) if format == "stl" else (export.to_3mf, export.THREEMF)

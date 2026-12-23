@@ -53,10 +53,10 @@ function Reference({ stage, model }: { stage: Stage; model: StudioModel }) {
     {name && <>
       <p className="studio-hint" data-testid="studio-reference-size">{name}{size && ` · ${size.map(v => vn(v)).join(" × ")} m`}</p>
       <Choice label="Đơn vị trong tệp" value={String(o.unit)} options={[["0.001", "mm"], ["0.01", "cm"], ["1", "m"]]} onChange={v => setO({ ...o, unit: Number(v) })}/>
-      <Num label="Lý trình" step={1} value={o.sta} onChange={sta => setO({ ...o, sta })}/>
-      <Num label="Lệch khỏi tim" step={1} value={o.side} onChange={side => setO({ ...o, side })}/>
-      <Num label="Nâng khỏi nền" step={.5} value={o.up} onChange={up => setO({ ...o, up })}/>
-      <Num label="Xoay" unit="độ" step={15} value={o.turn} onChange={turn => setO({ ...o, turn })}/>
+      <Num label="Lý trình" step={1} value={o.sta} signed onChange={sta => setO({ ...o, sta })}/>
+      <Num label="Lệch khỏi tim" step={1} value={o.side} signed onChange={side => setO({ ...o, side })}/>
+      <Num label="Nâng khỏi nền" step={.5} value={o.up} signed onChange={up => setO({ ...o, up })}/>
+      <Num label="Xoay" unit="độ" step={15} value={o.turn} signed onChange={turn => setO({ ...o, turn })}/>
       <Check label="Tệp có trục Y hướng lên" value={o.standing} onChange={standing => setO({ ...o, standing })}/>
       <button type="button" onClick={() => { stage.setReference(null); setName(""); setSize(null); }}>Bỏ mô hình này</button>
     </>}

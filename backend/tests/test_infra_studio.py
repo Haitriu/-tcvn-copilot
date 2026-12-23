@@ -114,6 +114,19 @@ def test_simple_span_matches_the_textbook() -> None:
     assert len(truck.truck_sta) == len(truck.truck_deflection_mm) == 25
 
 
+@pytest.mark.parametrize("count", [10, 16, 48, 200])
+def test_truck_reaches_the_middle_of_every_span(count: int) -> None:
+    length, truck = 160 / count, 60_000
+    infra, bridge, _ = _bridge((length,) * count)
+    r = estimate(infra, bridge, _given(truck_kn=truck))
+    assert [s.moment_max_knm for s in r.spans] == pytest.approx([truck * length / 4] * count, rel=1e-3)
+    assert r.reactions_kn == pytest.approx([truck] * (count + 1), rel=1e-3)
+    assert max(max(row) for row in r.truck_deflection_mm) > 0.8 * max(r.deflection_mm) > 0
+    assert len(r.truck_sta) * len(r.sta) < 130_000
+    joined = estimate(infra, bridge, _given(scheme="continuous", truck_kn=truck))
+    assert min(s.moment_max_knm for s in joined.spans) > truck * length / 8
+
+
 def test_two_continuous_spans_match_the_textbook() -> None:
     infra, bridge, p = _bridge((30, 30))
     w = 100.0
@@ -123,6 +136,16 @@ def test_two_continuous_spans_match_the_textbook() -> None:
     assert r.reactions_kn == pytest.approx([3 / 8 * w * 30, 10 / 8 * w * 30, 3 / 8 * w * 30], rel=1e-3)
     assert r.tension_mpa[24] == pytest.approx(w * 112.5 * p.centroid / p.inertia / 1000, rel=1e-3)
     assert r.spans[0].deflection_mm == pytest.approx(w * 30**4 / 184.6 / (E * 1000 * p.inertia) * 1000, rel=5e-3)
+
+
+def test_joint_shows_the_weaker_of_two_unequal_spans() -> None:
+    infra, bridge, deep = _bridge((30, 30))
+    bridge.spans[1].deck_depth = 1.2
+    shallow = section_properties(*girder_rings(bridge.spans[1].shape, 7, 7, 1.2))
+    r = estimate(infra, bridge, _given(scheme="continuous", live_kn_m=100))
+    moment = -r.moment_min_knm[24]
+    assert r.tension_mpa[24] == pytest.approx(moment * shallow.centroid / shallow.inertia / 1000, rel=1e-3)
+    assert r.tension_mpa[24] > moment * deep.centroid / deep.inertia / 1000
 
 
 def test_truck_on_one_span_does_not_bend_a_separate_span() -> None:
@@ -183,6 +206,18 @@ def _get(form: BridgeForm, path: str) -> object:
     ("bệ trụ dày 2 m", {"pier.foundation.depth": 2}),
     ("lan can cao 1,1 m", {"barrier.height": 1.1}),
     ("mố dài 5 m", {"abutment.length": 5}),
+    ("bớt nhịp 2 đi 5 m", {"spans.0.length": 30, "spans.1.length": 45, "spans.2.length": 30}),
+    ("nhịp 2 dài hơn 5 m", {"spans.1.length": 55}),
+    ("nhịp 2 ngắn lại 5 m", {"spans.1.length": 45}),
+    ("nhịp 2 cao hơn 20 cm", {"spans.1.deck_depth": 2.2, "spans.1.length": 50}),
+    ("nhịp 3 nên dài khoảng 55 m", {"spans.2.length": 55, "ground_m": DETAIL["ground_m"]}),
+    ("bề ngang trụ 3 m", {"pier.across": 3, "pier.foundation.across": DETAIL["pier"]["foundation"]["across"]}),
+    ("bệ rộng 9 m", {"pier.foundation.across": 9}),
+    ("lớp bê tông bản trên nhịp 1 dày 30 cm", {"spans.0.shape.top_slab": 0.3, "pier.foundation.depth": DETAIL["pier"]["foundation"]["depth"]}),
+    ("nền ở cao độ 5,5 m", {"ground_m": 5.5}),
+    ("nhip 2 dai 55 m", {"spans.1.length": 55}),
+    ("be tru day 2 m", {"pier.foundation.depth": 2}),
+    ("mo dai 5 m", {"abutment.length": 5}),
     ("cầu dẫn đầu dài 80 m", {"approach_start.length": 80, "approach_end.length": 60}),
     ("giảm chiều cao dầm nhịp 2 10%", {"spans.1.deck_depth": 1.8}),
     ("nhịp 2 dài 55 m, trụ rộng 1,6 m và lan can cao 1 m", {"spans.1.length": 55, "pier.across": 1.6, "barrier.height": 1}),
@@ -224,7 +259,8 @@ def test_missing_part_is_not_invented_by_words() -> None:
         read_command(BridgeForm.model_validate(_FORM), "xà mũ cao 1 m")
 
 
-@pytest.mark.parametrize("text", ["làm cầu đẹp hơn", "nhịp 2", "nhịp 2 dài 50 hoặc 60 m", "sơn màu xanh"])
+@pytest.mark.parametrize("text", ["làm cầu đẹp hơn", "nhịp 2 rộng 12 m", "nhịp 3 dài gấp 2 lần", "mố cao 5 m",
+                                  "bỏ nhịp 2 dài 30 m", "đừng cho nhịp 2 dài 55 m", "dầm cao lên 20 cm", "lý trình đầu cầu 1.250 m", "nhịp 2", "nhịp 2 dài 50 hoặc 60 m", "sơn màu xanh"])
 def test_unclear_sentences_change_nothing(text: str) -> None:
     form = BridgeForm.model_validate(DETAIL)
     result = read_command(form, text)
@@ -324,3 +360,24 @@ def test_step_export_follows_the_mesh_of_a_plain_bridge() -> None:
     infra = declare(_road(), BridgeForm.model_validate(_FORM), note="thử")[0]
     pieces = bridge_meshes(infra, "C1", ground=6.0).pieces
     assert to_step(pieces, "C1").count(b"MANIFOLD_SOLID_BREP") == len(pieces)
+
+
+@pytest.mark.parametrize("change", [
+    {"barrier": {**DETAIL["barrier"], "rail": {"height": 0.3, "diameter": 0.05, "post_spacing": 1e-6}}},
+    {"spans": [{**DETAIL["spans"][0], "length": 0.5}] * 60,
+     "pier": {**DETAIL["pier"], "foundation": {**DETAIL["pier"]["foundation"], "piles": {
+         "rows": 20, "columns": 20, "spacing": 0.2, "diameter": 0.1, "length": 5}}}},
+])
+def test_oversized_detail_is_refused_before_building(client: TestClient, change: dict) -> None:  # noqa: F811
+    reply = client.post(_project(client, _SKETCH) + "/infra/bridge/preview", json={**DETAIL, **change})
+    assert reply.status_code == 422 and "vượt giới hạn" in reply.json()["detail"]
+
+
+def test_assumed_numbers_stay_marked_after_saving(client: TestClient) -> None:  # noqa: F811
+    base = _project(client, _SKETCH) + "/infra"
+    assert client.post(base + "/bridge", json={**DETAIL, "assumed": True}).status_code == 200
+    assert client.get(base + "/bridge").json()["declaration"]["form"]["assumed"] is True
+    assert "số giả định" in json.dumps(client.get(base).json(), ensure_ascii=False)
+    ops = '{"ops":[{"op":"set","path":"assumed","value":false}]}'
+    with pytest.raises(LLMError):
+        ask_ai(FakeLLM(responses=[ops, ops]), BridgeForm.model_validate({**DETAIL, "assumed": True}), "số này là thật", model="m")

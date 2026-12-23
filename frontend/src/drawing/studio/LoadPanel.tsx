@@ -21,7 +21,7 @@ export function LoadPanel({ id, form, active, onField }: {
   const [boost, setBoost] = useState(1);
   const [truck, setTruck] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
-  const [guess, setGuess] = useState(false);
+  const [guess, setGuess] = useState<Set<keyof Draft>>(new Set());
   const report = useRef(onField);
   report.current = onField;
   const ready = given.e_mpa !== null && given.density_kn_m3 !== null;
@@ -57,17 +57,17 @@ export function LoadPanel({ id, form, active, onField }: {
     return () => clearInterval(timer);
   }, [playing, result]);
 
-  const put = (key: keyof Draft) => (v: number) => { setGuess(false); setGiven(g => ({ ...g, [key]: v })); };
+  const put = (key: keyof Draft) => (v: number) => { setGuess(old => new Set([...old].filter(k => k !== key))); setGiven(g => ({ ...g, [key]: v })); };
   return <>
-    <p className="studio-hint">Ước tính uốn của dầm để so các phương án. <strong>Không phải tính toán kết cấu</strong> và không kết luận cầu đủ bền. Cầu bê tông thật có cáp dự ứng lực nén trước, phần đó chưa tính ở đây nên ứng suất kéo hiện cao hơn thực tế.</p>
+    <p className="studio-hint">Ước tính uốn của dầm để so các phương án. <strong>Không phải tính toán kết cấu</strong> và không kết luận cầu đủ bền. Cầu bê tông thật có cáp dự ứng lực nén trước, tải xe lệch về một phía và chịu xoắn, các phần đó chưa tính ở đây. Ứng suất thật có thể thấp hơn hoặc cao hơn số này.</p>
     <Choice label="Sơ đồ kết cấu" value={given.scheme} options={[["simple", "Nhịp rời"], ["continuous", "Nhịp liên tục"]]} onChange={scheme => setGiven(g => ({ ...g, scheme }))}/>
     <Num label="Mô đun đàn hồi" unit="MPa" step={500} value={given.e_mpa} onChange={put("e_mpa")}/>
-    <Num label="Trọng lượng riêng" unit="kN/m³" step={.5} value={given.density_kn_m3} onChange={put("density_kn_m3")}/>
-    <Num label="Lớp phủ, lan can" unit="kN/m" step={5} value={given.dead_kn_m} onChange={put("dead_kn_m")}/>
-    <Num label="Tải rải đều" unit="kN/m" step={5} value={given.live_kn_m} onChange={put("live_kn_m")}/>
-    <Num label="Một xe tải" unit="kN" step={50} value={given.truck_kn} onChange={put("truck_kn")}/>
-    {!ready && <button type="button" className="p" onClick={() => { setGuess(true); setGiven({ ...assumed, scheme: given.scheme }); }}>Điền số giả định</button>}
-    {guess && <p className="msg warning">Các số trên là số giả định để thử, không lấy từ tiêu chuẩn. Hãy thay bằng số của hồ sơ.</p>}
+    <Num label="Trọng lượng riêng" unit="kN/m³" step={.5} min={0} value={given.density_kn_m3} onChange={put("density_kn_m3")}/>
+    <Num label="Lớp phủ, lan can" unit="kN/m" step={5} min={0} value={given.dead_kn_m} onChange={put("dead_kn_m")}/>
+    <Num label="Tải rải đều" unit="kN/m" step={5} min={0} value={given.live_kn_m} onChange={put("live_kn_m")}/>
+    <Num label="Một xe tải" unit="kN" step={50} min={0} value={given.truck_kn} onChange={put("truck_kn")}/>
+    {!ready && <button type="button" className="p" onClick={() => { setGuess(new Set(["e_mpa", "density_kn_m3", "dead_kn_m", "live_kn_m", "truck_kn"])); setGiven({ ...assumed, scheme: given.scheme }); }}>Điền số giả định</button>}
+    {guess.size > 0 && <p className="msg warning">{guess.size === 5 ? "Các số trên" : `Còn ${guess.size} số`} là số giả định để thử, không lấy từ tiêu chuẩn. Hãy thay bằng số của hồ sơ.</p>}
     {error && <p className="msg bad" role="alert">{error}</p>}
     {result && <div data-testid="studio-strength">
       <Choice label="Tô màu theo" value={show} options={[["tension", "Ứng suất kéo"], ["sag", "Độ võng"]]} onChange={setShow}/>

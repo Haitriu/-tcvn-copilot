@@ -6,6 +6,7 @@ phép sửa trong danh sách cho phép. Dù ai đọc, kết quả chỉ là b�
 
 import json
 import re
+import unicodedata
 from copy import deepcopy
 from typing import Any, Literal
 
@@ -22,10 +23,10 @@ _SPAN = {
     "shape.bottom_slab": ("bề dày bản đáy", "m", r"ban day"),
     "shape.top_width": ("bề rộng hộp phía trên", "m", r"(?:be |bo |chieu )?rong (?:hop )?(?:phia )?tren"),
     "shape.bottom_width": ("bề rộng đáy hộp", "m", r"(?:be |bo |chieu )?rong day(?: hop)?|day hop(?: rong)?"),
-    "shape.cells": ("số khoang", "", r"khoang(?! cach)"),
+    "shape.cells": ("số khoang", "", r"so khoang|\d+ khoang(?! cach)"),
     "shape.spacing": ("khoảng cách dầm", "m", r"khoang cach(?: cac)? dam|dam cach nhau"),
-    "deck_depth": ("chiều cao kết cấu", "m", r"(?:chieu )?cao|(?:chieu |be )?day"),
-    "length": ("chiều dài", "m", r"(?:chieu )?dai|khau do"),
+    "deck_depth": ("chiều cao kết cấu", "m", r"(?:chieu )?cao|(?:chieu |be )?day|thap|mong"),
+    "length": ("chiều dài", "m", r"(?:chieu )?dai|khau do|ngan"),
 }
 _CAP = {"depth": ("chiều cao xà mũ", "m", r"cao|day"), "along": ("bề rộng xà mũ dọc tuyến", "m", r"doc"),
         "across": ("chiều dài xà mũ", "m", r"rong|dai|ngang")}
@@ -35,14 +36,17 @@ _PILE = {"diameter": ("đường kính cọc", "m", r"duong kinh|to"), "length":
          "spacing": ("khoảng cách cọc", "m", r"khoang cach|cach"), "rows": ("số hàng cọc dọc tuyến", "", r"hang|doc"),
          "columns": ("số cọc mỗi hàng", "", r"moi hang|ngang|cot")}
 _PIER = {"spacing": ("khoảng cách cột trụ", "m", r"khoang cach|cach nhau"), "columns": ("số cột mỗi trụ", "", r"so cot|co \d+ cot|\d+ cot"),
-         "across": ("kích thước trụ ngang tuyến", "m", r"rong|ngang|duong kinh|to"), "along": ("kích thước trụ dọc tuyến", "m", r"day|doc|dai")}
+         "across": ("kích thước trụ ngang tuyến", "m", r"rong|ngang|duong kinh|to|hep"), "along": ("kích thước trụ dọc tuyến", "m", r"day|doc|dai")}
 _BARRIER = {"height": ("chiều cao gờ lan can", "m", r"cao"), "width": ("bề rộng gờ lan can", "m", r"rong|day")}
 _NUMBER = r"\d+(?:[.,]\d+)?"
 _UNIT = {"mm": 0.001, "cm": 0.01, "m": 1.0, "met": 1.0, "": 1.0}
 _VALUE = re.compile(rf"({_NUMBER})\s*(%|phan tram|mm|cm|met|m)?(?![\w])")
-_UP, _DOWN = r"tang|them|noi dai|mo rong|nang|dai ra|rong ra", r"giam|bot|rut ngan|thu hep|ha"
+_UP, _DOWN = r"tang|them|noi dai|mo rong|nang|(?:dai|rong|cao|day|to|lon) (?:ra|hon)",\
+    r"giam|bot|rut ngan|thu hep|ha|(?:ngan|thap|hep|mong|nho) (?:hon|lai|di|bot)"
 _EXACT = r"\blen\b|\bxuong\b|\bcon\b|\bthanh\b|\bbang\b|\bla\b"
-_COUNTS = {"shape.cells", "rows", "columns"}
+#: Câu có các từ này cần người (hoặc AI) hiểu nghĩa, không đọc theo mẫu.
+_UNSURE = re.compile(r"\b(?:gap|lan(?! can)|khong|chua)\b")
+_OTHER_SIZE = r"rong|hep|cao|thap|day|mong|sau|ngang|doc|duong kinh|ban|hop"
 
 
 class Change(BaseModel):
@@ -163,6 +167,8 @@ def _amount(clause: str) -> tuple[float, str] | None:
     found = [m for m in _VALUE.finditer(clause)]
     if len(found) != 1:
         return None
+    if re.fullmatch(r"[1-9]\d{0,2}\.\d{3}", found[0][1]):  # 1.250: một nghìn hai trăm rưỡi hay 1,25?
+        return None
     value, unit = float(found[0][1].replace(",", ".")), found[0][2] or ""
     up, down = re.search(rf"\b(?:{_UP})\b", clause), re.search(rf"\b(?:{_DOWN})\b", clause)
     if unit in ("%", "phan tram"):
@@ -170,6 +176,8 @@ def _amount(clause: str) -> tuple[float, str] | None:
             return None
         return 1 + (value if up else -value) / 100, "times"
     value *= _UNIT[unit]
+    if not (up or down) and re.search(r"\b(?:len|xuong)\b(?! con\b)", clause):  # "cao lên 20 cm": thêm hay thành?
+        return None
     if (up or down) and not re.search(_EXACT, clause[: found[0].start()]):
         return (value if up else -value), "add"
     return value, "set"
@@ -181,11 +189,14 @@ def _clause(edit: _Editor, clause: str) -> bool:
         edit.add_span(float(m[2].replace(",", ".")), 1 if m[1] in (None, "mot") else int(m[1]), bool(re.search(r"\bdau\b", clause)))
         return True
     if re.search(r"\b(?:bo|xoa|bot)\s+nhip\b", clause):
-        picked, _ = _spans(clause, len(spans))
-        if len(picked) != 1:
+        picked, rest = _spans(clause, len(spans))
+        if not _VALUE.search(rest):
+            if len(picked) != 1:
+                return False
+            edit.remove_span(picked[0])
+            return True
+        if not re.search(r"\bbot\s+nhip\b", clause):  # "bớt nhịp 2 đi 5 m" là rút ngắn, còn "bỏ nhịp 2 dài 30 m" thì không rõ
             return False
-        edit.remove_span(picked[0])
-        return True
     if re.search(r"\btru\b", clause) and re.search(r"\btron\b|\bchu nhat\b|\bvuong\b", clause) and not _VALUE.search(clause):
         edit.set("pier.round", "trụ tròn", "", bool(re.search(r"\btron\b", clause)))
         return True
@@ -200,23 +211,25 @@ def _clause(edit: _Editor, clause: str) -> bool:
     value, mode = amount
     for word, prefix, fields, missing in (
         (r"xa mu", "pier.cap.", _CAP, "xà mũ"), (r"coc", "pier.foundation.piles.", _PILE, "cọc"),
-        (r"be(?! (?:rong|day))", "pier.foundation.", _FOOTING, "bệ trụ"), (r"lan can|go chan", "barrier.", _BARRIER, "lan can"),
+        (r"mongbe", "pier.foundation.", _FOOTING, "bệ trụ"), (r"lan can|go chan", "barrier.", _BARRIER, "lan can"),
     ):
         if re.search(rf"\b(?:{word})\b", clause):
             name = _pick(fields, clause)
             if name is None:
                 return False
-            if word == r"coc" and re.search(r"\bmo\b", clause) or word.startswith("be") and re.search(r"\bmo\b", clause):
+            if word in ("coc", "mongbe") and re.search(r"\bmocau\b", clause):
                 prefix = prefix.replace("pier.", "abutment.")
             label, unit, _ = fields[name]
             edit.set(prefix + name, label if name else missing, unit, value, mode)
             return True
+    if re.search(r"\bcau dan\b|\bmocau\b", clause) and re.search(rf"\b(?:{_OTHER_SIZE.replace('|doc', '')})\b", clause):
+        return False  # chỉ chiều dài là số liệu của mố và cầu dẫn
     if re.search(r"\bcau dan\b", clause):
         ends = ["approach_start"] if re.search(r"\bdau\b", clause) else ["approach_end"] if re.search(r"\bcuoi\b", clause) else ["approach_start", "approach_end"]
         for end in ends:
             edit.set(end + ".length", "chiều dài cầu dẫn " + ("đầu" if end.endswith("start") else "cuối"), "m", value, mode)
         return True
-    if re.search(r"\bmo\b(?! rong)", clause):
+    if re.search(r"\bmocau\b", clause):
         edit.set("abutment.length", "chiều dài mố", "m", value, mode)
         return True
     if re.search(r"\btru\b", clause):
@@ -228,16 +241,29 @@ def _clause(edit: _Editor, clause: str) -> bool:
     if re.search(r"\bdau cau\b|\bly trinh\b", clause):
         edit.set("sta_from", "lý trình đầu cầu", "m", value, mode)
         return True
-    if re.search(r"\b(?:cao do )?nen\b", clause):
+    if re.search(r"\bnendat\b", clause):
         edit.set("ground_m", "cao độ nền", "m", value, mode)
         return True
-    name = _pick(_SPAN, rest) or ("length" if named else None)
+    name = _pick(_SPAN, rest) or ("length" if named and not re.search(rf"\b(?:{_OTHER_SIZE})\b", rest) else None)
     if name is None or not re.search(r"\bnhip\b|\bdam\b|\bsuon\b|\bban\b|\bkhoang\b|\bhop\b|\bket cau\b", clause):
         return False
     label, unit, _ = _SPAN[name]
     for i in picked:
         edit.set(f"spans.{i}.{name}", f"{label} nhịp {i + 1}", unit, value, mode)
     return True
+
+
+def _plain(text: str) -> str:
+    """Bỏ dấu để so mẫu, nhưng giữ phân biệt các từ chỉ khác nhau ở dấu: bệ và bề, nền và nên, mố và mở."""
+    low = unicodedata.normalize("NFC", text).lower()
+    if fold(low) != low:
+        low = re.sub(r"\bbê tông\b|\bbề\b|\bnên\b", " ", low)
+        low = re.sub(r"\bbệ\b", "mongbe", re.sub(r"\bnền\b", "nendat", re.sub(r"\bmố\b", "mocau", low)))
+        low = re.sub(r"\bđừng\b", "khong", re.sub(r"\bdừng\b|\bdựng\b|\bđúng\b|\bdùng\b|\blần\b(?= lượt)", " ", low))
+        return re.sub(r"\s+", " ", fold(low)).strip()
+    low = re.sub(r"\bbe tong\b", " ", low)
+    low = re.sub(r"\bbe\b(?! (?:rong|day|ngang|cao)\b)", "mongbe", low)
+    return re.sub(r"\s+", " ", re.sub(r"\bnen\b", "nendat", re.sub(r"\bmo\b(?! rong)", "mocau", low))).strip()
 
 
 def _split(text: str) -> list[str]:
@@ -250,7 +276,8 @@ def read_command(form: BridgeForm, text: str) -> CommandResult:
     for part in _split(text):
         before = deepcopy(edit.data), list(edit.changes)
         try:
-            known = _clause(edit, fold(part))
+            plain = _plain(part)
+            known = not _UNSURE.search(plain) and _clause(edit, plain)
         except CommandError as exc:
             raise CommandError(f"“{part}”: {exc}") from exc
         if not known:
@@ -319,7 +346,7 @@ def ask_ai(llm: LLMProvider, form: BridgeForm, text: str, *, model: str) -> Comm
                     edit.add_span(float(op.value), first=op.at == "start")
                 elif op.op == "remove_span" and op.index is not None:
                     edit.remove_span(op.index)
-                elif op.op == "set" and op.value is not None and op.path in _paths(edit.data):
+                elif op.op == "set" and op.value is not None and op.path != "assumed" and op.path in _paths(edit.data):
                     if isinstance(op.value, bool) != isinstance(_paths(edit.data)[op.path], bool):
                         raise CommandError("Sai kiểu giá trị.")
                     edit.set(op.path, *_label(op.path), op.value)

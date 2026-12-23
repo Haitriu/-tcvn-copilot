@@ -24,10 +24,10 @@ function Span({ form, i, width, onChange, onSelect }: Props & { i: number }) {
     <Choice label="Hình dạng dầm" value={shape?.kind ?? "solid"} options={shapes} onChange={kind => set("kind", s => { s.shape = shapeFor(kind, width, s.deck_depth ?? 1.5); })}/>
     {shape && <Group title="Kích thước mặt cắt dầm">
       {shape.kind === "box" ? <>
-        <Num label="Số khoang" unit="" step={1} value={shape.cells ?? 1} onChange={v => inner("cells", v)}/>
+        <Num label="Số khoang" unit="" step={1} min={1} value={shape.cells ?? 1} onChange={v => inner("cells", v)}/>
         {boxFields.map(([key, label, step]) => <Num key={key} label={label} step={step} value={shape[key]} onChange={v => inner(key, v)}/>)}
       </> : <>
-        <Num label="Số dầm" unit="" step={1} value={shape.count} onChange={v => inner("count", v)}/>
+        <Num label="Số dầm" unit="" step={1} min={1} value={shape.count} onChange={v => inner("count", v)}/>
         {beamFields.map(([key, label, step]) => <Num key={key} label={label} step={step} value={shape[key]} onChange={v => inner(key, v)}/>)}
       </>}
     </Group>}
@@ -47,14 +47,14 @@ function Footing({ value, name, size, set }: { value: Foundation | null | undefi
       <Num label="Bệ dọc tuyến" value={value.along} step={.2} onChange={v => put("along", f => { f.along = v; })}/>
       <Num label="Bệ ngang tuyến" value={value.across} step={.2} onChange={v => put("across", f => { f.across = v; })}/>
       <Num label="Dày bệ" value={value.depth} step={.1} onChange={v => put("depth", f => { f.depth = v; })}/>
-      <Num label="Chôn sâu dưới nền" value={value.cover} step={.1} onChange={v => put("cover", f => { f.cover = v; })}/>
+      <Num label="Chôn sâu dưới nền" value={value.cover} step={.1} min={0} onChange={v => put("cover", f => { f.cover = v; })}/>
       <Check label="Có cọc" value={!!value.piles} onChange={on => put("piles", f => { f.piles = on ? foundation(value.along, value.across).piles : null; })}/>
       {value.piles && <>
         <Num label="Đường kính cọc" value={value.piles.diameter} step={.1} onChange={v => put("diameter", f => { f.piles!.diameter = v; })}/>
         <Num label="Chiều dài cọc" value={value.piles.length} step={1} onChange={v => put("plength", f => { f.piles!.length = v; })}/>
         <Num label="Khoảng cách cọc" value={value.piles.spacing} step={.1} onChange={v => put("pspacing", f => { f.piles!.spacing = v; })}/>
-        <Num label="Số hàng dọc tuyến" unit="" value={value.piles.rows} step={1} onChange={v => put("rows", f => { f.piles!.rows = v; })}/>
-        <Num label="Số cọc mỗi hàng" unit="" value={value.piles.columns} step={1} onChange={v => put("columns", f => { f.piles!.columns = v; })}/>
+        <Num label="Số hàng dọc tuyến" unit="" value={value.piles.rows} step={1} min={1} onChange={v => put("rows", f => { f.piles!.rows = v; })}/>
+        <Num label="Số cọc mỗi hàng" unit="" value={value.piles.columns} step={1} min={1} onChange={v => put("columns", f => { f.piles!.columns = v; })}/>
       </>}
     </>}
   </Group>;
@@ -70,7 +70,7 @@ function Pier({ form, onChange }: Props) {
     <Choice label="Dạng cột" value={pier.round ? "round" : "square"} options={[["square", "Chữ nhật"], ["round", "Tròn"]]} onChange={v => set("round", p => { p.round = v === "round"; if (p.round) p.along = p.across; })}/>
     <Num label={pier.round ? "Đường kính cột" : "Cột ngang tuyến"} value={pier.across} step={.1} onChange={v => set("across", p => { p.across = v; if (p.round) p.along = v; })}/>
     {!pier.round && <Num label="Cột dọc tuyến" value={pier.along} step={.1} onChange={v => set("along", p => { p.along = v; })}/>}
-    <Num label="Số cột mỗi trụ" unit="" step={1} value={pier.columns ?? 1} onChange={v => set("count", p => { p.columns = v; if (v > 1) p.spacing ??= Math.round((p.across ?? 1) * 20) / 10; })}/>
+    <Num label="Số cột mỗi trụ" unit="" step={1} min={1} value={pier.columns ?? 1} onChange={v => set("count", p => { p.columns = v; if (v > 1) p.spacing ??= Math.round((p.across ?? 1) * 20) / 10; })}/>
     {(pier.columns ?? 1) > 1 && <Num label="Khoảng cách tim cột" value={pier.spacing} step={.1} onChange={v => set("spacing", p => { p.spacing = v; })}/>}
     <Group title="Xà mũ">
       <Check label="Có xà mũ" value={!!pier.cap} onChange={on => set("cap", p => { p.cap = on ? { along: Math.round(((p.along ?? 1) + .4) * 10) / 10, across: Math.round((wide + 1) * 10) / 10, depth: 1.2 } : null; })}/>
@@ -93,13 +93,14 @@ function Whole({ form, width, onChange, onSelect, pieces }: Props & { pieces: Pi
   const missing = form.spans.some(s => !s.shape) || !form.pier?.cap && form.spans.length > 1 || !form.barrier;
   return <>
     <p className="studio-hint">Chạm vào một bộ phận trên hình để sửa. Kéo chấm cam để dời mép nhịp.</p>
-    <Num label="Lý trình đầu cầu" value={form.sta_from} step={1} onChange={v => onChange("sta", f => { f.sta_from = v; })}/>
-    <Num label="Cao độ nền giả định" value={form.ground_m} step={.5} onChange={v => onChange("ground", f => { f.ground_m = v; })}/>
+    <Num label="Lý trình đầu cầu" value={form.sta_from} step={1} signed onChange={v => onChange("sta", f => { f.sta_from = v; })}/>
+    <Num label="Cao độ nền giả định" value={form.ground_m} step={.5} signed onChange={v => onChange("ground", f => { f.ground_m = v; })}/>
     <p className="studio-hint">{form.spans.length} nhịp, dài {vn(total)} m, mặt cầu rộng {vn(width)} m theo mặt cắt tuyến.</p>
     <div className="studio-chips">{pieces.filter(p => p.kind === "deck").map(p => <button key={p.id} type="button" onClick={() => onSelect(p.id)}>{p.label}</button>)}
       {(["pier", "abutment", "barrier"] as const).map(kind => { const p = pieces.find(q => q.kind === kind); return p && <button key={kind} type="button" onClick={() => onSelect(p.id)}>{{ pier: "Trụ", abutment: "Mố", barrier: "Lan can" }[kind]}</button>; })}</div>
+    <Check label="Số liệu còn là số giả định" value={!!form.assumed} onChange={on => onChange("assumed", f => { f.assumed = on; })}/>
     {missing && <div className="studio-callout">
-      <button type="button" className="p" onClick={() => onChange("suggest", f => { Object.assign(f, detail(f, width)); })}>Gợi ý chi tiết còn thiếu</button>
+      <button type="button" className="p" onClick={() => onChange("suggest", f => { Object.assign(f, detail(f, width), { assumed: true }); })}>Gợi ý chi tiết còn thiếu</button>
       <p>Điền dầm hộp, xà mũ, bệ, cọc, lan can bằng số giả định để có hình. Đây không phải thiết kế.</p>
     </div>}
     <Group title="Trụ, mố và cầu dẫn" open={false}>
@@ -117,7 +118,7 @@ export function EditPanel(props: Props & { pieces: Piece[] }) {
   const kind = piece.owner || piece.kind;
   return <>
     <div className="studio-title"><button type="button" onClick={() => onSelect(null)} aria-label="Về toàn cầu">‹</button>
-      <strong>{piece.label}</strong><span>{vn(piece.volume_m3, 1)} m³</span></div>
+      <strong>{piece.label}</strong>{piece.volume_m3 > 0 && <span>{vn(piece.volume_m3, 1)} m³</span>}</div>
     {kind === "deck" ? <Span {...props} i={piece.index}/> : kind === "pier" ? <Pier {...props}/>
       : kind === "abutment" && form.abutment ? <>
         <p className="studio-hint">Hai mố dùng chung kích thước này. Bề ngang bằng mặt cầu.</p>

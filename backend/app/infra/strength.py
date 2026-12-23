@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
+from scipy.linalg import cho_solve_banded, cholesky_banded
 
 from app.infra.bridge import BridgeBuildError, _half, _section_at
 from app.infra.models import Bridge, InfraModel, PositiveFinite
@@ -16,7 +17,8 @@ from app.infra.shape import ShapeError, girder_rings, section_properties
 
 type NonNegative = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 _PER_SPAN = 24
-_STEPS = 48
+_FRAMES = 120  # số vị trí xe trả về để vẽ; bao nội lực vẫn tính trên mọi vị trí
+_BLOCK = 96
 NOTES = [
     "Ước tính sơ bộ, không phải tính toán kết cấu và không kết luận đạt hay không đạt.",
     "Chưa xét dự ứng lực, cốt thép, nứt, từ biến, lực cắt, xoắn, phân bố ngang và hệ số tải trọng.",
@@ -68,30 +70,53 @@ def _stiffness(ei: float, h: float) -> np.ndarray:
                                  [-12, -6 * h, 12, -6 * h], [6 * h, 2 * h * h, -6 * h, 4 * h * h]])
 
 
-def _solve(h: np.ndarray, ei: np.ndarray, w: np.ndarray, supports: list[int], points: list[tuple[int, float]]):
-    """Dầm liên tục trên các gối. Cột 0 là tải rải `w`, các cột sau là từng lực tập trung (nút, độ lớn).
+class _Beam:
+    """Dầm liên tục trên các gối `supports` (chỉ số nút). Ma trận dải nên bộ nhớ chỉ tăng theo số phần tử."""
 
-    Trả độ võng (m, dương xuống) và mô men tại hai đầu mỗi phần tử (kNm, dương khi căng thớ dưới), phản lực gối (kN).
-    """
-    n = len(h) + 1
-    k, f = np.zeros((2 * n, 2 * n)), np.zeros((2 * n, 1 + len(points)))
-    for e, (length, stiff, load) in enumerate(zip(h, ei, w, strict=True)):
-        dof = slice(2 * e, 2 * e + 4)
-        k[dof, dof] += _stiffness(stiff, length)
-        f[dof, 0] += load * length * np.array([1 / 2, length / 12, 1 / 2, -length / 12])
-    for c, (node, size) in enumerate(points, 1):
-        f[2 * node, c] += size
-    fixed = [2 * s for s in supports]
-    free = np.setdiff1d(np.arange(2 * n), fixed)
-    u = np.zeros_like(f)
-    u[free] = np.linalg.solve(k[np.ix_(free, free)], f[free])
-    reactions = (f - k @ u)[fixed]
-    moments = np.zeros((len(h), 2, f.shape[1]))
-    for e, (length, stiff, load) in enumerate(zip(h, ei, w, strict=True)):
-        ends = _stiffness(stiff, length) @ u[2 * e:2 * e + 4]
-        ends[:, 0] -= load * length * np.array([1 / 2, length / 12, 1 / 2, -length / 12])
-        moments[e] = np.array([-ends[1], ends[3]])
-    return u[::2], -moments, reactions
+    def __init__(self, h: np.ndarray, ei: np.ndarray, supports: list[int]) -> None:
+        self.n, self.h, self.fixed = len(h) + 1, h, np.array(supports) * 2
+        self.k = np.stack([_stiffness(stiff, length) for length, stiff in zip(h, ei, strict=True)])
+        band = np.zeros((4, 2 * self.n))  # band[3 + i - j, j] = K[i, j] với i <= j
+        for i in range(4):
+            for j in range(i, 4):
+                np.add.at(band, (3 + i - j, 2 * np.arange(len(h)) + j), self.k[:, i, j])
+        for d in self.fixed:
+            band[:3, d] = 0
+            for away in range(1, 4):
+                if d + away < 2 * self.n:
+                    band[3 - away, d + away] = 0
+        self.factor = cholesky_banded(band)
+
+    def solve(self, w: np.ndarray, points: list[tuple[int, float]]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Mỗi cột là một trường hợp tải: tải rải `w` cộng một lực tập trung (nút, độ lớn).
+
+        Trả độ võng (m, dương xuống), mô men tại hai đầu phần tử (kNm, dương khi căng thớ dưới), phản lực gối (kN).
+        """
+        even = (w * self.h)[:, None] * np.stack([np.full_like(self.h, 1 / 2), self.h / 12, np.full_like(self.h, 1 / 2), -self.h / 12], axis=1)
+        dof = 2 * np.arange(len(self.h))[:, None] + np.arange(4)
+        f = np.zeros((2 * self.n, len(points)))
+        np.add.at(f, dof, even[:, :, None])
+        for case, (node, size) in enumerate(points):
+            f[2 * node, case] += size
+        load = f.copy()
+        f[self.fixed] = 0
+        u = cho_solve_banded((self.factor, False), f)
+        ends = np.einsum("eij,ejc->eic", self.k, u[dof])
+        reaction = load[self.fixed].copy()
+        inner = np.zeros_like(f)
+        np.add.at(inner, dof, ends)
+        reaction -= inner[self.fixed]
+        ends -= even[:, :, None]
+        return u[::2], np.stack([ends[:, 1], -ends[:, 3]], axis=1), reaction
+
+
+def _frames(count: int, stride: int) -> list[int]:
+    """Vị trí xe trả về để vẽ. Bước không chia hết cho số phần tử mỗi nhịp, nếu không xe chỉ đứng trên gối."""
+    most = max(24, min(_FRAMES, 120_000 // (count + 1)))
+    step = max(1, -(-(count // stride) // most))
+    while step > 1 and step * stride % _PER_SPAN == 0:
+        step += 1
+    return sorted({*range(0, count + 1, stride * step), count})
 
 
 def estimate(infra: InfraModel, bridge: Bridge, given: StrengthInput) -> StrengthResult:
@@ -121,26 +146,39 @@ def estimate(infra: InfraModel, bridge: Bridge, given: StrengthInput) -> Strengt
         start += span.length
     count, spans = len(h), len(bridge.spans)
     h_, ei_, w = np.array(h), np.array(ei), np.array(self_weight) + given.dead_kn_m + given.live_kn_m
-    stops = sorted({round(i * count / _STEPS) for i in range(_STEPS + 1)}) if given.truck_kn else []
-    load = [(node, given.truck_kn) for node in stops]
-    cases = 1 + len(load)
-    sag, moment, reaction = np.zeros((count + 1, cases)), np.zeros((count, 2, cases)), np.zeros((spans + 1, cases))
-    if given.scheme == "continuous":
-        sag, moment, reaction = _solve(h_, ei_, w, [i * _PER_SPAN for i in range(spans + 1)], load)
-    else:
-        for i in range(spans):
-            a, b = i * _PER_SPAN, (i + 1) * _PER_SPAN
-            # Xe đứng đúng mép nhịp chỉ đè lên gối, tính cho nhịp bên trái để không cộng hai lần.
-            local = [(node - a, size if a < node <= b or (i == 0 and node == 0) else 0.0) for node, size in load]
-            local = [(min(max(node, 0), _PER_SPAN), size) for node, size in local]
-            part, bend, react = _solve(h_[a:b], ei_[a:b], w[a:b], [0, _PER_SPAN], local)
-            sag[a:b + 1] += part
-            moment[a:b] = bend
-            reaction[i:i + 2] += react
-    total = sag[:, :1] + sag[:, 1:] if load else sag
-    bending = moment[..., :1] + moment[..., 1:] if load else moment
-    react = reaction[:, :1] + reaction[:, 1:] if load else reaction
-    high, low = bending.max(axis=2), bending.min(axis=2)  # theo phần tử và đầu phần tử
+    joints = [i * _PER_SPAN for i in range(spans + 1)]
+    # Nhịp rời thì mỗi nhịp là một dầm riêng. Xe đứng tại mọi nút (cầu dài: cách một nút, vẫn có giữa mỗi nhịp).
+    beams = [joints] if given.scheme == "continuous" else [joints[i:i + 2] for i in range(spans)]
+    stride = 1 if count <= 480 else 2
+    frames = _frames(count, stride) if given.truck_kn else []
+    worst, still, moving = np.zeros(count + 1), np.zeros(spans + 1), np.zeros(spans + 1)
+    high, low = np.zeros((count, 2)), np.zeros((count, 2))  # theo phần tử và đầu phần tử
+    shown = np.zeros((len(frames), count + 1))
+    row = {node: i for i, node in enumerate(frames)}
+    for supports in beams:
+        a, b = supports[0], supports[-1]
+        beam = _Beam(h_[a:b], ei_[a:b], [s - a for s in supports])
+        cases = [(node - a, given.truck_kn) for node in range(a, b + 1, stride)] if given.truck_kn else [(0, 0.0)]
+        alone, top_react = np.zeros(len(supports)), np.full(len(supports), -np.inf)
+        for k in range(0, len(cases), _BLOCK):
+            block = cases[k:k + _BLOCK]
+            sag, moment, react = beam.solve(w[a:b], block)
+            if k == 0:  # xe đứng trên gối đầu tiên: dầm như không có xe
+                alone = react[:, 0].copy()
+                alone[0] -= block[0][1]
+                high[a:b], low[a:b] = moment[..., 0], moment[..., 0]
+                shown[:, a:b + 1] = sag[:, 0]
+            np.maximum(worst[a:b + 1], sag.max(axis=1), out=worst[a:b + 1])
+            np.maximum(high[a:b], moment.max(axis=2), out=high[a:b])
+            np.minimum(low[a:b], moment.min(axis=2), out=low[a:b])
+            np.maximum(top_react, react.max(axis=1), out=top_react)
+            for case, (node, _) in enumerate(block):
+                if node + a in row and 0 < node < b - a:
+                    shown[row[node + a], a:b + 1] = sag[:, case]
+        first = supports[0] // _PER_SPAN
+        at = slice(first, first + len(supports))
+        still[at] += alone
+        moving[at] = np.maximum(moving[at], top_react - alone)  # hai dầm rời chung một gối: xe chỉ ở một bên
     top, bottom, i_ = np.array(c_top)[:, None], np.array(c_bottom)[:, None], np.array(inertia)[:, None]
     tension = np.maximum(high * bottom, -low * top) / i_ / 1000
     compression = np.maximum(high * top, -low * bottom) / i_ / 1000
@@ -152,7 +190,6 @@ def estimate(infra: InfraModel, bridge: Bridge, given: StrengthInput) -> Strengt
         out[1:-1] = pick(values[:-1, 1], values[1:, 0])
         return out
 
-    worst = total.max(axis=1)
     results = []
     for i, span in enumerate(bridge.spans):
         a, b = i * _PER_SPAN, (i + 1) * _PER_SPAN
@@ -173,6 +210,6 @@ def estimate(infra: InfraModel, bridge: Bridge, given: StrengthInput) -> Strengt
         moment_max_knm=np.round(nodal(high), 1).tolist(), moment_min_knm=np.round(nodal(low, np.minimum), 1).tolist(),
         tension_mpa=np.round(np.maximum(nodal(tension), 0), 3).tolist(),
         compression_mpa=np.round(np.maximum(nodal(compression), 0), 3).tolist(),
-        reactions_kn=np.round(react.max(axis=1), 1).tolist(), truck_sta=[round(sta[n], 3) for n in stops],
-        truck_deflection_mm=np.round(total.T * 1000, 3).tolist() if load else [], spans=results, notes=notes,
+        reactions_kn=np.round(still + moving, 1).tolist(), truck_sta=[round(sta[n], 3) for n in frames],
+        truck_deflection_mm=np.round(shown * 1000, 3).tolist() if frames else [], spans=results, notes=notes,
     )

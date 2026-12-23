@@ -7,3 +7,5 @@
   (`app/infra/studio.py`); ước tính uốn ở `strength.py`, đọc câu lệnh ở `words.py`, xuất tệp ở `export.py`.
 - Tệp STEP đã mở thử bằng OpenCascade: không khối nào lỗi, thể tích khớp mô hình.
 - Bài thử `docs/drawing/e2e/studio.cjs` chạy cả máy bàn và khung 390 px trong nhóm workflow.
+- Một agent khác rà mã độc lập, tìm ra 12 lỗi và đều đã sửa. Đáng nhớ: xe tải bị tính thiếu trên cầu nhiều nhịp (đứng đúng gối),
+  một yêu cầu có thể làm nghẽn máy chủ, và câu "bớt nhịp 2 đi 5 m" từng xóa cả nhịp.

@@ -82,6 +82,7 @@ class BridgeForm(_Form):
     approach_end: EndForm | None = None
     barrier: Barrier | None = Field(None, description="Lan can hai mép cầu và cầu dẫn.")
     ground_m: FiniteFloat | None = Field(None, description="Cao độ nền phẳng giả định (m).")
+    assumed: bool = Field(False, description="Kích thước còn là số giả định, chưa phải số liệu thiết kế.")
 
 
 class BridgeRecord(BaseModel):

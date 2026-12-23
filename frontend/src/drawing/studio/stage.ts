@@ -549,7 +549,8 @@ export class Stage {
   /** Nhìn thẳng vào chỗ vừa cắt ngang. */
   lookAtCut(cut: Cut) {
     if (!this.model) return;
-    if (cut.axis !== "across") { this.look(cut.axis === "along" ? cut.flip ? "left" : "right" : "iso"); return; }
+    // Nửa còn lại nằm phía sau mặt cắt, nên đứng ở phía đã cắt bỏ mà nhìn.
+    if (cut.axis !== "across") { this.look(cut.axis === "along" ? cut.flip ? "right" : "left" : cut.flip ? "bottom" : "iso"); return; }
     const p = this.at(cut.at), wide = this.model.width, z = Math.max(this.floorLevel(), p.point.z - 14), points: THREE.Vector3[] = [];
     for (const u of [-wide[0] - 1, wide[1] + 1]) for (const h of [z, p.point.z + 1.5]) points.push(p.point.clone().addScaledVector(p.right, u).setZ(h));
     this.look(cut.flip ? "end" : "start", null, true, points);

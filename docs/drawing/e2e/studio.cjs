@@ -26,6 +26,21 @@ fs.mkdirSync(out, { recursive: true });
     await page.locator('input[type=password]').fill(password);
     await page.getByRole('button', { name: 'Đăng nhập' }).click();
     await page.getByRole('button', { name: 'Duyệt bản vẽ' }).first().click();
+    if (phone) { // Tuyến hẹp một làn mỗi chiều và chưa có cầu: cầu mẫu phải tự vừa bề rộng.
+      await page.route('**/sketch', r => r.continue({ postData: JSON.stringify({ ...r.request().postDataJSON(), lanes: 1 }) }));
+      await page.route('**/infra/bridge', r => r.request().method() === 'POST' ? r.fulfill({ json: {} }) : r.continue());
+      await page.getByTestId('sample-flyover').click();
+      await page.getByTestId('open-studio').click({ timeout: 60000 });
+      await page.getByRole('button', { name: 'Bắt đầu từ cầu mẫu' }).click({ timeout: 15000 });
+      await page.locator('[data-testid=studio][data-ready=true]').waitFor({ timeout: 30000 });
+      await page.getByText('còn dùng số giả định', { exact: false }).first().waitFor();
+      assert.equal(await page.locator('.studio-status .msg').count(), 0, 'Cầu mẫu dựng được trên tuyến hẹp');
+      await shot('0-cau-mau-tuyen-hep');
+      page.once('dialog', d => d.accept());
+      await page.getByRole('button', { name: 'Đóng xưởng 3D' }).click();
+      await page.unroute('**/sketch'); await page.unroute('**/infra/bridge');
+      await page.getByRole('button', { name: 'Dự án mới' }).click();
+    }
     await page.getByTestId('sample-flyover').click();
     await page.getByTestId('open-studio').waitFor({ timeout: 60000 });
     await page.getByTestId('open-studio').click();
@@ -63,17 +78,29 @@ fs.mkdirSync(out, { recursive: true });
     await redraw(() => button('Hoàn tác').click());
     await button('Về toàn cầu').click();
 
-    // Kéo mép giữa nhịp 2 và nhịp 3 dọc theo cầu.
+    // Kéo mép giữa nhịp 2 và nhịp 3 dọc theo cầu, hai lần liền: mỗi lần kéo là một lần hoàn tác.
     await settle();
-    const [from, to] = await page.evaluate(() => [2, 3].map(i => window.studio.handlePoint(i)));
-    await page.mouse.move(...from); await page.mouse.down();
-    await page.mouse.move(from[0] + (to[0] - from[0]) * .1, from[1] + (to[1] - from[1]) * .1, { steps: 4 });
-    await redraw(() => page.mouse.up());
+    const pull = async () => {
+      const [from, to] = await page.evaluate(() => [2, 3].map(i => window.studio.handlePoint(i)));
+      await page.mouse.move(...from); await page.mouse.down();
+      await page.mouse.move(from[0] + (to[0] - from[0]) * .1, from[1] + (to[1] - from[1]) * .1, { steps: 4 });
+      await redraw(() => page.mouse.up());
+    };
+    const length = async () => Number((await input('Chiều dài nhịp (m)').inputValue()).replace(',', '.'));
+    await pull();
     await button('Nhịp 3').click();
-    const dragged = Number((await input('Chiều dài nhịp (m)').inputValue()).replace(',', '.'));
+    const dragged = await length();
     assert.ok(dragged > 38 && dragged < 48, `Kéo mép làm nhịp 3 ngắn lại, đang là ${dragged}`);
+    await pull();
+    assert.ok(await length() < dragged - 1);
+    await redraw(() => button('Hoàn tác').click());
+    assert.equal(await length(), dragged);
     await redraw(() => button('Hoàn tác').click());
     assert.equal(await input('Chiều dài nhịp (m)').inputValue(), '50', 'Một lần kéo là một lần hoàn tác');
+    await input('Chiều dài nhịp (m)').fill('1.250');
+    await studio.getByText('Gõ 1250 hoặc 1,250', { exact: false }).waitFor();
+    await input('Chiều dài nhịp (m)').blur();
+    assert.equal(await length(), 50, 'Số viết mập mờ thì hỏi lại, không đoán');
 
     // Sửa bằng lời, không cần AI.
     await input('Sửa cầu bằng lời').fill('nhịp 3 dài 48 m, lan can cao 1 m');
@@ -92,6 +119,8 @@ fs.mkdirSync(out, { recursive: true });
     await button('Ngang').click(); await page.waitForTimeout(1100);
     assert.equal((await stats()).clips, 1);
     await shot('4-cat-ngang');
+    await button('Dọc').click(); await page.waitForTimeout(1100);
+    await shot('4b-cat-doc');
     await button('Không').click();
     await input('Tách rời các bộ phận').or(studio.locator('.studio-range', { hasText: 'Tách rời' }).locator('input')).first().fill('0.7');
     await button('Toàn cảnh').click(); await page.waitForTimeout(1100);
@@ -168,6 +197,11 @@ fs.mkdirSync(out, { recursive: true });
     await button('Bỏ mô hình này').click();
 
     // Lưu, đóng, mở lại thấy đúng bản đã lưu và biểu mẫu ngoài trang cũng theo.
+    // Lần đầu mất mạng: báo lỗi nhưng vẫn bấm Lưu lại được.
+    await page.route('**/infra/bridge', r => r.request().method() === 'POST' ? r.abort() : r.continue());
+    await button('Lưu').click();
+    await studio.getByRole('alert').getByText('Không kết nối được máy chủ', { exact: false }).waitFor();
+    await page.unroute('**/infra/bridge');
     await button('Lưu').click();
     await studio.getByText('Đã lưu.', { exact: false }).waitFor({ timeout: 20000 });
     if (phone) {

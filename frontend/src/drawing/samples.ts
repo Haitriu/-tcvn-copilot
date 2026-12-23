@@ -25,7 +25,7 @@ const shape: BoxShape = { kind: "box", top_width: 8, bottom_width: 6, top_slab: 
 const girder = (length: number, deck_depth: number) => ({ length, deck_depth, girder_type: "Dầm hộp bê tông", shape });
 const piles = (columns: number, spacing: number): Piles => ({ rows: 2, columns, spacing, diameter: 1, length: 25 });
 export const bridge: BridgeDeclaration = {
-  id: "C1", sta_from: 165, ground_m: 6,
+  id: "C1", sta_from: 165, ground_m: 6, assumed: true,
   spans: [girder(30, 1.5), girder(30, 1.5), girder(50, 1.9), girder(30, 1.5), girder(30, 1.5)],
   pier: { type: "Trụ đặc có xà mũ", along: 1.8, across: 5, cap: { along: 2.2, across: 7, depth: 1.2 },
     foundation: { along: 5.2, across: 7.6, depth: 1.8, cover: 0.8, piles: piles(3, 2.5) } },

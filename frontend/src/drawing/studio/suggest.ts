@@ -40,11 +40,21 @@ export function detail(form: BridgeDeclaration, width: number): BridgeDeclaratio
   return next;
 }
 
+/** Bề rộng mặt cầu hẹp nhất dọc tuyến, cộng như máy chủ. */
+export function deckWidth(drawing: Drawing): number {
+  type Section = { elements: { name: string; side: string; width: number; count?: number | null }[] };
+  const used = ["lan_xe", "lan_dung_khan_cap", "dai_phan_cach"];
+  return Math.min(...(drawing.model.typical_sections as Section[]).map(s => s.elements.filter(e => used.includes(e.name))
+    .reduce((t, e) => t + e.width * (e.count || 1) * (e.side === "both" ? 2 : 1), 0)));
+}
+
 /** Cầu mẫu đặt vừa vào tuyến, đỉnh cầu ở chỗ cao nhất. */
 export function starter(drawing: Drawing): BridgeDeclaration | null {
   const { alignment } = drawing.model, last = alignment.horizontal[alignment.horizontal.length - 1];
   if (!last || alignment.vertical.length < 2) return null;
-  const start = alignment.start_station, end = last.sta_start + last.length, form = structuredClone(sample);
+  const points = alignment.vertical, width = deckWidth(drawing);
+  if (!Number.isFinite(width) || width < 3) return null;
+  const start = Math.max(alignment.start_station, points[0].sta), end = Math.min(last.sta_start + last.length, points[points.length - 1].sta), form = structuredClone(sample);
   while (form.spans.length > 1 && form.spans.reduce((t, s) => t + s.length!, 0) + 100 > end - start) form.spans.pop();
   const total = form.spans.reduce((t, s) => t + s.length!, 0);
   if (total + 20 > end - start) return null;
@@ -57,5 +67,9 @@ export function starter(drawing: Drawing): BridgeDeclaration | null {
   const low = Math.min(...[0, .5, 1].map(t => level(form.sta_from! + t * total))), ends = Math.min(level(start), level(end));
   // Mặt đường đầu tuyến coi là sát nền; tuyến gần bằng phẳng thì giả định cầu cao 8 m.
   form.ground_m = Math.round((low - ends > 3.2 ? ends - .5 : low - 8) * 10) / 10;
-  return form;
+  form.assumed = true;
+  for (const s of form.spans) s.shape = box(width);
+  form.pier = { type: form.pier!.type, along: 1.8, across: Math.max(1.5, round(width * .36)) };
+  form.abutment = { type: form.abutment!.type, length: 3 };
+  return detail(form, width);
 }

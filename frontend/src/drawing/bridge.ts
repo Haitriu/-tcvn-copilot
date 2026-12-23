@@ -22,6 +22,7 @@ export type BridgeDeclaration = {
   } | null;
   abutment: BridgeEnd | null; approach_start: BridgeEnd | null; approach_end: BridgeEnd | null;
   barrier?: Barrier | null;
+  assumed?: boolean; // kích thước còn là số giả định
 };
 export type BridgeState = {
   bridges: string[]; placed: boolean; road_changed: boolean; note: string | null;

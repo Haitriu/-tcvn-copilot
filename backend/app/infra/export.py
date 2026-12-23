@@ -21,6 +21,9 @@ from app.infra.studio import label
 STL, THREEMF, STEP = "model/stl", "model/3mf", "model/step"
 
 
+MAX_STEP_FACES = 60_000  # khoảng 40 MB
+
+
 def _scaled(pieces: list[BridgePiece], scale: float) -> list[tuple[str, trimesh.Trimesh]]:
     """Thu nhỏ, đổi sang mm và đặt đáy mô hình ở độ cao 0."""
     low = np.min([p.mesh.bounds[0] for p in pieces], axis=0)

@@ -1,14 +1,15 @@
 // Xưởng 3D: xem, sửa trực tiếp, đo, cắt, ước tính uốn, trình tự dựng, lái thử và xuất tệp. Hình học luôn do máy chủ dựng.
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { Drawing } from "../api";
 import type { BridgeDeclaration, BridgeState } from "../bridge";
 import { BuildPanel, type Drive } from "./BuildPanel";
 import { DataPanel } from "./DataPanel";
 import { EditPanel, type Change } from "./EditPanel";
 import { LoadPanel } from "./LoadPanel";
-import { problem, studioApi, vn, type CommandResult, type StudioModel, type XYZ } from "./model";
+import { problem, studioApi, vn, type CommandResult, type Piece, type StudioModel, type XYZ } from "./model";
 import { Stage, type Field, type Handle } from "./stage";
-import { starter } from "./suggest";
+import { deckWidth, starter } from "./suggest";
 import { ViewPanel, type ViewState } from "./ViewPanel";
 import "./studio.css";
 
@@ -24,6 +25,7 @@ function reduce(h: History, a: Action): History {
   return { past: same || !h.now ? h.past : [...h.past.slice(-99), h.now], now: a.form, future: [], key: a.key, at: Date.now() };
 }
 
+const OPENING = "Đang mở…";
 const tabs = [["edit", "Sửa"], ["view", "Xem"], ["load", "Chịu tải"], ["build", "Dựng & lái"], ["data", "Khối lượng & tệp"]] as const;
 type Tab = (typeof tabs)[number][0];
 
@@ -38,6 +40,14 @@ function moveJoint(form: BridgeDeclaration, index: number, sta: number): string 
   return [index && `Nhịp ${index}: ${vn(form.spans[index - 1].length!)} m`, index < form.spans.length && `Nhịp ${index + 1}: ${vn(form.spans[index].length!)} m`].filter(Boolean).join("  ·  ");
 }
 
+/** Khi chưa dựng được hình vẫn phải chọn được bộ phận để sửa số liệu sai. */
+function outline(form: BridgeDeclaration): Piece[] {
+  const piece = (kind: Piece["kind"], index: number, label: string): Piece =>
+    ({ id: `${kind}/${index}`, kind, part: "", owner: "", index, label, material: "", volume_m3: 0, positions: "", indices: "" });
+  return [...form.spans.map((_, i) => piece("deck", i, `Nhịp ${i + 1}`)), ...(form.pier ? [piece("pier", 0, "Trụ")] : []),
+    ...(form.abutment ? [piece("abutment", 0, "Mố")] : []), ...(form.barrier ? [piece("barrier", 0, "Lan can")] : [])];
+}
+
 export default function Studio({ id, drawing, canWrite, onClose, onSaved }: { id: string; drawing: Drawing; canWrite: boolean; onClose: () => void; onSaved: () => void }) {
   const [h, send] = useReducer(reduce, { past: [], now: null, future: [], key: "", at: 0 });
   const [state, setState] = useState<BridgeState>();
@@ -50,14 +60,14 @@ export default function Studio({ id, drawing, canWrite, onClose, onSaved }: { id
   const [points, setPoints] = useState<XYZ[]>([]);
   const [drive, setDrive] = useState<Drive | null>(null);
   const [station, setStation] = useState(0);
-  const [error, setError] = useState("");
+  const [error, setError] = useState("");      // thao tác vừa rồi hỏng: lưu, đọc câu, mở
+  const [invalid, setInvalid] = useState("");  // số liệu hiện tại không dựng được hình
   const [broken, setBroken] = useState("");
-  const [busy, setBusy] = useState("Đang mở…");
+  const [busy, setBusy] = useState(OPENING);
   const [note, setNote] = useState("");
   const [words, setWords] = useState("");
   const [answer, setAnswer] = useState<CommandResult | null>(null);
   const [saved, setSaved] = useState({ json: "", count: 0 });
-  const [assumed, setAssumed] = useState(false);
   const host = useRef<HTMLDivElement>(null), root = useRef<HTMLDivElement>(null);
   const form = h.now, live = useRef(form);
   live.current = form;
@@ -80,21 +90,26 @@ export default function Studio({ id, drawing, canWrite, onClose, onSaved }: { id
     return () => made.dispose();
   }, []);
   useEffect(() => {
-    const before = document.body.style.overflow, focus = document.activeElement as HTMLElement | null;
+    // Trang phía sau không nhận bàn phím và trình đọc màn hình khi xưởng đang mở.
+    const before = document.body.style.overflow, focus = document.activeElement as HTMLElement | null, page = document.getElementById("root");
     document.body.style.overflow = "hidden";
+    page?.setAttribute("inert", "");
     root.current?.focus();
-    return () => { document.body.style.overflow = before; focus?.focus(); };
+    return () => { document.body.style.overflow = before; page?.removeAttribute("inert"); focus?.focus(); };
   }, []);
 
   const dragged = useRef<(handle: Handle, value: number, phase: "move" | "end") => void>(() => undefined);
+  const drags = useRef(0);
   dragged.current = (handle, value, phase) => {
     if (!live.current) return;
+    const key = `drag-${drags.current}`;
+    if (phase === "end") drags.current++; // lần kéo sau là một lần hoàn tác khác
     const next = structuredClone(live.current);
     let text = "";
     if (handle.type === "joint") text = moveJoint(next, handle.index, value);
     else { next.spans[handle.index].deck_depth = value; text = `Chiều cao dầm nhịp ${handle.index + 1}: ${vn(value)} m`; }
     setNote(phase === "end" ? "" : text);
-    if (JSON.stringify(next) !== JSON.stringify(live.current)) send({ type: "set", form: next, key: `drag-${handle.type}-${handle.index}` });
+    if (JSON.stringify(next) !== JSON.stringify(live.current)) send({ type: "set", form: next, key });
   };
 
   useEffect(() => {
@@ -111,8 +126,8 @@ export default function Studio({ id, drawing, canWrite, onClose, onSaved }: { id
   useEffect(() => {
     if (!form && !readonly) return;
     const abort = new AbortController(), timer = setTimeout(() => {
-      studioApi(id).preview(form, abort.signal).then(m => { setModel(m); setError(""); setBusy(""); })
-        .catch(e => { if (!abort.signal.aborted) { setError(problem(e)); setBusy(""); } });
+      studioApi(id).preview(form, abort.signal).then(m => { setModel(m); setInvalid(""); setBusy(b => b === OPENING ? "" : b); })
+        .catch(e => { if (!abort.signal.aborted) { setInvalid(problem(e)); setBusy(b => b === OPENING ? "" : b); } });
     }, model ? 160 : 0);
     return () => { clearTimeout(timer); abort.abort(); };
   }, [id, form, readonly]);
@@ -143,6 +158,7 @@ export default function Studio({ id, drawing, canWrite, onClose, onSaved }: { id
     setBusy("Đang đọc câu…"); setAnswer(null); setError("");
     try {
       const reply = await studioApi(id).command(form, words);
+      if (live.current !== form) { setError("Cầu đã được sửa trong lúc đọc câu nên câu này chưa áp dụng. Hãy bấm Sửa lại."); return; }
       setAnswer(reply);
       if (reply.changes.length) { send({ type: "set", form: reply.form, key: "words-" + Date.now() }); if (!reply.unread.length) setWords(""); }
     } catch (e) { setError(problem(e)); }
@@ -156,19 +172,23 @@ export default function Studio({ id, drawing, canWrite, onClose, onSaved }: { id
       setSaved(v => ({ json: JSON.stringify(form), count: v.count + 1 }));
       setNote("Đã lưu. Bản đồ, mặt cắt và kiểm giao cắt dùng cầu này."); setTimeout(() => setNote(""), 4000);
       onSaved();
+      const now = await studioApi(id).state(new AbortController().signal).catch(() => null);
+      if (now) setState(now);
     } catch (e) { setError(problem(e)); }
     finally { setBusy(""); }
   }
   function start() {
     const first = starter(drawing);
     if (!first) { setError("Tuyến chưa có trắc dọc hoặc quá ngắn (dưới 50 m) nên chưa đặt được cầu mẫu."); return; }
-    setAssumed(true); setBusy("Đang dựng cầu mẫu…"); send({ type: "open", form: first });
+    setBusy(OPENING); send({ type: "open", form: first });
   }
 
-  const piece = model?.pieces.find(p => p.id === selected) ?? null;
-  const width = model ? model.width[0] + model.width[1] : 0;
+  const pieces = useMemo(() => model?.pieces ?? (form ? outline(form) : []), [model, form]);
+  const piece = pieces.find(p => p.id === selected) ?? null;
+  const width = model ? model.width[0] + model.width[1] : deckWidth(drawing);
+  const editor = form && <EditPanel form={form} piece={piece} pieces={pieces} width={width} onChange={change} onSelect={setSelected}/>;
   const panel = (key: Tab) => ({ role: "tabpanel", id: "studio-" + key, "aria-labelledby": "studio-tab-" + key, hidden: tab !== key || !open });
-  return <div className="studio" role="dialog" aria-modal="true" aria-label="Xưởng 3D" ref={root} tabIndex={-1} data-testid="studio" data-ready={!!model && !busy}
+  return createPortal(<div className="studio" role="dialog" aria-modal="true" aria-label="Xưởng 3D" ref={root} tabIndex={-1} data-testid="studio" data-ready={!!model && !busy}
     onKeyDown={e => {
       if (e.key === "Escape") { e.stopPropagation(); if (drive) setDrive(null); else if (selected) setSelected(null); else close(); }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !(e.target as HTMLElement).matches("input")) { e.preventDefault(); send({ type: e.shiftKey ? "redo" : "undo" }); }
@@ -179,7 +199,7 @@ export default function Studio({ id, drawing, canWrite, onClose, onSaved }: { id
       <button type="button" disabled={!h.past.length} onClick={() => send({ type: "undo" })} aria-label="Hoàn tác" title="Hoàn tác">↶</button>
       <button type="button" disabled={!h.future.length} onClick={() => send({ type: "redo" })} aria-label="Làm lại" title="Làm lại">↷</button>
       <button type="button" disabled={!model} onClick={() => { setDrive(null); stage?.look("iso"); }} title="Đưa cả cầu vào khung">Toàn cảnh</button>
-      {form && canWrite && <button type="button" className="p" disabled={!dirty && state?.placed || !!busy || !!error || !model} onClick={() => void save()}>Lưu</button>}
+      {form && canWrite && <button type="button" className="p" disabled={!dirty && state?.placed && !state.road_changed || !!busy || !!invalid || !model} onClick={() => void save()}>Lưu</button>}
     </header>
     <div className="studio-body">
       <div className="studio-view">
@@ -188,7 +208,8 @@ export default function Studio({ id, drawing, canWrite, onClose, onSaved }: { id
         <div className="studio-status">
           {note && <p className="studio-toast" role="status">{note}</p>}
           {busy && <p className="studio-toast" role="status">{busy}</p>}
-          {error && <p className="msg bad" role="alert">{error}{h.past.length > 0 && model && " Hình đang hiện là bản trước đó."}</p>}
+          {invalid && <p className="msg bad" role="alert">{invalid}{model && " Hình đang hiện là bản trước đó."}</p>}
+          {error && <p className="msg bad" role="alert">{error} <button type="button" onClick={() => setError("")}>Đóng</button></p>}
           {broken && <p className="msg bad" role="alert">{broken}</p>}
         </div>
         {state && !state.bridges.length && !form && !broken && <div className="studio-empty">
@@ -197,15 +218,16 @@ export default function Studio({ id, drawing, canWrite, onClose, onSaved }: { id
           <button type="button" className="p" onClick={start}>Bắt đầu từ cầu mẫu</button>
         </div>}
       </div>
+      {!model && editor && !busy && <aside className="studio-side"><div className="studio-panels">{editor}</div></aside>}
       {model && stage && <aside className={"studio-side" + (open ? "" : " closed")}>
         <div role="tablist" aria-label="Công cụ xưởng" className="studio-tabs">{tabs.map(([key, text]) =>
           <button key={key} type="button" role="tab" id={"studio-tab-" + key} aria-controls={"studio-" + key} aria-selected={tab === key && open} onClick={() => go(key)}>{text}</button>)}</div>
         <div className="studio-panels" hidden={!open}>
-          {assumed && <p className="msg warning">Cầu mẫu dùng số giả định, không phải thiết kế.</p>}
-          {state?.note && <p className="msg warning">{state.note}</p>}
+          {form?.assumed && <p className="msg warning">Cầu này còn dùng số giả định, không phải thiết kế.</p>}
+          {state?.road_changed && <p className="msg warning">Tuyến đã đổi sau lần lưu trước. Hình đang hiện đã dựng trên tuyến mới. Kiểm lại số liệu rồi bấm Lưu.</p>}
           {model.warnings.length > 0 && <details className="msg warning"><summary>{model.warnings.length} lưu ý khi dựng hình</summary><ul>{model.warnings.map(w => <li key={w}>{w}</li>)}</ul></details>}
-          <div {...panel("edit")}>{form ? <EditPanel form={form} piece={piece} pieces={model.pieces} width={width} onChange={change} onSelect={setSelected}/>
-            : <p className="msg info">Cầu này đến từ tệp JSON nên chỉ xem được. Khai báo lại bằng biểu mẫu để sửa ở đây.</p>}</div>
+          <div {...panel("edit")}>{editor
+            || <p className="msg info">Cầu này đến từ tệp JSON nên chỉ xem được. Khai báo lại bằng biểu mẫu để sửa ở đây.</p>}</div>
           <div {...panel("view")}><ViewPanel model={model} view={view} points={points} selected={selected} onView={next => setView(v => ({ ...v, ...next }))} onSelect={setSelected}/></div>
           <div {...panel("load")}><LoadPanel id={id} form={form} active={tab === "load"} onField={onField}/></div>
           <div {...panel("build")}><BuildPanel model={model} active={tab === "build"} station={station} drive={drive} onBuilt={onBuilt} onDrive={setDrive}/></div>
@@ -221,5 +243,5 @@ export default function Studio({ id, drawing, canWrite, onClose, onSaved }: { id
       <input value={words} maxLength={500} onChange={e => setWords(e.target.value)} aria-label="Sửa cầu bằng lời" placeholder="Nói điều muốn sửa: nhịp 3 dài 55 m…"/>
       <button className="p" disabled={!words.trim() || !!busy}>Sửa</button>
     </form>}
-  </div>;
+  </div>, document.body);
 }
