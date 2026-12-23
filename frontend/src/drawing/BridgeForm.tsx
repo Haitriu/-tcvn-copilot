@@ -10,7 +10,7 @@ type Declared = BridgeState & { sta_from: number; sta_to: number; parts: Record<
 type SpanRow = { count: string; length: string; type: string; depth: string; shape?: GirderShape | null };
 type PartKey = "pier" | "abutment" | "approach_start" | "approach_end";
 type PartRow = { type: string; along: string; across: string; detail?: object };
-type Draft = { id: string; sta: string; ground: string; spans: SpanRow[]; parts: Record<PartKey, PartRow>; barrier?: Barrier | null };
+type Draft = { id: string; sta: string; ground: string; spans: SpanRow[]; parts: Record<PartKey, PartRow>; barrier?: Barrier | null; assumed?: boolean };
 
 const parts: [PartKey, string][] = [["pier", "Trụ giữa nhịp"], ["abutment", "Mố hai đầu"],
   ["approach_start", "Cầu dẫn đầu"], ["approach_end", "Cầu dẫn cuối"]];
@@ -39,7 +39,7 @@ function toForm(d: Draft): BridgeDeclaration {
     pier: pier.type.trim() || pier.along.trim() || pier.across.trim()
       ? { ...pier.detail, type: pier.type, along: num(pier.along), across: num(pier.across) } : null,
     abutment: end("abutment"), approach_start: end("approach_start"), approach_end: end("approach_end"),
-    barrier: d.barrier,
+    barrier: d.barrier, assumed: d.assumed,
   };
 }
 
@@ -61,14 +61,15 @@ function toDraft(f: BridgeDeclaration): Draft {
     const { type, along, across, ...detail } = f.pier;
     return { type, along: text(along), across: text(across), detail };
   };
-  return { id: f.id, sta: text(f.sta_from), ground: text(f.ground_m), spans, barrier: f.barrier, parts: {
+  return { id: f.id, sta: text(f.sta_from), ground: text(f.ground_m), spans, barrier: f.barrier, assumed: f.assumed, parts: {
     pier: pier(),
     abutment: end(f.abutment), approach_start: end(f.approach_start), approach_end: end(f.approach_end),
   } };
 }
 
-export function BridgeForm({ id, drawing, bridge, onBridge }: {
-  id: string; drawing: Drawing; bridge: BridgeFile | null; onBridge: (file: BridgeFile | null) => void;
+/** `version` tăng mỗi khi Xưởng 3D lưu cầu: lấy lại số liệu và hình mới. */
+export function BridgeForm({ id, drawing, bridge, version, onBridge, onStudio }: {
+  id: string; drawing: Drawing; bridge: BridgeFile | null; version: number; onBridge: (file: BridgeFile | null) => void; onStudio: () => void;
 }) {
   const base = projectPath(id) + "/infra";
   const [draft, setDraft] = useState<Draft>(empty);
@@ -78,7 +79,7 @@ export function BridgeForm({ id, drawing, bridge, onBridge }: {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const call = useRef<AbortController>();
-  const loaded = useRef(false);
+  const loaded = useRef(-1);
   const { alignment, typical_sections } = drawing.model;
   const last = alignment.horizontal[alignment.horizontal.length - 1];
   const end = last ? last.sta_start + last.length : 0;
@@ -102,15 +103,15 @@ export function BridgeForm({ id, drawing, bridge, onBridge }: {
     call.current = controller;
     void request<BridgeState>(base + "/bridge", { signal: controller.signal }).then(async next => {
       if (controller.signal.aborted) return;
-      const first = !loaded.current;
-      loaded.current = true;
+      const first = loaded.current !== version;
+      loaded.current = version;
       setState(next);
       if (first && next.declaration) setDraft(toDraft(next.declaration.form));
       if (next.placed && next.bridges.length && (first || next.road_changed)) await show(next, controller.signal);
     }).catch(e => { if (!controller.signal.aborted) setError(message(e)); });
     // Hủy cả lần dựng cầu đang chờ: phản hồi trễ không được hiện lên dự án khác.
     return () => call.current?.abort();
-  }, [id, drawing]);
+  }, [id, drawing, version]);
 
   async function build() {
     const controller = new AbortController();
@@ -163,6 +164,8 @@ export function BridgeForm({ id, drawing, bridge, onBridge }: {
   return <div className="bridge-form">
     <h3>Khai báo cầu trên tuyến</h3>
     {state?.note && <p className="msg warning" role="alert">{state.note}</p>}
+    {draft.assumed && <p className="msg warning">Cầu này còn dùng số giả định. Khi đã thay bằng số của hồ sơ, <label className="check"><input type="checkbox" checked={false} onChange={() => setDraft({ ...draft, assumed: false })}/> đánh dấu là số liệu thật</label>.</p>}
+    {(draft.spans.some(s => s.shape) || draft.barrier) && <p className="msg info">Cầu này có mặt cắt dầm, xà mũ, bệ, cọc hoặc lan can đã khai trong Xưởng 3D. Dựng lại ở đây vẫn giữ các chi tiết đó.</p>}
     {missing ? <p className="msg warning">Tuyến chưa có {missing} nên chưa dựng được cầu. Bổ sung {missing} vào bản vẽ rồi chạy lại.</p> : <>
       <p>Tuyến dài {metres(end - alignment.start_station)} m và đã đúng tọa độ, chỉ cần nhập cầu nằm ở đâu. Hệ thống không tự điền kích thước.</p>
       {state && !!state.bridges.length && !state.declaration && <p className="msg info">Dự án đang dùng cầu {state.bridges[0]} từ tệp JSON. Dựng cầu ở đây sẽ thay mô hình đó.</p>}
@@ -205,6 +208,7 @@ export function BridgeForm({ id, drawing, bridge, onBridge }: {
     </>}
     <div className="row tools">
       {!missing && <button type="button" className="p" disabled={!!busy || outside} onClick={() => void build()}>Dựng cầu</button>}
+      {!missing && <button type="button" className="s" disabled={!!busy} onClick={onStudio}>Sửa trong Xưởng 3D</button>}
       <button type="button" className="s" disabled={!!busy || !bridge} onClick={() => void ifc()}>Tải IFC 4.3</button>
     </div>
     {busy && <p role="status">{busy}</p>}

@@ -45,6 +45,7 @@ _TOLERANCE = 0.01
 
 #: Chặn mô hình quá lớn làm treo máy chủ, không phải giới hạn kỹ thuật (m).
 MAX_LENGTH = 50_000.0
+MAX_POSTS, MAX_PILES = 2_500, 6_000  # chặn số liệu gõ nhầm làm nghẽn máy chủ
 
 
 class BridgeBuildError(ValueError):
@@ -305,6 +306,10 @@ def bridge_meshes(infra: InfraModel, bridge_id: str, *, ground: Ground = None, s
     if any(s.deck_depth is None for s in bridge.spans):
         raise BridgeBuildError("Thiếu chiều dày bản mặt cầu (deck_depth) ở một nhịp.")
 
+    piles = sum(p.rows * p.columns for part in (*bridge.piers, *bridge.abutments) if part.foundation and (p := part.foundation.piles))
+    if piles > MAX_PILES:
+        raise BridgeBuildError(f"Cầu có {piles} cọc, vượt giới hạn {MAX_PILES} của bộ dựng.")
+
     pieces: list[BridgePiece] = []
 
     start = bridge.sta_from
@@ -388,6 +393,8 @@ def _barriers(road: RoadModel, bridge: Bridge, step: float) -> list[BridgePiece]
                 tube.append([tuple(c - across + up), tuple(c + across + up), tuple(c + across - up), tuple(c - across - up)])
             meshes.append(_prism(tube))
             count = max(1, int((end - start - rail.diameter) // rail.post_spacing))
+            if count > MAX_POSTS:
+                raise BridgeBuildError(f"Lan can có {count} cột mỗi bên, vượt giới hạn {MAX_POSTS}. Hãy tăng khoảng cách cột.")
             for k in range(count + 1):
                 sta = start + half + (end - start - rail.diameter) * k / count
                 _, forward, across = _frame(road, sta)

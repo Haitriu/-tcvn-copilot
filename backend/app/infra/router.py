@@ -5,6 +5,7 @@ chỉnh góc hoặc độ nâng.
 """
 
 import json
+from datetime import datetime
 from typing import Annotated, Literal
 from urllib.parse import quote
 
@@ -12,24 +13,31 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, FiniteFloat
 from pyproj.exceptions import CRSError, ProjError
 from rasterio.errors import RasterioIOError
+from sqlalchemy.orm import Session
 
 from app.auth.deps import get_current_user, has_role, require_role
 from app.auth.models import User
 from app.core.config import Settings, get_settings
-from app.core.db import utcnow
+from app.core.db import get_db, utcnow
 from app.drawing import pipeline
 from app.drawing.geo import DEFAULT_DEM, DEM, grid_convergence
 from app.drawing.geometry import point_at
+from app.drawing.models import RoadModel
 from app.drawing.rules import ClearancePreset, load_clearances
 from app.drawing.sketch import require_metric_crs
+from app.infra import export, store
 from app.infra import placement as pl
-from app.infra import store
-from app.infra.bridge import BridgeBuildError, build_bridge
+from app.infra.bridge import BridgeBuildError, bridge_meshes, build_bridge
 from app.infra.declare import BridgeForm, BridgeRecord, centerline, declare, road_glb
 from app.infra.ifc import MEDIA_TYPE, IfcExportError, build_ifc
 from app.infra.models import Bridge, InfraModel
 from app.infra.section import CrossSection, cross_section, section_dxf
 from app.infra.site_check import ClearanceRecord, ClearanceReport, ClearanceRequest, check_site
+from app.infra.strength import StrengthInput, StrengthResult, estimate
+from app.infra.studio import StudioModel, studio_model
+from app.infra.words import CommandError, CommandResult, ask_ai, read_command
+from app.llm.base import FakeLLM, LLMError, LLMUnavailable
+from app.llm.personal import provider_for
 from app.site import LocalSiteProvider
 
 router = APIRouter(prefix="/drawing", tags=["drawing"])
@@ -264,7 +272,7 @@ def declare_bridge(
     )
     note = (
         f"do {user.username} khai báo bằng biểu mẫu lúc {record.declared_at:%Y-%m-%d %H:%M} UTC trên phiên bản tuyến "
-        f"{road_revision} ({road.source.file}). Chưa tính kết cấu, chưa kiểm khả năng chịu lực."
+        f"{road_revision} ({road.source.file}). {"Kích thước là số giả định. " if form.assumed else ""}Chưa tính kết cấu, chưa kiểm khả năng chịu lực."
     )
     try:
         infra, build = declare(road, form, note=note)
@@ -284,6 +292,123 @@ def declare_bridge(
         **_state(local, id).model_dump(), revision=revision, sta_from=bridge.sta_from, sta_to=bridge.sta_to,
         parts=build.parts, warnings=build.warnings,
     )
+
+
+def _road(local: pipeline.LocalStorage, key: str) -> RoadModel:
+    try:
+        return pipeline.result_for(local, key).model
+    except FileNotFoundError:
+        raise HTTPException(409, "Chưa có kết quả xử lý bản vẽ. Hãy chạy kiểm tra tuyến trước.") from None
+
+
+def _draft(settings: Settings, key: str, form: BridgeForm | None) -> tuple[InfraModel, Bridge, float | None, list[str]]:
+    """Cầu nháp dựng từ biểu mẫu trên tuyến hiện hành, hoặc cầu đã lưu khi không gửi biểu mẫu. Không ghi gì."""
+    local = _store(settings, key)
+    if form is not None:
+        try:
+            infra, _ = declare(_road(local, key), form, note="bản nháp")
+        except (BridgeBuildError, ValueError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return infra, infra.structures[0], form.ground_m, []
+    infra = _infra(local, key, placed=store.has_placement(local, key))
+    bridge = next((s for s in infra.structures if isinstance(s, Bridge)), None)
+    if bridge is None:
+        raise HTTPException(409, "Dự án chưa có cầu.")
+    record = store.declaration(local, key)
+    return infra, bridge, record.form.ground_m if record else None, _stale(local, key)
+
+
+class BridgeVersion(BaseModel):
+    revision: str
+    current: bool
+    declared_by: str
+    declared_at: datetime
+    form: BridgeForm
+
+
+@router.get("/projects/{id}/infra/bridge/versions", dependencies=_VIEW)
+def bridge_versions(id: str, settings: _SETTINGS) -> list[BridgeVersion]:
+    """Tối đa 30 lần lưu gần nhất của cầu khai báo bằng biểu mẫu, mới nhất trước."""
+    return [
+        BridgeVersion(revision=revision, current=now, **record.model_dump(include={"declared_by", "declared_at", "form"}))
+        for revision, now, record in store.declarations(_store(settings, id), id)[:30]
+    ]
+
+
+@router.post("/projects/{id}/infra/bridge/preview", dependencies=_VIEW)
+def preview_bridge(id: str, settings: _SETTINGS, form: BridgeForm | None = None) -> StudioModel:
+    """Mô hình cho Xưởng 3D. Có biểu mẫu thì dựng nháp trên tuyến hiện hành và không lưu; không thì lấy cầu đã lưu."""
+    infra, bridge, ground, notes = _draft(settings, id, form)
+    try:
+        return studio_model(infra, bridge.id, ground, notes)
+    except (ValueError, ProjError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+class StrengthRequest(BaseModel):
+    form: BridgeForm | None = None
+    given: StrengthInput
+
+
+@router.post("/projects/{id}/infra/bridge/strength", dependencies=_VIEW)
+def bridge_strength(id: str, request: StrengthRequest, settings: _SETTINGS) -> StrengthResult:
+    """Ước tính sơ bộ võng và mô men của kết cấu nhịp. Không kết luận đạt hay không đạt."""
+    infra, bridge, _, _ = _draft(settings, id, request.form)
+    try:
+        return estimate(infra, bridge, request.given)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+class CommandRequest(BaseModel):
+    form: BridgeForm
+    text: str = Field(min_length=1, max_length=500)
+
+
+@router.post("/projects/{id}/infra/bridge/command", dependencies=_VIEW)
+def bridge_command(
+    id: str, request: CommandRequest, settings: _SETTINGS, db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+) -> CommandResult:
+    """Sửa bản nháp bằng câu tiếng Việt. Chỉ trả biểu mẫu mới, không lưu. AI chỉ được gọi khi bộ đọc câu không hiểu."""
+    _store(settings, id)
+    try:
+        result = read_command(request.form, request.text)
+    except CommandError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if not result.unread:
+        return result
+    llm = provider_for(settings, user.id, db)
+    if isinstance(llm, FakeLLM):
+        return result
+    try:
+        return ask_ai(llm, request.form, request.text, model=settings.llm_model_judge)
+    except LLMUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except LLMError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+@router.post("/projects/{id}/infra/bridge/export", dependencies=_VIEW, response_class=Response,
+             responses={200: {"content": {t: {"schema": {"type": "string", "format": "binary"}} for t in (export.STL, export.THREEMF, export.STEP)}}})
+def export_bridge(
+    id: str, format: Literal["stl", "3mf", "step"], settings: _SETTINGS, form: BridgeForm | None = None,
+    scale: Annotated[float, Query(ge=1, le=10_000, allow_inf_nan=False)] = 200,
+) -> Response:
+    """STL và 3MF thu nhỏ theo `1:scale`, tính bằng mm. STEP giữ kích thước thật, bỏ qua `scale`."""
+    infra, bridge, ground, _ = _draft(settings, id, form)
+    try:
+        pieces = bridge_meshes(infra, bridge.id, ground=ground).pieces
+    except (ValueError, ProjError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if format == "step":
+        if sum(len(p.mesh.faces) for p in pieces) > export.MAX_STEP_FACES:
+            raise HTTPException(422, "Cầu có quá nhiều chi tiết nhỏ để xuất STEP. Hãy bỏ cột lan can hoặc bớt cọc, hoặc tải 3MF.")
+        data, media = export.to_step(pieces, f"Cầu {bridge.id}"), export.STEP
+    else:
+        make, media = (export.to_stl, export.STL) if format == "stl" else (export.to_3mf, export.THREEMF)
+        data = make(pieces, scale)
+    return Response(data, media_type=media, headers={"Content-Disposition": f'attachment; filename="cau.{format}"'})
 
 
 @router.get("/projects/{id}/infra/road.glb", dependencies=_VIEW, response_class=Response,

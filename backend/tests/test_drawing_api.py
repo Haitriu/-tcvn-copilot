@@ -141,6 +141,7 @@ def test_drawing_openapi_describes_stub_endpoints() -> None:
         f"{_ROOT}/{{id}}/infra",
         f"{_ROOT}/{{id}}/infra/placement",
         f"{_ROOT}/{{id}}/infra/bridge",
+        *(f"{_ROOT}/{{id}}/infra/bridge/{name}" for name in ("versions", "preview", "strength", "command", "export")),
         f"{_ROOT}/{{id}}/infra/road.glb",
         f"{_ROOT}/{{id}}/infra.ifc",
         f"{_ROOT}/{{id}}/cross-section",

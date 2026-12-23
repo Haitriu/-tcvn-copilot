@@ -30,7 +30,7 @@ git pull
 
 Đăng nhập, chọn **Duyệt bản vẽ**.
 
-1. **Cầu vượt gần Ngã Tư Sở:** bấm **Mở mẫu**. Bạn thấy cầu 3D trên bản đồ. Sang thẻ **Đặt cầu** để đổi nhịp, trụ, mố rồi dựng lại.
+1. **Cầu vượt gần Ngã Tư Sở:** bấm **Mở mẫu**. Bạn thấy cầu 3D trên bản đồ. Bấm **Mở Xưởng 3D** để sửa trực tiếp trên hình ([hướng dẫn](XUONG_3D.md)), hoặc sang thẻ **Đặt cầu** để nhập số rồi dựng lại.
 2. **Kiểm va chạm:** thẻ **Giao cắt**, khai báo vật cản, lấy tĩnh không theo quy chuẩn hoặc tự nhập kèm nguồn, rồi bấm kiểm.
 3. **Tuyến cao tốc có 8 lỗi gài sẵn:** bấm **Dự án mới**, rồi **Mở mẫu** ở mẫu thứ hai. Bấm từng lỗi để xem vị trí, số đo được và điều khoản.
 4. **Phương án:** thẻ **Phương án**, bấm **Tìm phương án**. Hệ thống đổi bán kính và trắc dọc rồi chạy lại kiểm tra.

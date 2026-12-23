@@ -1,4 +1,4 @@
-# Tiến độ so với kế hoạch tổng thể (cập nhật 23/12/2026)
+# Tiến độ so với kế hoạch tổng thể (cập nhật 24/12/2026)
 
 Đọc cùng `KE_HOACH_TONG_THE.md` và `PHAN_CONG_DOT_DUET.md`. File này chỉ ghi trạng thái, không đổi kế hoạch.
 
@@ -9,7 +9,7 @@
 | Mục tiêu | Làm được | Chưa làm được |
 |---|---|---|
 | Tải bản vẽ mọi dạng | LandXML, DXF (lớp `TIM_TUYEN`, hoặc người dùng chọn nét trên lớp khác), IFC 4.3 có `IfcAlignment` (đường thẳng, cung tròn, clothoid, dốc đều, cong đứng; nhiều tuyến thì người dùng chọn), PDF vector (bình đồ: đọc nét, người dùng xác nhận và đặt lên bản đồ), ảnh (dò tay), tự vẽ trên bản đồ | DWG (cần lưu thành DXF), IFC chỉ có hình khối (IFC2X3, IFC4), mặt cắt ngang và siêu cao trong IFC, PDF quét hoặc ảnh tự động, trắc dọc và mặt cắt trong PDF |
-| Dựng 3D trên bản đồ thật | Thân đường, cầu (bản mặt, trụ, mố, cầu dẫn), khai báo cầu bằng biểu mẫu, đặt theo điểm neo hoặc theo tuyến | Chi tiết kết cấu, vật liệu, nhà thật ngoài lớp OSM thử nghiệm |
+| Dựng 3D trên bản đồ thật | Thân đường, cầu (dầm hộp, dầm chữ I, trụ, xà mũ, mố, bệ, cọc, lan can, cầu dẫn), khai báo cầu bằng biểu mẫu, đặt theo điểm neo hoặc theo tuyến. **Xưởng 3D**: chạm hoặc kéo để sửa, sửa bằng lời, hoàn tác, đo, cắt, tách rời, ước tính uốn, trình tự dựng, lái thử, khối lượng, tải STL, 3MF, STEP | Cốt thép, cáp, gối cầu; mở tệp STEP; nhà thật ngoài lớp OSM thử nghiệm |
 | 1. Đạt chuẩn kỹ thuật không | 16 luật đường cao tốc và 13 luật đường đô thị (QCVN 07-4:2023/BXD), chạy ở chế độ minh họa; giao cắt hình học giữa cầu và vật cản, tĩnh không lấy theo quy chuẩn | Nút giao, số làn và dải phân cách trong đô thị, luật cầu (TCVN 11823:2017), tính kết cấu, tầm nhìn |
 | 2. Có vi phạm pháp luật không | Hiệu lực của tiêu chuẩn và văn bản ghi trong bản vẽ; vùng mặt bằng do người dùng khoanh; danh mục 22 giấy tờ và bước theo Luật Xây dựng 2025, Luật Đường bộ, có trích dẫn, người dùng tự đánh dấu; tìm điều khoản trong Luật Đường bộ, Luật Xây dựng 2025 và QCVN 117 (sau khi nạp kho) | Hồ sơ thật có đủ và đúng không, thẩm quyền, quy hoạch, chỉ giới; nội dung từng điều khoản |
 | 3. Phương án tối ưu hơn | Tự tìm phương án giảm vi phạm, so sánh vi phạm và đào đắp sơ bộ, áp dụng thành phiên bản mới, quay lại bản cũ | Đổi hướng tuyến, chi phí, tối ưu theo giao thông |
@@ -19,13 +19,13 @@
 ## Giới hạn cần nhớ khi xem kết quả
 
 - **Ngưỡng chưa duyệt.** Mọi luật có `verified_by: null`. Chế độ "Chỉ luật đã xác minh" hiện trả "Chưa đủ căn cứ kết luận", và đó là câu trả lời đúng.
-- **Cầu** trong mô hình chỉ là hình khối: chưa tính kết cấu, chưa kiểm chịu lực. Cao độ nền do người dùng nhập, coi như phẳng.
+- **Cầu** trong mô hình chỉ là hình khối, chưa tính kết cấu. Mục **Chịu tải** trong Xưởng 3D là ước tính dầm đàn hồi để so phương án: không có cáp dự ứng lực, nứt, xoắn, cắt, mỏi, nền móng, và không so với giới hạn nào. Cao độ nền do người dùng nhập, coi như phẳng.
 - **Đường đô thị** kiểm theo QCVN 07-4:2023/BXD, chưa gồm các mục liệt kê ở `QUYET_DINH_2026-12-23.md` mục 2. Danh sách vi phạm rỗng không có nghĩa là đạt.
 - **Phương án đề xuất** giữ nguyên điểm đỉnh tuyến, và chưa tính giải phóng mặt bằng hay chi phí. Khối lượng đào đắp chỉ là ước tính trên địa hình 30 m, không tham gia xếp hạng.
 - **Bộ đọc PDF** chỉ thử trên PDF tự sinh. Không đoán tỉ lệ: thiếu thì người dùng phải nhập. PDF quá nặng (quá 10 giây hoặc 450 MB) bị từ chối.
 - **Ước tính giao thông** chưa hiệu chỉnh. Ví dụ có sẵn là số giả, không phải số liệu Ngã Tư Sở.
 - **IFC** đúng lược đồ IFC4X3_ADD2 theo IfcOpenShell, chưa kiểm bằng dịch vụ của buildingSMART, và tim tuyến chưa có hình học đường cong.
-- **Mặt cắt ngang** (2D CAD, CCR-004) tính từ mô hình và tải được DXF 1:1. Bản mặt cầu vẽ đặc, chưa có khoang rỗng, cốt thép, bệ, cọc. Các hướng cắt khác vẫn là sơ đồ.
+- **Mặt cắt ngang** (2D CAD, CCR-004) tính từ mô hình và tải được DXF 1:1. Có khoang rỗng, bệ và cọc khi đã khai; chưa có cốt thép. Các hướng cắt khác vẫn là sơ đồ.
 - **Chạy trên GitHub Codespaces** (`DIEN_THOAI.md`) để mở bằng điện thoại. Mới thử bằng máy mô phỏng, chưa thử trên Codespaces và điện thoại thật.
 - **AI giải thích lỗi** (mục Kiểm tiêu chuẩn, chỉ khi đã nối AI): diễn giải và gợi ý hướng sửa, không đổi kết quả kiểm. Câu trả lời có số không nằm trong dữ liệu của lỗi thì bị loại; nội dung kỹ thuật bằng chữ vẫn có thể sai.
 - **Danh mục hồ sơ pháp lý** (`data/phap-ly/ho-so.yaml`) do Duet soạn, chưa có luật sư duyệt. Chưa có nghị định hướng dẫn, môi trường, đất đai, phòng cháy, đầu tư công và đấu thầu; màn hình ghi rõ các phần này chưa có căn cứ.
