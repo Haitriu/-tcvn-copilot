@@ -485,6 +485,7 @@ def _candidates(search: _Search, var: _Var, state: dict[str, float], current: _S
             for limit in limits.get(check, []):
                 if change:
                     raw.append(_ceil(limit * abs(change) / 100, 1))
+        raw.extend(_ceil(limit, 1) for limit in limits.get("vertical_curve_length_min", []))
         raw.extend(round(value * f) for f in _LENGTH_FACTORS)
         a, p, b = points[var.index - 1], points[var.index], points[var.index + 1]
         room = 2 * min(p.sta - a.sta - (a.curve_length or 0) / 2, b.sta - p.sta - (b.curve_length or 0) / 2)

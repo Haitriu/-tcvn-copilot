@@ -1,0 +1,34 @@
+# Kết quả Duet dò trị số với bản chính thức, 23/12/2026. Chỉ để kỹ sư duyệt nhanh hơn; KHÔNG phải là duyệt.
+# Trang là trang của tệp PDF. Luật không có trị số (G-CRS, G-ROW, G-CROSS) không cần dò.
+nguon:
+  QCVN 117:2024/BGTVT: https://datafiles.chinhphu.vn/cpp/files/vbpq/2024/12/57-bgtvt.pdf
+  QCVN 07-4:2023/BXD: https://datafiles.chinhphu.vn/cpp/files/vbpq/2024/01/15-bxd.pdf
+  TCVN 5729:2012: null
+luat:
+  H-RMIN: Khớp, trang 9
+  H-SPIRAL: Khớp, trang 9 và ghi chú 2 dưới bảng
+  H-SE: Khớp, trang 9
+  V-GMAX: Khớp, trang 9 (đang dùng dốc lên cho cả hai chiều)
+  V-RCREST: Khớp, trang 9
+  V-RSAG: Khớp, trang 9
+  X-LANE: Khớp, trang 7
+  X-COUNT: Khớp, trang 7
+  X-SHOULDER: Khớp, trang 7
+  H-TANGENT: Chưa dò được, chưa có bản chính thức
+  V-GLEN: Chưa dò được, chưa có bản chính thức
+  X-MEDIAN: Chưa dò được, chưa có bản chính thức
+  G-CUTFILL: Chưa dò được, chưa có bản chính thức
+  H-RMIN-DT: Khớp, trang 49
+  H-SPIRAL-DT: Khớp, trang 51
+  H-SE-DT: Khớp, trang 49
+  V-GMAX-DT: Khớp, trang 49; ngoại lệ ở trang 51 chưa đưa vào luật
+  V-GLEN-DT: Khớp, trang 50
+  V-CURVE-DT: Khớp, trang 52
+  V-CLEN-DT: Khớp, trang 50
+  V-RCREST-DT: Khớp, trang 50
+  V-RSAG-DT: Khớp, trang 50
+  X-LANE-DT: Khớp, trang 53
+  CAO_TOC: Khớp, trang 66
+  DO_THI_KHU_VUC: Khớp, trang 66
+  NOI_BO: Khớp, trang 66
+  XE_DAP_DI_BO: Khớp, trang 66

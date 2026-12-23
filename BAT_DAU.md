@@ -29,7 +29,7 @@ git pull
 Đăng nhập, chọn **Duyệt bản vẽ**.
 
 1. **Cầu vượt gần Ngã Tư Sở:** bấm **Mở mẫu**. Bạn thấy cầu 3D trên bản đồ. Sang thẻ **Đặt cầu** để đổi nhịp, trụ, mố rồi dựng lại.
-2. **Kiểm va chạm:** thẻ **Giao cắt**, khai báo vật cản, nhập khoảng hở yêu cầu và nguồn của yêu cầu, rồi bấm kiểm.
+2. **Kiểm va chạm:** thẻ **Giao cắt**, khai báo vật cản, lấy tĩnh không theo quy chuẩn hoặc tự nhập kèm nguồn, rồi bấm kiểm.
 3. **Tuyến cao tốc có 8 lỗi gài sẵn:** bấm **Dự án mới**, rồi **Mở mẫu** ở mẫu thứ hai. Bấm từng lỗi để xem vị trí, số đo được và điều khoản.
 4. **Phương án:** thẻ **Phương án**, bấm **Tìm phương án**. Hệ thống đổi bán kính và trắc dọc rồi chạy lại kiểm tra.
 5. **Báo cáo:** bấm **Xem báo cáo**, in ra giấy A4 hoặc lưu PDF.
@@ -53,7 +53,7 @@ Trên 20 câu hỏi mẫu, 13 câu có điều khoản đúng trong 5 kết qu�
 
 - Số liệu trong hai mẫu và ví dụ giao thông là **số giả định**.
 - **Chưa ngưỡng nào được chuyên gia xác minh.** Kết quả chỉ để tham khảo, không dùng để kết luận thiết kế đạt hay vi phạm.
-- **Đường đô thị và cầu chưa có bộ luật**, nên mẫu cầu vượt ghi "Chưa kiểm được luật nào". Đó là câu trả lời đúng, không phải lỗi.
+- **Đường đô thị** được kiểm theo QCVN 07-4:2023/BXD, chưa gồm nút giao, số làn và dải phân cách. **Kết cấu cầu chưa có bộ luật.**
 - Mục **Hỏi đáp** chỉ tìm điều khoản gần nhất với câu hỏi, chưa tự viết câu trả lời vì chưa nối mô hình ngôn ngữ. Cần nạp văn bản trước, xem mục 4.
 
 Danh sách đầy đủ những gì có và chưa có: [docs/ke-hoach/TIEN_DO.md](docs/ke-hoach/TIEN_DO.md).

@@ -34,6 +34,10 @@ _VIEW = [Depends(require_role("viewer"))]
 _WRITE = [Depends(require_role("contributor"))]
 _SAMPLE_WARNING = "Dữ liệu minh họa, ngưỡng chưa xác minh."
 _DRAWING_FORMATS = {".xml": "landxml", ".dxf": "dxf", ".pdf": "pdf", ".ifc": "ifc"}
+_DWG = (
+    "Chưa đọc được DWG. Hãy mở bản vẽ bằng phần mềm đã lập nó, chọn Lưu thành (Save As) DXF rồi tải tệp DXF lên. "
+    "Giữ tệp DWG gốc để đối chiếu."
+)
 _LAYER_FORMATS = {".geojson": "geojson", ".kml": "kml"}
 _GLB_TRANSFORM = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 _XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -163,6 +167,8 @@ def _upload_result(id: str, file: UploadFile, settings: Settings, formats: dict[
     if file.size is not None and file.size > settings.max_upload_mb * 1024**2:
         raise HTTPException(413, f"Tệp vượt quá giới hạn {settings.max_upload_mb} MiB.")
     filename = file.filename or "tệp"
+    if filename.lower().endswith(".dwg"):
+        raise HTTPException(422, _DWG)
     warnings = [_SAMPLE_WARNING]
     file_format = formats.get(PurePath(filename).suffix.lower())
     if file_format is None:

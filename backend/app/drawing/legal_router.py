@@ -15,7 +15,7 @@ from app.core.db import get_db
 from app.drawing import pipeline
 from app.drawing.index import DrawingRevision
 from app.drawing.legal import READERS, LegalCheck, TextItem, check_legal
-from app.drawing.rules import load_rules
+from app.drawing.rules import load_rules, rules_path
 
 router = APIRouter(prefix="/drawing", tags=["drawing"])
 _log = logging.getLogger(__name__)
@@ -55,7 +55,7 @@ def project_legal(db: Session, settings: Settings, key: str, at: date) -> LegalC
             source, items = text
             break
     basis: dict[str, list[str]] = {}
-    for rule in load_rules(allow_unverified=True):
+    for rule in load_rules(rules_path(project.road_class), allow_unverified=True):
         applies = all(getattr(project, k, None) == v for k, v in rule.applies_to.items())
         if applies and rule.citation.doc:
             basis.setdefault(rule.citation.doc, []).append(rule.id)

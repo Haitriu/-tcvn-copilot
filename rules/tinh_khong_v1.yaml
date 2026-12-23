@@ -1,0 +1,23 @@
+# Tĩnh không tối thiểu của cầu vượt qua đường bộ trong đô thị, để người dùng chọn khi kiểm giao cắt.
+# Duet chép từ bản chính thức ngày 23/12/2026: QCVN 07-4:2023/BXD, mục 2.9.6, trang 65. CHƯA có kỹ sư duyệt.
+# Chiều cao tính từ chỗ cao nhất của phần xe chạy bên dưới. Cầu qua đường sắt, đường xe điện không nằm ở đây (mục 2.9.7).
+- id: CAO_TOC
+  label: Đường bên dưới là đường cao tốc
+  value_m: 5.0
+  source: QCVN 07-4:2023/BXD, mục 2.9.6.1, trang 65
+  verified_by: null
+- id: DO_THI_KHU_VUC
+  label: Đường bên dưới là đường cấp đô thị hoặc cấp khu vực
+  value_m: 4.75
+  source: QCVN 07-4:2023/BXD, mục 2.9.6.1, trang 65
+  verified_by: null
+- id: NOI_BO
+  label: Đường bên dưới là đường cấp nội bộ
+  value_m: 4.5
+  source: QCVN 07-4:2023/BXD, mục 2.9.6.1, trang 65
+  verified_by: null
+- id: XE_DAP_DI_BO
+  label: Lối xe đạp, đi bộ tách riêng khỏi phần xe chạy
+  value_m: 2.5
+  source: QCVN 07-4:2023/BXD, mục 2.9.6.2, trang 65
+  verified_by: null

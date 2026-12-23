@@ -208,8 +208,8 @@ def test_conclusion_is_honest_for_partial_and_unverified_rules(client: TestClien
     assert "đạt chuẩn" not in text.lower() and "hợp pháp" not in text.lower()
 
 
-def test_urban_road_says_nothing_was_checked(client: TestClient) -> None:
-    path = _project(client, road_class="do_thi", design_speed_kmh=60)
+def test_road_class_without_rules_says_nothing_was_checked(client: TestClient) -> None:
+    path = _project(client, road_class="duong_o_to", design_speed_kmh=60)
     _upload(client, path)
     text = _report(client, path).text
     assert "Chưa kiểm được: chưa có luật nào được đánh giá." in text
@@ -223,9 +223,9 @@ def test_verified_by_is_trusted_only_for_the_rule_file_that_was_run(
     path = _project(client)
     _upload(client, path)
     rules = [r.model_copy(update={"verified_by": "Chuyên gia thử"}) for r in load_rules(allow_unverified=True)]
-    monkeypatch.setattr(report_html, "load_rules", lambda **_: rules)
+    monkeypatch.setattr(report_html, "load_rules", lambda *_, **__: rules)
     assert "Chưa luật nào được người" not in _report(client, path).text
-    monkeypatch.setattr(report_html.index, "rules_sha256", lambda: "f" * 64)
+    monkeypatch.setattr(report_html.index, "rules_sha256", lambda *_: "f" * 64)
     text = _report(client, path).text
     assert "Chưa luật nào được người có chuyên môn xác minh" in text
     assert "Tệp luật trên máy chủ đã đổi sau lần chạy này" in text

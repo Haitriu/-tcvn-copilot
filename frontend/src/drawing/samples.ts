@@ -8,7 +8,7 @@ export type Sample = {
 };
 export const samples: Sample[] = [
   { key: "flyover", title: "Cầu vượt gần Ngã Tư Sở", name: "Mẫu: cầu vượt gần Ngã Tư Sở (số liệu giả định)",
-    note: "Tuyến 490 m trên bản đồ, cầu 5 nhịp dựng 3D. Dùng để thử đặt cầu và kiểm giao cắt. Chưa kiểm được tiêu chuẩn, vì loại đường này chưa có luật.",
+    note: "Tuyến 490 m trên bản đồ, cầu 5 nhịp dựng 3D. Dùng để thử đặt cầu, kiểm giao cắt và kiểm theo quy chuẩn đường đô thị.",
     crs: "EPSG:5897", speed: 40, roadClass: "do_thi" },
   { key: "highway", title: "Tuyến cao tốc có lỗi", name: "Mẫu: tuyến cao tốc có lỗi cài sẵn",
     note: "Bản vẽ LandXML 5 km với 8 lỗi cài sẵn. Dùng để thử kiểm tiêu chuẩn và tìm phương án tốt hơn.",
