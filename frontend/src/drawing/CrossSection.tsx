@@ -8,7 +8,7 @@ type Pair = [number, number];
 export type CrossSectionData = {
   sta: number; axis_elev: number; ground_m: number | null; warnings: string[];
   surface: { name: string; side: string; start: Pair; end: Pair; slope_pct: number }[];
-  bodies: { kind: "deck" | "pier" | "abutment" | "approach"; label: string; outline: Pair[]; area_m2: number }[];
+  bodies: { kind: "deck" | "pier" | "abutment" | "approach" | "barrier" | "footing" | "pile"; label: string; outline: Pair[]; holes: Pair[][]; area_m2: number }[];
 };
 export type SectionState = { data?: CrossSectionData; error?: string };
 
@@ -55,7 +55,7 @@ export function CrossSectionDrawing({ data, reverse, fill }: { data: CrossSectio
   const middle = (box.left + box.right) / 2;
   const top = box.top + (box.bottom - box.top - (hi - lo) * k) / 2;
   const x = (u: number) => middle + ((reverse ? -u : u) - (l + r) / 2) * k, y = (z: number) => top + (hi - z) * k;
-  const path = (ring: Pair[]) => ring.map(([u, z]) => `${x(u)},${y(z)}`).join(" ");
+  const path = (rings: Pair[][]) => rings.map(ring => "M" + ring.map(([u, z]) => `${x(u)} ${y(z)}`).join("L") + "Z").join("");
   const width = (a: number, b: number, at: number, value: number, key?: string) => {
     const [from, to] = a < b ? [a, b] : [b, a];
     return <g className="dim" key={key}>
@@ -70,9 +70,9 @@ export function CrossSectionDrawing({ data, reverse, fill }: { data: CrossSectio
   </g>;
   return <g data-testid="exact-section">
     {data.ground_m !== null && <path className="hidden-edge" d={`M50 ${y(data.ground_m)}H768`}/>}
-    {[...data.bodies].reverse().map((b, i) => <polygon key={i} points={path(b.outline)} data-kind={b.kind}
+    {[...data.bodies].reverse().map((b, i) => <path key={i} d={path([b.outline, ...b.holes])} fillRule="evenodd" data-kind={b.kind}
       className={b.kind === "deck" ? "span" : "support"} fill={b.kind === "deck" ? undefined : fill} stroke="#172e46">
-      <title>{b.label} · {metres(b.area_m2, 2)} m²</title></polygon>)}
+      <title>{b.label} · {metres(b.area_m2, 2)} m²</title></path>)}
     {data.surface.map((s, i) => <g key={i}>
       <path className="bold" d={`M${x(s.start[0])} ${y(s.start[1])}L${x(s.end[0])} ${y(s.end[1])}`}/>
       <path className="witness" d={`M${x(s.end[0])} ${y(s.end[1]) - 4}V${top - 14}`}/>
@@ -85,8 +85,8 @@ export function CrossSectionDrawing({ data, reverse, fill }: { data: CrossSectio
     })}
     {level(data.axis_elev, "Tim", true)}
     {data.ground_m !== null && level(data.ground_m, "Nền")}
-    <text x="50" y="98">{data.bodies.length ? data.bodies.map(b => b.label).join("  ·  ").slice(0, 105) : "Mặt đường theo mặt cắt điển hình"}</text>
-    {deck && <text x="50" y="118" className="caption">Dày bản {metres(Math.abs(deck.outline[1][1] - deck.outline[2][1]), 3)} m · Diện tích đặc {metres(deck.area_m2, 2)} m²</text>}
+    <text x="50" y="98">{data.bodies.length ? [...new Set(data.bodies.map(b => b.label))].join("  ·  ").slice(0, 105) : "Mặt đường theo mặt cắt điển hình"}</text>
+    {deck && <text x="50" y="118" className="caption">{deck.outline.length > 4 ? "Diện tích tiết diện dầm" : `Dày bản ${metres(Math.abs(deck.outline[1][1] - deck.outline[2][1]), 3)} m · Diện tích đặc`} {metres(deck.area_m2, 2)} m²</text>}
     <text x="50" y="442" className="caption">Tỉ lệ ngang và đứng bằng nhau · Dốc ngang trái {slope(data, "left")} · phải {slope(data, "right")}</text>
   </g>;
 }

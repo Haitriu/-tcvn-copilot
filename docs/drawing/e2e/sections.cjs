@@ -55,11 +55,11 @@ module.exports = async function sections({page,viewer,shot,webgl}) {
   await exact.locator('[data-kind=deck]').waitFor();
   assert.equal(await exact.locator('[data-kind=pier]').count(),0);
   await go("275");
-  await exact.locator('[data-kind=pier]').waitFor();
+  await exact.locator('[data-kind=pier]').first().waitFor();
   const [saved] = await Promise.all([page.waitForEvent("download"), click("Tải DXF")]);
   assert.equal(saved.suggestedFilename(),"mat-cat-275.00.dxf");
   await click("A–A");
-  await exact.locator('[data-kind=pier]').waitFor({state:"detached"});
+  await exact.locator('[data-kind=pier]').first().waitFor({state:"detached"});
   for (const width of [390,768,1440]) {
     await page.setViewportSize({width,height:width===390?844:900});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0);
