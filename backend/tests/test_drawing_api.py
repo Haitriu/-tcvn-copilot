@@ -137,6 +137,7 @@ def test_drawing_openapi_describes_stub_endpoints() -> None:
         "/drawing/clearance-presets",
         "/drawing/projects/{id}/clearance",
         f"{_ROOT}/{{id}}/sketch",
+        f"{_ROOT}/{{id}}/violations/{{violation_id}}/explain",
         f"{_ROOT}/{{id}}/infra",
         f"{_ROOT}/{{id}}/infra/placement",
         f"{_ROOT}/{{id}}/infra/bridge",

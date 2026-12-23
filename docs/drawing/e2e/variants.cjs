@@ -27,6 +27,10 @@ const out = process.env.E2E_OUT;
     await heading.waitFor({timeout:60000});
     const count = async () => Number((await heading.innerText()).match(/\d+/)[0]);
     const before = await count();
+    // Máy kiểm không nối AI: nói rõ là chưa có, không hiện nút bấm vào sẽ lỗi.
+    await page.getByTestId('violation-row').first().click();
+    await page.getByText('Hệ thống chưa nối AI nên chưa có phần giải thích thêm.').waitFor();
+    assert.equal(await page.getByTestId('ai-explain').count(), 0);
     const ids = async () => (await page.getByTestId('violation-row').allInnerTexts()).map(t => t.match(/[A-Z]-[A-Z]+/)[0]).sort();
     const original = await ids();
 

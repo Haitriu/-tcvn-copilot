@@ -20,6 +20,7 @@ from app.core.config import Settings, get_settings
 from app.core.db import get_db
 from app.drawing import index, pipeline
 from app.drawing.checks.geographic import row_polygon
+from app.drawing.explain import ExplainOut, explain
 from app.drawing.geo import SAMPLE_DIR, KmPost, grid_convergence
 from app.drawing.legal_router import project_dossier, project_legal
 from app.drawing.models import Conclusion, LineString, Project, RoadModel, RuleMode, RuleOutcome, Violation
@@ -28,6 +29,8 @@ from app.drawing.parsers.ifc import parse_ifc, read_ifc_plan
 from app.drawing.report import build_report_xlsx
 from app.drawing.sketch import Sketch, build_sketch, plan_dxf
 from app.jobs.queue import enqueue
+from app.llm.base import FakeLLM, LLMError, LLMUnavailable
+from app.llm.personal import provider_for
 
 router = APIRouter(prefix="/drawing", tags=["drawing"])
 
@@ -427,6 +430,30 @@ def get_violations(id: str, settings: _SETTINGS, include_info: bool = False) -> 
             }
         )
     ]
+
+
+@router.post("/projects/{id}/violations/{violation_id}/explain", dependencies=_VIEW)
+def explain_violation(
+    id: str,
+    violation_id: str,
+    settings: _SETTINGS,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+) -> ExplainOut:
+    """AI diễn giải một phát hiện, chỉ khi người dùng bấm. Không đổi kết quả kiểm."""
+    result = _result(settings, id)
+    violation = next((v for v in result.violations if v.id == violation_id), None)
+    if violation is None:
+        raise HTTPException(404, "Không tìm thấy lỗi này trong kết quả hiện tại.")
+    llm = provider_for(settings, user.id, db)
+    if isinstance(llm, FakeLLM):
+        raise HTTPException(409, "Hệ thống chưa nối AI.")
+    try:
+        return explain(llm, result.model, violation, model=settings.llm_model_judge)
+    except LLMUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except LLMError as exc:
+        raise HTTPException(502, str(exc)) from exc
 
 
 @router.get(

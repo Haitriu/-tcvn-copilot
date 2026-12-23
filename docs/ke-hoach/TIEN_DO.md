@@ -27,6 +27,7 @@
 - **IFC** đúng lược đồ IFC4X3_ADD2 theo IfcOpenShell, chưa kiểm bằng dịch vụ của buildingSMART, và tim tuyến chưa có hình học đường cong.
 - **Mặt cắt ngang** (2D CAD, CCR-004) tính từ mô hình và tải được DXF 1:1. Bản mặt cầu vẽ đặc, chưa có khoang rỗng, cốt thép, bệ, cọc. Các hướng cắt khác vẫn là sơ đồ.
 - **Chạy trên GitHub Codespaces** (`DIEN_THOAI.md`) để mở bằng điện thoại. Mới thử bằng máy mô phỏng, chưa thử trên Codespaces và điện thoại thật.
+- **AI giải thích lỗi** (mục Kiểm tiêu chuẩn, chỉ khi đã nối AI): diễn giải và gợi ý hướng sửa, không đổi kết quả kiểm. Câu trả lời có số không nằm trong dữ liệu của lỗi thì bị loại; nội dung kỹ thuật bằng chữ vẫn có thể sai.
 - **Danh mục hồ sơ pháp lý** (`data/phap-ly/ho-so.yaml`) do Duet soạn, chưa có luật sư duyệt. Chưa có nghị định hướng dẫn, môi trường, đất đai, phòng cháy, đầu tư công và đấu thầu; màn hình ghi rõ các phần này chưa có căn cứ.
 - **Đọc IFC** chỉ lấy tham số tim tuyến. Tệp của phần mềm khác không có mặt cắt ngang đọc được nên chưa dựng thân đường, giống DXF. Cong đứng cung tròn được đọc thành parabol khi lệch không quá 1 cm, quá mức đó hoặc đường cong chuyển tiếp khác clothoid thì bị từ chối. Ba trong bốn tệp mẫu của buildingSMART đọc được nguyên bản. Chưa thử với hồ sơ thật xuất từ phần mềm thiết kế.
 - **Giao cắt** với đường OSM chỉ đo tại tim đường, chưa có bề rộng mặt đường. Kết quả có kèm lời báo này.
