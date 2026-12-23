@@ -28,6 +28,7 @@ from app.infra.bridge import BridgeBuildError, build_bridge
 from app.infra.declare import BridgeForm, BridgeRecord, centerline, declare, road_glb
 from app.infra.ifc import MEDIA_TYPE, IfcExportError, build_ifc
 from app.infra.models import Bridge, InfraModel
+from app.infra.section import CrossSection, cross_section, section_dxf
 from app.infra.site_check import ClearanceRecord, ClearanceReport, ClearanceRequest, check_site
 from app.site import LocalSiteProvider
 
@@ -387,6 +388,47 @@ def get_infra_ifc(id: str, settings: _SETTINGS, placed: bool = False, ground_m: 
             "Access-Control-Expose-Headers": "X-Build-Warnings",
         },
     )
+
+
+def _cross_section(settings: Settings, key: str, sta: float, structure: str | None, ground_m: float | None) -> CrossSection:
+    local = _store(settings, key)
+    notes: list[str] = []
+    bridge = None
+    if structure is None:
+        try:
+            road = pipeline.result_for(local, key).model
+        except FileNotFoundError:
+            raise HTTPException(409, "Chưa có kết quả xử lý bản vẽ. Hãy chạy kiểm tra tuyến trước.") from None
+    else:
+        infra = _infra(local, key, placed=store.has_placement(local, key))
+        bridge = next((s for s in infra.structures if isinstance(s, Bridge) and s.id == structure), None)
+        if bridge is None:
+            raise HTTPException(404, "Không tìm thấy kết cấu cầu.")
+        road, notes = infra.road_view(bridge.alignment_id), _stale(local, key)
+    try:
+        section = cross_section(road, sta, bridge, ground_m)
+    except (ValueError, ProjError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return section.model_copy(update={"warnings": notes + section.warnings})
+
+
+@router.get("/projects/{id}/cross-section", dependencies=_VIEW)
+def get_cross_section(
+    id: str, sta: FiniteFloat, settings: _SETTINGS, structure: str | None = None, ground_m: _GROUND = None
+) -> CrossSection:
+    """Mặt cắt ngang tính từ mô hình. Có `structure` thì kèm bản mặt cầu, trụ, mố và cầu dẫn tại lý trình đó."""
+    return _cross_section(settings, id, sta, structure, ground_m)
+
+
+@router.get("/projects/{id}/cross-section.dxf", dependencies=_VIEW, response_class=Response,
+            responses={200: {"content": {"image/vnd.dxf": {"schema": {"type": "string", "format": "binary"}}}}})
+def get_cross_section_dxf(
+    id: str, sta: FiniteFloat, settings: _SETTINGS, structure: str | None = None, ground_m: _GROUND = None
+) -> Response:
+    """Như trên, dạng DXF tỉ lệ 1:1 (mét)."""
+    data = section_dxf(_cross_section(settings, id, sta, structure, ground_m))
+    return Response(data, media_type="image/vnd.dxf",
+                    headers={"Content-Disposition": f'attachment; filename="mat-cat-{sta:.2f}.dxf"'})
 
 
 @router.get("/clearance-presets", dependencies=_VIEW)

@@ -401,7 +401,7 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
       {["2D CAD", "2D trực quan", "3D kỹ thuật", "3D phối cảnh"].map(label =>
         <button key={label} disabled={!available && label!=="2D CAD"} aria-pressed={mode === label} onClick={()=>setMode(label)}>{label}</button>)}
     </nav>
-    {cad && <CadSheet drawing={drawing} bridge={bridge} cuts={cuts} station={station} side={side} onCut={chooseCut} view={sheet} setView={setSheet}
+    {cad && <CadSheet id={id} drawing={drawing} bridge={bridge} cuts={cuts} station={station} side={side} onCut={chooseCut} view={sheet} setView={setSheet}
       violations={violations} selected={selection.id} onSelect={onSelect} onPick={choose} onSpan={i=>focusBridge(i)}/>}
     <div className="drawing-map" hidden={cad}>
     {available && <>

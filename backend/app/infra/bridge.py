@@ -132,39 +132,62 @@ def _column(
     road: RoadModel, ground: Ground, sta: float, length: float, depth: float, left: float, right: float
 ) -> trimesh.Trimesh:
     """Trụ hoặc mố: hộp từ đất nền lên đáy dầm tại tim tuyến."""
+    corners, base, top = column_box(road, ground, sta, length, depth, left, right)
+    return _extrude([(x, y, top) for x, y in corners], [(x, y, base) for x, y in corners])
+
+
+def column_box(
+    road: RoadModel, ground: Ground, sta: float, length: float, depth: float, left: float, right: float
+) -> tuple[list[tuple[float, float]], float, float]:
+    """Bốn góc mặt bằng, cao độ chân và đỉnh của trụ hoặc mố."""
     center, forward, side = _frame(road, sta)
     base = _ground_at(ground, road, center[0], center[1])
     top = center[2] - depth
     if base >= top:
         raise BridgeBuildError(f"Đất nền cao hơn đáy dầm tại lý trình {sta:g}.")
+    corners = [
+        (center[0] + forward[0] * a * length / 2 + side[0] * w, center[1] + forward[1] * a * length / 2 + side[1] * w)
+        for a, w in ((-1, -left), (-1, right), (1, right), (1, -left))
+    ]
+    return corners, base, top
 
-    def ring(z: float) -> list[Point]:
-        corners = ((-1, -left), (-1, right), (1, right), (1, -left))
-        return [
-            (
-                center[0] + forward[0] * a * length / 2 + side[0] * w,
-                center[1] + forward[1] * a * length / 2 + side[1] * w,
-                z,
-            )
-            for a, w in corners
-        ]
 
-    return _extrude(ring(top), ring(base))
+def deck_ring(road: RoadModel, sta: float, depth: float) -> list[Point]:
+    """Bốn góc bản mặt cầu tại một lý trình: trên trái, trên phải, dưới phải, dưới trái."""
+    center, _, right = _frame(road, sta)
+    section = _section_at(road, sta)
+    (lw, ld), (rw, rd) = _half(road, section, sta, "left"), _half(road, section, sta, "right")
+    tl = center - right * lw + (0, 0, ld)
+    tr = center + right * rw + (0, 0, rd)
+    down = np.array((0, 0, depth))
+    return [tuple(tl), tuple(tr), tuple(tr - down), tuple(tl - down)]
+
+
+def approach_ring(road: RoadModel, ground: Ground, sta: float) -> list[Point]:
+    """Bốn góc khối đắp cầu dẫn tại một lý trình, cùng thứ tự với `deck_ring`."""
+    center = _frame(road, sta)[0]
+    tl, tr, _, _ = deck_ring(road, sta, 0)
+    base = _ground_at(ground, road, center[0], center[1])
+    if base >= min(tl[2], tr[2]):
+        raise BridgeBuildError(f"Đất nền cao hơn mặt đường tại lý trình {sta:g}, không dựng được cầu dẫn.")
+    return [tl, tr, (tr[0], tr[1], base), (tl[0], tl[1], base)]
+
+
+def depth_at(bridge: Bridge, sta: float) -> float:
+    """Chiều dày bản lớn nhất của các nhịp chạm lý trình này."""
+    start, depths = bridge.sta_from, []
+    for span in bridge.spans:
+        if start - _TOLERANCE <= sta <= start + span.length + _TOLERANCE and span.deck_depth is not None:
+            depths.append(span.deck_depth)
+        start += span.length
+    if not depths:
+        raise BridgeBuildError(f"Lý trình {sta:g} nằm ngoài các nhịp cầu.")
+    return max(depths)
 
 
 def _approach(road: RoadModel, ground: Ground, start: float, end: float, step: float) -> trimesh.Trimesh:
     """Khối đắp dưới mặt đường, hai mặt bên thẳng đứng thay cho tường chắn."""
-    rings: list[list[Point]] = []
-    for sta in _stations(road, start, end, step):
-        center, _, side = _frame(road, sta)
-        section = _section_at(road, sta)
-        (lw, ld), (rw, rd) = _half(road, section, sta, "left"), _half(road, section, sta, "right")
-        base = _ground_at(ground, road, center[0], center[1])
-        tl, tr = center - side * lw + (0, 0, ld), center + side * rw + (0, 0, rd)
-        if base >= min(tl[2], tr[2]):
-            raise BridgeBuildError(f"Đất nền cao hơn mặt đường tại lý trình {sta:g}, không dựng được cầu dẫn.")
-        rings.append([tuple(tl), tuple(tr), (tr[0], tr[1], base), (tl[0], tl[1], base)])
-    return _prism(rings)
+    return _prism([approach_ring(road, ground, sta) for sta in _stations(road, start, end, step)])
 
 
 def _ground_at(ground: Ground, road: RoadModel, x: float, y: float) -> float:
@@ -214,27 +237,12 @@ def bridge_meshes(infra: InfraModel, bridge_id: str, *, ground: Ground = None, s
 
     pieces: list[BridgePiece] = []
 
-    def deck_ring(sta: float, depth: float) -> list[Point]:
-        center, _, right = _frame(road, sta)
-        section = _section_at(road, sta)
-        (lw, ld), (rw, rd) = _half(road, section, sta, "left"), _half(road, section, sta, "right")
-        tl = center - right * lw + (0, 0, ld)
-        tr = center + right * rw + (0, 0, rd)
-        down = np.array((0, 0, depth))
-        return [tuple(tl), tuple(tr), tuple(tr - down), tuple(tl - down)]
-
     start = bridge.sta_from
-    underside: list[tuple[float, float, float]] = []
     for i, span in enumerate(bridge.spans):
         end = start + span.length
-        rings = [deck_ring(s, span.deck_depth) for s in _stations(road, start, end, step)]
+        rings = [deck_ring(road, s, span.deck_depth) for s in _stations(road, start, end, step)]
         pieces.append(BridgePiece("deck", i, _prism(rings)))
-        underside.append((start, end, span.deck_depth))
         start = end
-
-    def depth_at(sta: float) -> float:
-        depths = [d for a, b, d in underside if a - _TOLERANCE <= sta <= b + _TOLERANCE]
-        return max(depths)
 
     solid_parts = (bridge.piers, bridge.abutments, bridge.approaches)
     if ground is None and any(solid_parts):
@@ -246,7 +254,7 @@ def bridge_meshes(infra: InfraModel, bridge_id: str, *, ground: Ground = None, s
                 continue
             half = pier.footprint[1] / 2
             pieces.append(
-                BridgePiece("pier", i, _column(road, ground, pier.sta, pier.footprint[0], depth_at(pier.sta), half, half))
+                BridgePiece("pier", i, _column(road, ground, pier.sta, pier.footprint[0], depth_at(bridge, pier.sta), half, half))
             )
         for i, abutment in enumerate(bridge.abutments):
             if abutment.length is None:
@@ -255,7 +263,7 @@ def bridge_meshes(infra: InfraModel, bridge_id: str, *, ground: Ground = None, s
             section = _section_at(road, abutment.sta)
             left = _half(road, section, abutment.sta, "left")[0]
             right = _half(road, section, abutment.sta, "right")[0]
-            mesh = _column(road, ground, abutment.sta, abutment.length, depth_at(abutment.sta), left, right)
+            mesh = _column(road, ground, abutment.sta, abutment.length, depth_at(bridge, abutment.sta), left, right)
             pieces.append(BridgePiece("abutment", i, mesh))
         for i, approach in enumerate(bridge.approaches):
             pieces.append(BridgePiece("approach", i, _approach(road, ground, approach.sta_from, approach.sta_to, step)))

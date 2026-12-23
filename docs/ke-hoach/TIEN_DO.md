@@ -25,6 +25,8 @@
 - **Bộ đọc PDF** chỉ thử trên PDF tự sinh. Không đoán tỉ lệ: thiếu thì người dùng phải nhập. PDF quá nặng (quá 10 giây hoặc 450 MB) bị từ chối.
 - **Ước tính giao thông** chưa hiệu chỉnh. Ví dụ có sẵn là số giả, không phải số liệu Ngã Tư Sở.
 - **IFC** đúng lược đồ IFC4X3_ADD2 theo IfcOpenShell, chưa kiểm bằng dịch vụ của buildingSMART, và tim tuyến chưa có hình học đường cong.
+- **Mặt cắt ngang** (2D CAD, CCR-004) tính từ mô hình và tải được DXF 1:1. Bản mặt cầu vẽ đặc, chưa có khoang rỗng, cốt thép, bệ, cọc. Các hướng cắt khác vẫn là sơ đồ.
+- **Chạy trên GitHub Codespaces** (`DIEN_THOAI.md`) để mở bằng điện thoại. Mới thử bằng máy mô phỏng, chưa thử trên Codespaces và điện thoại thật.
 - **Đọc IFC** chỉ lấy tham số tim tuyến. Tệp của phần mềm khác không có mặt cắt ngang đọc được nên chưa dựng thân đường, giống DXF. Cong đứng cung tròn được đọc thành parabol khi lệch không quá 1 cm, quá mức đó hoặc đường cong chuyển tiếp khác clothoid thì bị từ chối. Ba trong bốn tệp mẫu của buildingSMART đọc được nguyên bản. Chưa thử với hồ sơ thật xuất từ phần mềm thiết kế.
 - **Giao cắt** với đường OSM chỉ đo tại tim đường, chưa có bề rộng mặt đường. Kết quả có kèm lời báo này.
 - **DEM Copernicus 30 m là DSM**, không dùng được cho cao độ thiết kế hay khối lượng. **OSM không phải số liệu khảo sát.**

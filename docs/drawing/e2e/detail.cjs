@@ -102,6 +102,7 @@ module.exports = async function detail({page,viewer,center,shot,bridgeResponse,b
   await click('Trắc dọc');
   await shot('profile');
   await click('Mặt cắt');
+  await viewer.getByTestId('exact-section').waitFor();
   await shot('section');
   if(baseline) return;
   assert.match(await viewer.locator('svg[data-sheet]').textContent(),/14 m/);
