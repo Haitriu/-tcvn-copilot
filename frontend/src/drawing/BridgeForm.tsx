@@ -1,30 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { postJson, request } from "../api";
 import type { Drawing } from "./api";
-import { downloadIfc, loadBridge, projectPath, type BridgeFile } from "./bridge";
+import { downloadIfc, loadBridge, projectPath, type Barrier, type BridgeDeclaration, type BridgeEnd, type BridgeFile, type BridgeState, type GirderShape } from "./bridge";
 import { metres, ProfileChart, profileAt } from "./ProfileChart";
 
-type End = { type: string; length: number | null };
-type Form = {
-  id: string; sta_from: number | null; ground_m: number | null;
-  spans: { length: number | null; girder_type: string; deck_depth: number | null }[];
-  pier: { type: string; along: number | null; across: number | null } | null;
-  abutment: End | null; approach_start: End | null; approach_end: End | null;
-};
-type State = {
-  bridges: string[]; placed: boolean; road_changed: boolean; note: string | null;
-  declaration: { form: Form; declared_by: string; road_file: string } | null;
-};
-type Declared = State & { sta_from: number; sta_to: number; parts: Record<string, number>; warnings: string[] };
+type Declared = BridgeState & { sta_from: number; sta_to: number; parts: Record<string, number>; warnings: string[] };
 
-type SpanRow = { count: string; length: string; type: string; depth: string };
+// `shape`, `detail` và `barrier` không có ô nhập ở đây, chỉ được giữ nguyên để lưu lại không làm mất.
+type SpanRow = { count: string; length: string; type: string; depth: string; shape?: GirderShape | null };
 type PartKey = "pier" | "abutment" | "approach_start" | "approach_end";
-type PartRow = { type: string; along: string; across: string };
-type Draft = { id: string; sta: string; ground: string; spans: SpanRow[]; parts: Record<PartKey, PartRow> };
+type PartRow = { type: string; along: string; across: string; detail?: object };
+type Draft = { id: string; sta: string; ground: string; spans: SpanRow[]; parts: Record<PartKey, PartRow>; barrier?: Barrier | null };
 
 const parts: [PartKey, string][] = [["pier", "Trụ giữa nhịp"], ["abutment", "Mố hai đầu"],
   ["approach_start", "Cầu dẫn đầu"], ["approach_end", "Cầu dẫn cuối"]];
-const partNames: Record<string, string> = { deck: "nhịp", pier: "trụ", abutment: "mố", approach: "đoạn cầu dẫn" };
+const partNames: Record<string, string> = { deck: "nhịp", pier: "trụ", abutment: "mố", approach: "đoạn cầu dẫn", barrier: "lan can", footing: "bệ", pile: "cọc" };
 const noPart: PartRow = { type: "", along: "", across: "" };
 const noSpan: SpanRow = { count: "1", length: "", type: "", depth: "" };
 const empty: Draft = { id: "C1", sta: "", ground: "", spans: [noSpan],
@@ -36,32 +26,43 @@ const message = (e: unknown) => !(e instanceof Error) || e instanceof TypeError 
   : e.message.startsWith("[") ? "Số liệu chưa đúng định dạng. Kiểm tra lại các ô đã nhập." : e.message;
 
 /** Dòng trống hoàn toàn nghĩa là không có bộ phận đó; nhập dở thì gửi lên để máy chủ báo thiếu gì. */
-function toForm(d: Draft): Form {
-  const end = (key: PartKey): End | null => {
+function toForm(d: Draft): BridgeDeclaration {
+  const end = (key: PartKey): BridgeEnd | null => {
     const p = d.parts[key];
-    return p.type.trim() || p.along.trim() ? { type: p.type, length: num(p.along) } : null;
+    return p.type.trim() || p.along.trim() ? { ...p.detail, type: p.type, length: num(p.along) } : null;
   };
   const pier = d.parts.pier;
   return {
     id: d.id, sta_from: num(d.sta), ground_m: num(d.ground),
     spans: d.spans.flatMap(s => Array.from({ length: Math.min(200, Math.max(1, Math.floor(num(s.count) ?? 1))) },
-      () => ({ length: num(s.length), girder_type: s.type, deck_depth: num(s.depth) }))),
+      () => ({ length: num(s.length), girder_type: s.type, deck_depth: num(s.depth), shape: s.shape }))),
     pier: pier.type.trim() || pier.along.trim() || pier.across.trim()
-      ? { type: pier.type, along: num(pier.along), across: num(pier.across) } : null,
+      ? { ...pier.detail, type: pier.type, along: num(pier.along), across: num(pier.across) } : null,
     abutment: end("abutment"), approach_start: end("approach_start"), approach_end: end("approach_end"),
+    barrier: d.barrier,
   };
 }
 
-function toDraft(f: Form): Draft {
+function toDraft(f: BridgeDeclaration): Draft {
   const spans: SpanRow[] = [];
   for (const s of f.spans) {
-    const last = spans[spans.length - 1], row = { length: text(s.length), type: s.girder_type, depth: text(s.deck_depth) };
-    if (last && last.length === row.length && last.type === row.type && last.depth === row.depth) last.count = String(Number(last.count) + 1);
+    const last = spans[spans.length - 1], row = { length: text(s.length), type: s.girder_type, depth: text(s.deck_depth), shape: s.shape };
+    if (last && last.length === row.length && last.type === row.type && last.depth === row.depth
+      && JSON.stringify(last.shape) === JSON.stringify(row.shape)) last.count = String(Number(last.count) + 1);
     else spans.push({ count: "1", ...row });
   }
-  const end = (e: End | null): PartRow => e ? { type: e.type, along: text(e.length), across: "" } : noPart;
-  return { id: f.id, sta: text(f.sta_from), ground: text(f.ground_m), spans, parts: {
-    pier: f.pier ? { type: f.pier.type, along: text(f.pier.along), across: text(f.pier.across) } : noPart,
+  const end = (e: BridgeEnd | null): PartRow => {
+    if (!e) return noPart;
+    const { type, length, ...detail } = e;
+    return { type, along: text(length), across: "", detail };
+  };
+  const pier = () => {
+    if (!f.pier) return noPart;
+    const { type, along, across, ...detail } = f.pier;
+    return { type, along: text(along), across: text(across), detail };
+  };
+  return { id: f.id, sta: text(f.sta_from), ground: text(f.ground_m), spans, barrier: f.barrier, parts: {
+    pier: pier(),
     abutment: end(f.abutment), approach_start: end(f.approach_start), approach_end: end(f.approach_end),
   } };
 }
@@ -71,7 +72,7 @@ export function BridgeForm({ id, drawing, bridge, onBridge }: {
 }) {
   const base = projectPath(id) + "/infra";
   const [draft, setDraft] = useState<Draft>(empty);
-  const [state, setState] = useState<State>();
+  const [state, setState] = useState<BridgeState>();
   const [done, setDone] = useState("");
   const [warnings, setWarnings] = useState<string[]>([]);
   const [error, setError] = useState("");
@@ -83,7 +84,7 @@ export function BridgeForm({ id, drawing, bridge, onBridge }: {
   const end = last ? last.sta_start + last.length : 0;
   const missing = alignment.vertical.length < 2 ? "trắc dọc" : !typical_sections.length ? "mặt cắt ngang" : "";
 
-  async function show(next: State, signal: AbortSignal) {
+  async function show(next: BridgeState, signal: AbortSignal) {
     const file = await loadBridge(id, next.bridges[0], next.declaration?.form.ground_m ?? undefined, signal);
     if (next.declaration && !next.road_changed) {
       if (next.declaration.form.id === file.id) file.declaration = next.declaration.form;
@@ -99,7 +100,7 @@ export function BridgeForm({ id, drawing, bridge, onBridge }: {
     const controller = new AbortController();
     call.current?.abort();
     call.current = controller;
-    void request<State>(base + "/bridge", { signal: controller.signal }).then(async next => {
+    void request<BridgeState>(base + "/bridge", { signal: controller.signal }).then(async next => {
       if (controller.signal.aborted) return;
       const first = !loaded.current;
       loaded.current = true;

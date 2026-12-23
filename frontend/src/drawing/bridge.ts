@@ -2,14 +2,35 @@
 import { download, requestResponse } from "../api";
 import type { Position } from "./api";
 
+// Cùng dạng với `BridgeForm` trong backend/app/infra/declare.py.
+export type BoxShape = { kind: "box"; top_width: number; bottom_width: number; top_slab: number; edge_slab: number; bottom_slab: number; web: number; cells?: number };
+export type BeamShape = {
+  kind: "beams"; count: number; spacing: number; slab: number; top_flange: number; top_thick: number; web: number;
+  bottom_flange: number; bottom_thick: number;
+};
+export type GirderShape = BoxShape | BeamShape;
+export type Piles = { rows: number; columns: number; spacing: number; diameter: number; length: number };
+export type Foundation = { along: number; across: number; depth: number; cover: number; piles?: Piles | null };
+export type Barrier = { height: number; width: number; rail?: { height: number; diameter: number; post_spacing: number } | null };
+export type BridgeEnd = { type: string; length: number | null; foundation?: Foundation | null };
+export type BridgeDeclaration = {
+  id: string; sta_from: number | null; ground_m: number | null;
+  spans: { length: number | null; girder_type: string; deck_depth: number | null; shape?: GirderShape | null }[];
+  pier: {
+    type: string; along: number | null; across: number | null; columns?: number; spacing?: number | null; round?: boolean;
+    cap?: { along: number; across: number; depth: number } | null; foundation?: Foundation | null;
+  } | null;
+  abutment: BridgeEnd | null; approach_start: BridgeEnd | null; approach_end: BridgeEnd | null;
+  barrier?: Barrier | null;
+};
+export type BridgeState = {
+  bridges: string[]; placed: boolean; road_changed: boolean; note: string | null;
+  declaration: { form: BridgeDeclaration; declared_by: string; road_file: string } | null;
+};
+
 export type BridgeFile = {
   id: string;
-  declaration?: {
-    sta_from: number | null;
-    spans: { length: number | null; girder_type: string; deck_depth: number | null }[];
-    abutment: { length: number | null } | null;
-    pier: { along: number | null; across: number | null } | null;
-  };
+  declaration?: BridgeDeclaration;
   blob: Blob; lon: number; lat: number; height: number; warnings: string;
   convergence: number;    // phương vị thật của trục Bắc lưới chiếu (độ)
   line: Position[];       // tim cầu, để đưa khung nhìn tới đúng cầu
