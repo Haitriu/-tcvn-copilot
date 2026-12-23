@@ -55,6 +55,7 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
       assert.equal(await viewer.locator('canvas').count(),0);
       assert.equal(await viewer.locator('svg .span').count(),5);
       assert.ok(await viewer.getByRole('button',{name:'3D kỹ thuật'}).isDisabled());
+      if (process.env.SECTIONS) await require("./sections.cjs")({page,viewer,shot,webgl:false});
       for(const name of ['Bình đồ','Trắc dọc','Mặt cắt']) {
         await viewer.getByRole('button',{name,exact:true}).click();
         for(const width of [1440,768,390]) {
@@ -100,6 +101,12 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     const canvas = viewer.locator('canvas').first();
     const center = async () => viewer.evaluate(el => el.scrollIntoView({block:'center'}));
     await center();
+    if (process.env.SECTIONS) {
+      await require("./sections.cjs")({page,viewer,shot,webgl:true});
+      assert.deepEqual(errors,[]);
+      assert.deepEqual(unexpected,[]);
+      return;
+    }
     if (process.env.DETAIL) {
       await require("./detail.cjs")({page,viewer,center,shot,bridgeResponse,baseline});
       assert.deepEqual(errors,[]);
