@@ -9,7 +9,7 @@ type Line = { sta_start: number; length: number; type?: string; start?: number[]
 type Props = {
   drawing: Drawing; bridge: BridgeFile | null; station: number; cuts: number[];
   violations: Violation[]; selected?: string; onSelect: (id: string) => void;
-  onStation: (sta: number) => void; onPick: (id: string) => void;
+  onSpan: (index: number) => void; onStation: (sta: number) => void; onPick: (id: string) => void;
 };
 
 export function limits(drawing: Drawing) {
@@ -37,7 +37,7 @@ export function gridPoint(lines: Line[], sta: number) {
   return { x: line.start[0]+d*Math.sin(b), y: line.start[1]+d*Math.cos(b), b };
 }
 
-function widthsAt(drawing: Drawing, sta: number) {
+export function widthsAt(drawing: Drawing, sta: number) {
   const list = drawing.model.typical_sections as Section[];
   const sec = list.find(s => s.sta_from <= sta && sta <= s.sta_to);
   if (!sec?.elements.length) return;
@@ -58,7 +58,7 @@ function Dimension({ a, b, y, value }: { a: number; b: number; y: number; value:
 
 const labels = ["A","B"];
 const stationLabel = (x: number) => metres(x,2)+" m";
-export function CadSheet({ drawing, bridge, station, cuts, violations, selected, onSelect, onStation, onPick }: Props) {
+export function CadSheet({ drawing, bridge, station, cuts, violations, selected, onSelect, onStation, onPick, onSpan }: Props) {
   const [view,setView] = useState("Bình đồ");
   const [zoom,setZoom] = useState(1);
   const hatch = useId().replace(/:/g, "");
@@ -73,7 +73,10 @@ export function CadSheet({ drawing, bridge, station, cuts, violations, selected,
   const z = (s: number) => profileAt(vertical,s).elev;
   const ink = "url(#"+hatch+")";
   const marker = (label: string, x: number, cy: number) => <g className="cut" transform={`translate(${x} ${cy})`}>
-    <path d="M0 -56 V55 M-6 46 L0 55 L6 46" />
+    <path d="M0 -56 V55" />
+    <path className="cut-cap" d="M0 -56v16 M0 39v16"/>
+    <polygon points="0,51 -11,46 -11,56"/>
+    <text y="74" textAnchor="middle" className="cut-letter">{label}</text>
     <circle r="14" cy="-70"/><text y="-65" textAnchor="middle">{label}</text>
   </g>;
 
@@ -125,7 +128,7 @@ export function CadSheet({ drawing, bridge, station, cuts, violations, selected,
         const marks = [s.from,...steps.filter(v=>v>s.from&&v<s.to),s.to];
         const border = [...marks.map(v=>pt(v,-w.left)),...marks.reverse().map(v=>pt(v,w.right))];
         const pier=bridge?.declaration?.pier;
-        return <g key={i} onClick={()=>{onPick(bridge!.id);onStation((s.from+s.to)/2);}}>
+        return <g key={i} onClick={()=>{onPick(bridge!.id);onSpan(i);}}>
           <polygon points={border.map(p=>p.join(",")).join(" ")} className={s===span?"span active":"span"}/>
           {i>0 && pier?.along && pier.across && s.from-pier.along/2>=start && s.from+pier.along/2<=end && <polygon className="hidden-edge" points={[-1,1].flatMap(d=>
             [-d,d].map(side=>pt(s.from+d*pier.along!/2,side*pier.across!/2).join(","))).join(" ")}/>}
@@ -165,7 +168,7 @@ export function CadSheet({ drawing, bridge, station, cuts, violations, selected,
       {showBridge && spans.map((s,i)=>{
         const pier=bridge?.declaration?.pier, depth=s.deck_depth;
         const left=x(s.from),right=x(s.to);
-        return <g key={i} onClick={()=>{onPick(bridge!.id);onStation((s.from+s.to)/2);}}>
+        return <g key={i} onClick={()=>{onPick(bridge!.id);onSpan(i);}}>
           {depth!==null && <polygon className={s===span?"span active":"span"} points={[...curve(s.from,s.to),...curve(s.from,s.to,depth).reverse()].map(p=>p.join(",")).join(" ")}/>}
           {i===0 ? support(s.from,endBlock,depth) :
             support(s.from,pier?.along,Math.max(depth??0,spans[i-1].deck_depth??0))}
@@ -174,8 +177,14 @@ export function CadSheet({ drawing, bridge, station, cuts, violations, selected,
           <Dimension a={left} b={right} y={383} value={s.length!}/>
         </g>;
       })}
+      {cuts.map((s,i)=>s>=a && s<=b && <g className="cut" key={i} onClick={()=>onStation(s)}>
+        <path d={`M${x(s)} 131V354`}/>
+        <circle cx={x(s)} cy="117" r="14"/>
+        <text x={x(s)} y="122" textAnchor="middle">{labels[i]}</text>
+        <polygon points={`${x(s)},350 ${x(s)-11},345 ${x(s)-11},355`}/>
+      </g>)}
       <polyline className="bold" points={curve(a,b).map(p=>p.join(",")).join(" ")}/>
-      <path className="axis" d={`M${x(station)} 123V365`}/>
+      <path className="axis" d={`M${x(station)} 146V365`}/>
       {station>=a && station<=b && <circle className="cursor" cx={x(station)} cy={y(z(station))} r="6"/>}
       <text x="55" y="426">Trắc dọc thiết kế · Kết cấu sơ bộ theo khai báo{bridge?.ground!==undefined?" · Nền giả định "+stationLabel(bridge.ground):""}</text>
     </>;
@@ -183,22 +192,46 @@ export function CadSheet({ drawing, bridge, station, cuts, violations, selected,
 
   function section() {
     if (!width) return <text x="55" y="162">Thiếu bề rộng mặt cắt tại đây.</text>;
-    const total=width.left+width.right, k=700/total, c=100+k*width.left;
+    const total=width.left+width.right;
+    if (!(total>0)) return <text x="55" y="162">Thiếu kích thước hợp lệ.</text>;
+    const k=700/total, c=100+k*width.left;
     const depth=span?.deck_depth;
     const height=depth ? k*depth : 0;
+    const names:Record<string,string> = {lan_xe:"Làn xe",lan_dung_khan_cap:"Làn dừng",dai_phan_cach:"Phân cách"};
+    const pieces = (side: string) => width.parts.filter(e=>e.side===side || (side!=="center" && e.side==="both"))
+      .flatMap(e=>Array.from({length:e.count??1},()=>e));
+    const bands = [...pieces("left").reverse(),...pieces("center"),...pieces("right")];
+    let u=100;
     return <>
-      <text x="55" y="103">Sơ đồ bề rộng tại {stationLabel(station)} · Chưa có đường cắt hình học</text>
-      <Dimension a={100} b={800} y={159} value={total}/>
-      <Dimension a={100} b={c} y={212} value={width.left}/>
-      <Dimension a={c} b={800} y={212} value={width.right}/>
-      <path className="guide" d={`M100 148V259 M800 148V259`}/>
-      {depth && height<120 && <rect x="100" y="250" width="700" height={height} fill={ink} stroke="#112e44" strokeWidth="2"/>}
-      <path className="bold" d="M100 250H800"/>
-      <path className="axis" d={`M${c} 175V374`}/>
-      {depth && height<120 && <g className="dim"><path d={`M820 250v${height} M810 250h20 M810 ${250+height}h20`}/>
-        <text textAnchor="middle" transform={`translate(840 ${250+height/2}) rotate(-90)`}>{metres(depth,3)} m</text></g>}
-      <text x="55" y="400">{span ? span.girder_type+" · "+(depth?"Chiều cao "+stationLabel(depth):"Thiếu chiều cao"):"Mặt đường theo mặt cắt điển hình"}</text>
-      <text x="55" y="430">Không mô tả khoang rỗng, cốt thép, dốc ngang hoặc lớp vật liệu.</text>
+      <text x="50" y="100">BỀ RỘNG KHAI BÁO · {stationLabel(station)}</text>
+      <text x="850" y="100" textAnchor="end">Sơ đồ bao · Chưa có đường cắt hình học</text>
+      <Dimension a={100} b={800} y={145} value={total}/>
+      <Dimension a={100} b={c} y={184} value={width.left}/>
+      <Dimension a={c} b={800} y={184} value={width.right}/>
+      <path className="guide" d="M100 134V272 M800 134V272"/>
+      {bands.map((band,i)=>{
+        const a=u, b=u+band.width*k;
+        u=b;
+        return <g key={i}>
+          <Dimension a={a} b={b} y={221} value={band.width}/>
+          <path className="witness" d={`M${a} 218V274`}/>
+          {b-a>90 && <text x={(a+b)/2} y="251" textAnchor="middle">{names[band.name]}</text>}
+        </g>;
+      })}
+      {depth && height<=110 && <g>
+        <path className="hidden-edge" d={`M100 270v${height}h700v-${height}`}/>
+        <path className="guide" d={`M800 270h40 M800 ${270+height}h40`}/>
+        <path className="measure-depth" d={`M820 270v${height} M816 275l8 -10 M816 ${275+height}l8 -10`}/>
+        <text textAnchor="middle" transform={`translate(839 ${270+height/2}) rotate(-90)`}>{metres(depth,3)} m</text>
+      </g>}
+      <path className="bold" d="M100 270H800"/>
+      <path className="axis" d={`M${c} 165V380`}/>
+      <text x={c+10} y="296" className="caption">Tim</text>
+      {hasZ && station>=vertical[0].sta && station<=vertical[vertical.length-1].sta &&
+        <g><path className="level" d={`M${c} 270l24 42h125`}/>
+          <text className="level-text" x={c+32} y="335">H = {metres(z(station),3)} m</text></g>}
+      <text x="50" y="401" className="caption">{span ? span.girder_type+" · "+(depth?"Chiều cao "+stationLabel(depth):"Thiếu chiều cao"):"Mặt đường theo mặt cắt điển hình"}</text>
+      <text x="50" y="430">Thiếu biên tiết diện thực · Không suy ra khoang rỗng, cốt thép, dốc ngang hay khối lượng.</text>
     </>;
   }
 
@@ -208,7 +241,7 @@ export function CadSheet({ drawing, bridge, station, cuts, violations, selected,
       {["Bình đồ","Trắc dọc","Mặt cắt"].map(t=><button key={t} aria-pressed={view===t} onClick={()=>setView(t)}>{t}</button>)}
       <button onClick={()=>setZoom(zoom===1?1.75:1)}>{zoom===1?"Phóng to":"Vừa tờ"}</button>
     </div>
-    <div className="paper">
+    <div className={zoom===1?"paper fit-sheet":"paper"}>
       <svg viewBox="0 0 900 540" data-sheet={view} role="img" aria-label={view} style={{width:zoom*100+"%"}}>
         <defs>
           <pattern id={hatch} width="7" height="7" patternUnits="userSpaceOnUse">
@@ -230,7 +263,9 @@ export function CadSheet({ drawing, bridge, station, cuts, violations, selected,
     <div className="cad-note">
       <span>{view==="Mặt cắt" && width ? "Rộng "+stationLabel(width.left+width.right) :
         "Dài theo tim "+stationLabel(end-start)}</span>
+      {view==="Mặt cắt" && width && <span>Trái {stationLabel(width.left)} · Phải {stationLabel(width.right)}</span>}
       {span && <span>Nhịp {spans.indexOf(span)+1} · {stationLabel(span.to-span.from)} · {span.girder_type}</span>}
     </div>
+    {view==="Mặt cắt" && <small className="section-status">Sơ đồ kích thước. Chưa có biên cắt thực để đo.</small>}
   </div>;
 }

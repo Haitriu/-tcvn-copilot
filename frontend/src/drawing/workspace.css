@@ -85,3 +85,48 @@
 .orientation button:nth-child(5) { --face: rotateY(-90deg); background: #b8d3e7; }
 .orientation button:nth-child(6) { --face: rotateY(90deg); background: #b8d3e7; }
 .vis .orientation button:hover { color: white; background: #00778b; }
+
+/* Bảng vẫn được gắn để giữ bản nháp khi thu gọn. */
+@media (min-width: 1050px) {
+  .drawing .drawing-results { grid-template-columns: minmax(0,1fr) clamp(360px,30vw,490px); }
+}
+.drawing .drawing-results:has(.vis:is([data-expanded=true],[data-collapsed=true])) {
+  grid-template-columns: minmax(0,1fr); grid-template-rows: minmax(0,1fr); height: max(720px,86dvh);
+}
+.vis:is([data-expanded=true],[data-collapsed=true]) + .drawing-tools { display: none; }
+body:has(.vis[data-expanded=true]) { overflow: hidden; }
+.drawing .drawing-results:has(.vis[data-expanded=true]) {
+  position: fixed; inset: 0; z-index: 100; height: 100dvh; background: #142d42; overflow: auto;
+}
+.vis[data-expanded=true] { border-radius: 0; min-height: 530px; }
+.vis-head { display: flex; padding: 5px 8px 0; gap: 6px; align-items: center; color: #e9f5ff; background:#142d42; border-radius: 8px 8px 0 0; }
+.vis-head strong { flex: 1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.vis-head strong span { font-weight: 400; color:#a4c4d9; }
+.vis .vis-head button { color: #eef9ff; background: #214159; border-color: #466479; padding: 4px 9px; min-height: 30px; }
+.vis .vis-head button:hover { background: #006b81; }
+.vis .vis-modes { border-radius: 0; }
+.vis .drawing-controls { padding: 5px 7px; }
+.vis .drawing-controls :is(button,select,summary) { font-size: 12px; padding: 6px 8px; }
+.vis .drawing-controls select { width: auto; max-width: 150px; }
+.layer-key { display: inline-flex; align-items: center; gap: 5px; }
+.layer-key i { width: 10px; height: 10px; border-radius: 2px; background:#b3cdda; border:1px solid #7695a8; }
+.layer-key i+i { background:#466782; }
+@media(max-width:650px) {
+  .vis-head strong span { display: none; }
+  .vis .drawing-controls :is(button,select,summary) { min-height: 30px; padding:4px 6px; }
+  .vis .vis-inspector { font-size:12px; padding: 4px 8px; }
+  .vis .drawing-map-status { max-height: 72px; padding: 4px 7px; }
+}
+
+.paper.fit-sheet svg { max-height:100%; height:100%; }
+.paper .dim path, .paper .measure-depth { stroke: #215375 !important; stroke-width: 1 !important; }
+.paper .dim text { font-size: 15px; font-weight: 600; fill:#174565; }
+.paper .cut .cut-letter { fill:#045e76; }
+.paper .cut .cut-cap { stroke-width: 3 !important; stroke-dasharray: none; }
+.paper .level { stroke:#a3392c !important; }
+.paper .level-text { fill:#a3392c; font-weight: bold; }
+.paper .cut { cursor:pointer; }
+.paper .support { stroke-width: 1.5; }
+.paper .span { stroke-width: 2.1; }
+.paper .hidden-edge { stroke-dasharray: 7 4; }
+.section-status { font-size:12px; padding:4px 12px; color:#814718; background:#fff7e8; }

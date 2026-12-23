@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Axis, BoundingSphere, ClippingPlane, ClippingPlaneCollection, type Model as GlbModel, Cartographic, Cartesian2, Cartesian3, Color, createWorldImageryAsync, createWorldTerrainAsync,
+  Axis, ColorBlendMode, BoundingSphere, ClippingPlane, ClippingPlaneCollection, type Model as GlbModel, Cartographic, Cartesian2, Cartesian3, Color, createWorldImageryAsync, createWorldTerrainAsync,
   CustomHeightmapTerrainProvider, DistanceDisplayCondition, EllipsoidTerrainProvider, HeadingPitchRoll, Math as CesiumMath, HeadingPitchRange, Ion, IonWorldImageryStyle,
   OpenStreetMapImageryProvider, SceneMode, ScreenSpaceEventHandler, ScreenSpaceEventType, Transforms, type Matrix4,
 } from "cesium";
@@ -14,6 +14,7 @@ import type { ClearanceFinding, Obstacle } from "./ClearancePanel";
 import { DemoSiteControls, DemoSiteLayers, demoLayerBounds, type SiteLayerState } from "./SiteLayers";
 import { CadSheet, gridPoint, limits, spansOf } from "./CadSheet";
 import { metres, profileAt } from "./ProfileChart";
+import { frameBridge } from "./bridgeFrame";
 import { faces, Orbit, type Command } from "./Orbit";
 import "./workspace.css";
 import { comparison } from "./ViolationPanel";
@@ -204,7 +205,24 @@ export function supportsWebGL(): boolean {
 
 export function MapViewer(props: Props) {
   const [available] = useState(supportsWebGL);
-  return <section className="vis" data-testid="drawing-viewer" aria-label="Không gian bản vẽ">
+  const [expanded,setExpanded] = useState(false);
+  const [collapsed,setCollapsed] = useState(false);
+  useEffect(()=>{
+    setExpanded(false);
+    setCollapsed(false);
+  },[props.id]);
+  useEffect(()=>{
+    if (!expanded) return;
+    const close = (e:KeyboardEvent)=>{ if(e.key==="Escape") setExpanded(false); };
+    document.addEventListener("keydown",close);
+    return ()=>document.removeEventListener("keydown",close);
+  },[expanded]);
+  return <section className="vis" data-expanded={expanded} data-collapsed={collapsed} data-testid="drawing-viewer" aria-label="Không gian bản vẽ">
+    <header className="vis-head">
+      <strong>{props.bridge ? "Cầu "+props.bridge.id : "Tuyến"} <span> / {props.drawing.model.source.file}</span></strong>
+      {!expanded && <button aria-expanded={!collapsed} onClick={()=>setCollapsed(!collapsed)}>{collapsed?"Mở bảng":"Thu bảng"}</button>}
+      <button aria-pressed={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?"Thoát toàn màn hình":"Toàn màn hình"}</button>
+    </header>
     <Scene key={props.id} {...props} available={available} />
   </section>;
 }
@@ -245,6 +263,9 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
   const technical = mode === "3D kỹ thuật";
   const is3D = mode.startsWith("3D");
   const set3D = (value: boolean) => setMode(value && available ? "3D phối cảnh" : "2D trực quan");
+  const spans = useMemo(()=>spansOf(bridge),[bridge]);
+  const [spanIndex,setSpanIndex] = useState<number | null>(null);
+  useEffect(()=>setSpanIndex(null),[bridge,drawing,selection]);
   const [command, setCommand] = useState<Command>({});
   const [clipping, setClipping] = useState(false);
   useEffect(()=>setClipping(false),[drawing,bridge]);
@@ -257,6 +278,8 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
   };
   const [wire, setWire] = useState(false);
   const [layers, setLayers] = useState({ bridge: true, road: true, line: true, errors: true });
+  const [planLine,setPlanLine] = useState(true);
+  useEffect(()=>{setLayers(l=>({...l,line:!bridge?.declaration}));},[bridge]);
   const [extent, setExtent] = useState<{ url: string; sphere: BoundingSphere }>();
   const [picked, setPicked] = useState<string>();
   const names = { bridge: "Cầu", road: "Thân đường", line: "Tim và cọc bản đồ", errors: "Phát hiện" };
@@ -329,10 +352,33 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
   const canClip = !!(origin && section && (bridge?.declaration || !bridge));
   const cut = technical && clipping && canClip;
   const focused = focusKind === "bridge" && bridge;
+  const frame = useMemo(()=>frameBridge(drawing,bridge,spanIndex),[drawing,bridge,spanIndex]);
+  const closeUp = focused && frame ? frame : undefined;
+  function moveStation(value:number) {
+    setStation(value);
+    // Giữ mặt phẳng cắt trong khung khi đổi từ một nhịp sang nhịp khác.
+    if (!focused || spanIndex===null) return;
+    const current=spans[spanIndex];
+    if (current && current.from<=value && value<=current.to) return;
+    const next=spans.findIndex(s=>s.from<=value && value<=s.to);
+    setSpanIndex(next<0 ? null : next);
+    if (next<0) setFocus({bridge,selection,kind:null});
+    setCommand(next<0 ? {fit:"road"} : {fit:"bridge",angle:command.angle});
+  }
+  function focusBridge(index:number|null, angle?:Command["angle"]) {
+    setSpanIndex(index);
+    if(index!==null) setStation((spans[index].from+spans[index].to)/2);
+    setFocus({bridge,selection,kind:"bridge"});
+    if (angle==="side") setMode("3D kỹ thuật");
+    setClipping(false);
+    setLayers(l=>({...l,bridge:true}));
+    setCommand({fit:"bridge",angle});
+    setPicked(bridge?.id);
+  }
   const target = (focused ? bridgeFocus : null) ?? (focusKind === "site" ? demoLayerBounds : null) ?? at ?? selected?.line ?? points;
   const modelStyle = {
     enableDebugWireframe: true, debugWireframe: technical && wire,
-    silhouetteSize: technical && !wire ? 1 : 0, silhouetteColor: Color.fromBytes(23, 53, 69),
+    silhouetteSize: technical && !wire ? 1 : 0, silhouetteColor: Color.fromBytes(137, 180, 200),
   };
   return <>
     <nav className="vis-modes" aria-label="Chế độ bản vẽ">
@@ -340,7 +386,7 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
         <button key={label} disabled={!available && label!=="2D CAD"} aria-pressed={mode === label} onClick={()=>setMode(label)}>{label}</button>)}
     </nav>
     {cad && <CadSheet drawing={drawing} bridge={bridge} cuts={cuts} station={station}
-      violations={violations} selected={selection.id} onSelect={onSelect} onStation={setStation} onPick={choose}/>}
+      violations={violations} selected={selection.id} onSelect={onSelect} onStation={moveStation} onPick={choose} onSpan={i=>focusBridge(i)}/>}
     <div className="drawing-map" hidden={cad}>
     {available && <>
     <Viewer full requestRenderMode maximumRenderTimeChange={Infinity} baseLayer={false} terrainProvider={ellipsoid} sceneMode={SceneMode.SCENE2D}
@@ -351,7 +397,7 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
       <GroundPlane height={bridge?.ground} />
       <DemoSiteLayers {...siteLayers} />
       <Orbit cube={cube} active={is3D} technical={technical} points={target} selection={selection} command={command}
-        bounds={focused && extent?.url === bridgeUrl ? extent.sphere : undefined}
+        frame={closeUp} bounds={closeUp?.bounds ?? (focused && extent?.url === bridgeUrl ? extent.sphere : undefined)}
         heading={focused ? besideBridge(focused.line) : undefined}/>
       {!is3D && !cad && <PlanCamera points={target} selection={selection} />}
       <RefreshModels wire={wire} layers={layers}/>
@@ -365,7 +411,8 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
       {anchor && <Entity position={Cartesian3.fromDegrees(...anchor)}
         point={{pixelSize:12,color:Color.YELLOW,disableDepthTestDistance:Infinity}} />}
       {bridge && bridgeUrl && bridgeMatrix && <Model key={bridgeUrl} url={bridgeUrl} modelMatrix={bridgeMatrix}
-        upAxis={Axis.Z} forwardAxis={Axis.X} show={is3D && layers.bridge} color={technical ? Color.WHITE : bridgeTint}
+        upAxis={Axis.Z} forwardAxis={Axis.X} show={is3D && layers.bridge} color={technical ? Color.fromBytes(190,221,231) : bridgeTint}
+        colorBlendMode={technical ? ColorBlendMode.MIX : ColorBlendMode.HIGHLIGHT} colorBlendAmount={.48}
         {...modelStyle} onClick={()=>choose(bridge.id)}
         onReady={model=>{
           setDeck(model);
@@ -373,11 +420,13 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
           setBridgeMessage("Đã hiển thị cầu 3D.");
         }}
         onError={()=>setBridgeMessage("Không hiển thị được mô hình cầu 3D.")} />}
-      {layers.line && !technical && <Route drawing={drawing} points={points} is3D={is3D} />}
+      {(is3D ? layers.line : planLine) && !technical && <Route drawing={drawing} points={points} is3D={is3D} />}
       {comparePoints && <Entity key={"compare"+is3D} polyline={{positions:comparePoints,width:4,clampToGround:is3D,zIndex:is3D?3:undefined,
         material:Color.fromCssColorString("#f47230")}} />}
       {/* GLB của pipeline đã theo Đông, Bắc, cao độ. Giữ nguyên trục trong hệ ENU. */}
-      {corridor && <Model key={bridgeRoadUrl||corridor.url} url={bridgeRoadUrl||corridor.url} modelMatrix={corridor.matrix} show={is3D && layers.road} {...modelStyle} onClick={()=>choose("Thân đường")}
+      {corridor && <Model key={bridgeRoadUrl||corridor.url} url={bridgeRoadUrl||corridor.url} modelMatrix={corridor.matrix} show={is3D && layers.road} {...modelStyle}
+        color={technical? Color.fromBytes(51,88,113) : Color.WHITE}
+        colorBlendMode={technical?ColorBlendMode.MIX:ColorBlendMode.HIGHLIGHT} colorBlendAmount={.54} onClick={()=>choose("Thân đường")}
         upAxis={Axis.Z} forwardAxis={Axis.X} onError={modelFailed}
         onReady={item => {setRoad(item); setModelReady(true);}} />}
       {layers.errors && segments.map(({ v, line }) => {
@@ -403,7 +452,16 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
     </>}
     </div>
     {available && !cad && <div className="drawing-controls">
-      {is3D && bridge && <button onClick={()=>{setFocus({bridge,selection,kind:"bridge"});setCommand({fit:"bridge"});}}>Vừa cầu</button>}
+      {is3D && bridge && <button onClick={()=>focusBridge(null)}>Vừa cầu</button>}
+      {is3D && frame && <>
+        <select aria-label="Tập trung nhịp" value={focused ? spanIndex??"" : ""}
+          onChange={e=>focusBridge(e.target.value==="" ? null : Number(e.target.value),command.angle)}>
+          <option value="">Các nhịp</option>
+          {spans.map((s,i)=><option key={i} value={i}>Nhịp {i+1} · {metres(s.to-s.from,2)} m</option>)}
+        </select>
+        <button onClick={()=>focusBridge(spanIndex,"quarter")}>Góc 3/4</button>
+        <button onClick={()=>focusBridge(spanIndex,"side")}>Nhìn cạnh</button>
+      </>}
       {is3D && <select aria-label="Hướng nhìn" value="" onChange={e=>lookFrom(e.target.value as keyof typeof faces)}>
         <option value="" disabled>Góc nhìn</option>
         {Object.keys(faces).map(key=><option key={key}>{key}</option>)}
@@ -412,7 +470,7 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
       {technical && <button aria-pressed={wire} onClick={()=>setWire(!wire)}>Khung dây</button>}
       <details className="vis-layers"><summary>Lớp</summary>
         <div>{(Object.keys(names) as Array<keyof typeof names>).map(key=>
-          <label key={key}><input type="checkbox" checked={layers[key]} onChange={()=>setLayers({...layers,[key]:!layers[key]})}/>{names[key]}</label>)}</div>
+          <label key={key}><input type="checkbox" checked={key==="line" && !is3D ? planLine : layers[key]} onChange={()=>key==="line" && !is3D ? setPlanLine(!planLine) : setLayers({...layers,[key]:!layers[key]})}/>{names[key]}</label>)}</div>
       </details>
       <button className="p" data-testid="mode-toggle" onClick={() => set3D(!is3D)}>{is3D ? "2D" : "3D"}</button>
       <button className="s" onClick={()=>{onOverview();setCommand({fit:"road"});}}>Toàn tuyến</button>
@@ -425,11 +483,11 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
     {(cad || technical) && end>start && <div className="vis-tools">
       <label className="vis-station">Lý trình
         <input aria-label="Lý trình xem mặt cắt" type="range" min={start} max={end} step="any" value={station}
-          onChange={e=>setStation(Number(e.target.value))}/>
+          onChange={e=>moveStation(Number(e.target.value))}/>
         <output>{metres(station,2)} m</output>
       </label>
       {cuts.map((s,i)=><span key={i}>
-        <button aria-pressed={s===station} onClick={()=>setStation(s)}>{i?"B–B":"A–A"}</button>
+        <button aria-pressed={s===station} onClick={()=>moveStation(s)}>{i?"B–B":"A–A"}</button>
         <button aria-label={i?"Đặt B–B":"Đặt A–A"} title="Đặt tại lý trình này" onClick={()=>setCuts(cuts.map((v,j)=>i===j?station:v))}>↧</button>
       </span>)}
     </div>}
@@ -439,6 +497,9 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
         <span>Cao độ {metres(profileAt(model.alignment.vertical,station).elev,3)} m</span>}
       <strong>{picked ?? selected?.v.id ?? bridge?.id ?? model.source.file ?? "Tuyến"}</strong>
       {selected && <span>{selected.v.title} · {selected.v.sta_from}–{selected.v.sta_to} m</span>}
+      {closeUp && spanIndex!==null && spans[spanIndex] &&
+        <span>Nhịp {spanIndex+1} · {metres(spans[spanIndex].from,2)} – {metres(spans[spanIndex].to,2)} m</span>}
+      {technical && bridge && <span className="layer-key"><i/> Cầu <i/> Đường</span>}
       {is3D && <span>Kéo trái xoay · Kéo phải dịch · Cuộn thu phóng</span>}
     </div>
     <div className="drawing-map-status" role="status">

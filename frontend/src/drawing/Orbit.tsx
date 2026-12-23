@@ -2,19 +2,21 @@ import { useEffect, useRef, type RefObject } from "react";
 import { BoundingSphere, Cartesian3, Color, HeadingPitchRange, Matrix4, OrthographicFrustum, SceneMode } from "cesium";
 import { useCesium } from "resium";
 
+import { fitProjection, type Frame } from "./bridgeFrame";
+
 const pole = Math.PI / 2 - 0.00001;
 export const faces = {
   Trên: [0, -pole], Dưới: [0, pole], Trước: [0, 0], Sau: [Math.PI, 0],
   Trái: [Math.PI / 2, 0], Phải: [-Math.PI / 2, 0],
 };
-export type Command = { face?: keyof typeof faces; fit?: "bridge" | "road" };
-type Pose = { center: Cartesian3; yaw: number; pitch: number; radius: number; zoom: number; ratio?: number; adjusted?: boolean };
+export type Command = { face?: keyof typeof faces; fit?: "bridge" | "road"; angle?: "quarter" | "side" };
+type Pose = { center: Cartesian3; yaw: number; pitch: number; radius: number; zoom: number; projection?: {range: number; width: number}; ratio?: number; adjusted?: boolean };
 const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
 
 /** Tâm trong hệ ECEF. Giữ hướng, độ phóng và tâm khi đổi phép chiếu. */
-export function Orbit({ cube, active, technical, points, heading, command, bounds, selection }: {
+export function Orbit({ cube, active, technical, points, heading, command, bounds, selection, frame }: {
   cube: RefObject<HTMLDivElement>; active: boolean; technical: boolean; points: Cartesian3[]; heading?: number;
-  command: Command; bounds?: BoundingSphere; selection: object;
+  frame?: Frame; command: Command; bounds?: BoundingSphere; selection: object;
 }) {
   const { viewer } = useCesium();
   const state = useRef<{ pose: Pose; points: Cartesian3[]; selection: object; command: Command; bounds?: BoundingSphere }>();
@@ -34,7 +36,7 @@ export function Orbit({ cube, active, technical, points, heading, command, bound
     const bg = scene.backgroundColor;
     if (technical) {
       sky.forEach(item=>{if(item) item.show=false;});
-      scene.backgroundColor = Color.fromBytes(218,231,238);
+      scene.backgroundColor = Color.fromBytes(29,47,62);
     }
     // Kích thước được tính từ mô hình. Không cần đọc ngược bộ đệm độ sâu.
     if (technical) camera.frustum = new OrthographicFrustum({
@@ -51,6 +53,14 @@ export function Orbit({ cube, active, technical, points, heading, command, bound
       yaw: heading ?? 0, pitch: heading === undefined ? -.85 : -.34, zoom: 1,
     } : old.pose;
     if (old?.command !== command && command.face) [pose.yaw, pose.pitch] = faces[command.face];
+    if (old?.command !== command && command.face) {
+      pose.adjusted = false;
+      pose.projection = undefined;
+    }
+    if (frame && reset && command.angle) {
+      pose.yaw = frame.along - (command.angle === "side" ? Math.PI/2 : .88);
+      pose.pitch = command.angle === "side" ? 0 : -.46;
+    }
     state.current = { pose, points, selection, command, bounds };
     const size = () => Math.max(1, Math.min(canvas.clientHeight, canvas.clientWidth));
     let fit = reset;
@@ -61,7 +71,12 @@ export function Orbit({ cube, active, technical, points, heading, command, bound
       if (!pose.ratio || !pose.adjusted)
         pose.ratio = Math.max(canvas.clientHeight, canvas.clientWidth) / size();
       const ratio = pose.ratio;
-      const distance = 1.08 * pose.radius * Math.hypot(1, ratio * Math.sqrt(3)) * pose.zoom;
+      if (frame && !pose.adjusted) {
+        camera.lookAt(pose.center, new HeadingPitchRange(pose.yaw,pose.pitch,pose.radius*3));
+        camera.lookAtTransform(Matrix4.IDENTITY);
+        pose.projection = fitProjection(camera,frame,canvas.clientWidth/canvas.clientHeight);
+      }
+      const distance = (pose.projection?.range ?? 1.08 * pose.radius * Math.hypot(1, ratio * Math.sqrt(3))) * pose.zoom;
       if (cube.current) cube.current.style.transform = `rotateX(${pose.pitch}rad) rotateY(${pose.yaw}rad)`;
       scene.globe.show = !technical && pose.pitch < 0;
       const offset = new HeadingPitchRange(pose.yaw, pose.pitch, distance);
@@ -73,7 +88,7 @@ export function Orbit({ cube, active, technical, points, heading, command, bound
       }
       fit = false;
       if (camera.frustum instanceof OrthographicFrustum)
-        camera.frustum.width = 2.16 * pose.radius * pose.zoom * canvas.clientWidth / size();
+        camera.frustum.width = (pose.projection?.width ?? 2.16 * pose.radius * canvas.clientWidth / size()) * pose.zoom;
       scene.requestRender();
     }
     apply();
@@ -98,7 +113,9 @@ export function Orbit({ cube, active, technical, points, heading, command, bound
           const gap = (p: PointerEvent) => Math.max(1, Math.hypot(second.clientX-p.clientX, second.clientY-p.clientY));
           pose.zoom = clamp(pose.zoom * gap(prev) / gap(e), .015, 40);
         }
-        const k = pose.radius * pose.zoom * 2.16 / size() / (second ? 2 : 1);
+        const k = (camera.frustum instanceof OrthographicFrustum
+          ? (camera.frustum.width ?? pose.radius*2) / canvas.clientWidth
+          : 2*Cartesian3.distance(camera.positionWC,pose.center) / Math.sqrt(3) / Math.max(canvas.clientWidth,canvas.clientHeight)) / (second ? 2 : 1);
         for (const [axis, d] of [[camera.rightWC, -dx], [camera.upWC, dy]] as const)
           Cartesian3.add(pose.center, Cartesian3.multiplyByScalar(axis, k*d, new Cartesian3()), pose.center);
       } else {
@@ -134,6 +151,6 @@ export function Orbit({ cube, active, technical, points, heading, command, bound
       scene.backgroundColor = bg;
       camera.switchToPerspectiveFrustum();
     };
-  }, [viewer, cube, active, technical, points, heading, command, bounds, selection]);
+  }, [viewer, cube, frame, active, technical, points, heading, command, bounds, selection]);
   return null;
 }

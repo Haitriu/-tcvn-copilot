@@ -11,9 +11,16 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
   const page = await browser.newPage({ hasTouch: true, viewport: out ? { width: 1440, height: 900 } : { width: 1180, height: 700 }, serviceWorkers: 'block', acceptDownloads: true });
   const unexpected = [], errors = [];
+  let bridgeResponse;
   page.on('pageerror', error => errors.push(error.message));
-  await page.route(/^https?:/, route => {
+  await page.route(/^https?:/, async route => {
     const host = new URL(route.request().url()).origin;
+    // Giữ chính xác GLB của lượt mở mẫu. DevTools có thể bỏ body khi app đã đọc Blob.
+    if (process.env.DETAIL && host === origin && new URL(route.request().url()).pathname.endsWith('/bridge.glb')) {
+      const response = await route.fetch({maxRedirects:0});
+      if (response.ok()) bridgeResponse = response;
+      return route.fulfill({response});
+    }
     if (host === origin) return route.continue();
     if (host === 'https://tile.openstreetmap.org')
       return route.fulfill({ contentType: 'image/png', body: tile, headers: { 'Access-Control-Allow-Origin': '*' } });
@@ -66,6 +73,7 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     await page.evaluate(async () => {
       const url = performance.getEntriesByType('resource').find(e => new URL(e.name).pathname.endsWith('/deps/cesium.js'))?.name;
       const C = window.Cesium ?? await import(url);
+      if (C) window.cesiumMetrics=C;
       if (C.DataSourceDisplay) {
         window.modelType=C.Model;
         const update=C.DataSourceDisplay.prototype.update;
@@ -92,6 +100,12 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     const canvas = viewer.locator('canvas').first();
     const center = async () => viewer.evaluate(el => el.scrollIntoView({block:'center'}));
     await center();
+    if (process.env.DETAIL) {
+      await require("./detail.cjs")({page,viewer,center,shot,bridgeResponse,baseline});
+      assert.deepEqual(errors,[]);
+      assert.deepEqual(unexpected,[]);
+      return;
+    }
     if (process.env.WIRE_ONLY) {
       await page.setViewportSize({width:1050,height:760});
       await center();
@@ -319,6 +333,10 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     await mode('B–B');
     await page.waitForTimeout(350);
     assert.notDeepEqual(await planes(),firstCut);
+    // Khi cắt ở B–B, camera phải rời nhịp 2 và theo nhịp 4 chứa đường cắt.
+    const focus=viewer.getByLabel('Tập trung nhịp');
+    assert.equal(await focus.inputValue(),'3');
+    assert.equal(await inspection.getAttribute('data-station'),'292.5');
     await shot('clip');
     await mode('3D phối cảnh');
     await page.waitForTimeout(300);
