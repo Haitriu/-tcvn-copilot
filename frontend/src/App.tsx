@@ -1,12 +1,13 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { get, loggedIn, login, logout, type Me } from "./api";
+import { AiPlan } from "./AiPlan";
 import { Corpus, Eval, Jobs, Ask, Review, Validity } from "./pages";
 
 const DrawingPage = lazy(() => import("./drawing/DrawingPage"));
 const TrafficPage = lazy(() => import("./traffic/TrafficPage"));
 
 const TABS = [
-  ["ask", "Hỏi đáp"], ["review", "Rà soát hồ sơ"], ["drawing", "Duyệt bản vẽ"], ["traffic", "Giao thông"], ["corpus", "Kho văn bản"], ["validity", "Hiệu lực"], ["eval", "Chỉ mục & Eval"], ["jobs", "Tác vụ"],
+  ["ask", "Hỏi đáp"], ["review", "Rà soát hồ sơ"], ["drawing", "Duyệt bản vẽ"], ["traffic", "Giao thông"], ["corpus", "Kho văn bản"], ["validity", "Hiệu lực"], ["eval", "Chỉ mục & Eval"], ["jobs", "Tác vụ"], ["ai", "Kết nối AI"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -38,7 +39,7 @@ export default function App() {
     <>
       <header><h1>TCVN-Copilot</h1><span className="sp" /><span>{me.username} · {me.role}</span>
         <button className="s" onClick={() => { logout(); setMe(null); }}>Đăng xuất</button></header>
-      <nav>{TABS.map(([k, label]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{label}</button>)}</nav>
+      <nav>{TABS.filter(([k]) => k !== "ai" || me.role === "admin").map(([k, label]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{label}</button>)}</nav>
       <main>
         {tab === "ask" && <Ask />}
         {tab === "review" && <Review canWrite={canWrite} />}
@@ -48,6 +49,7 @@ export default function App() {
         {tab === "validity" && <Validity canWrite={canWrite} />}
         {tab === "eval" && <Eval canWrite={canWrite} isAdmin={me.role === "admin"} />}
         {tab === "jobs" && <Jobs />}
+        {tab === "ai" && me.role === "admin" && <AiPlan />}
       </main>
     </>
   );

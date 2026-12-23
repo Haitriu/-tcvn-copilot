@@ -179,9 +179,9 @@ class AskIn(BaseModel):
 
 
 @router.post("/qa/ask", tags=["qa"])
-def ask(data: AskIn, _: Viewer, db: Db, settings: Cfg) -> dict:
-    answer, sources = qa_service.ask(db, settings, data.question, data.at_date, data.k)
-    return {"answer": answer.answer, "grounded": answer.grounded, "confidence": answer.confidence,
+def ask(data: AskIn, user: Viewer, db: Db, settings: Cfg) -> dict:
+    answer, sources = qa_service.ask(db, settings, data.question, data.at_date, data.k, user.id)
+    return {"answer": answer.answer, "grounded": answer.grounded, "confidence": answer.confidence, "model": answer.model,
             "citations": [{"chunk_id": c.chunk_id, "quote": c.quote} for c in answer.citations],
             "rejected_citations": len(answer.rejected), "sources": sources}
 

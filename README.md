@@ -62,7 +62,7 @@ Trình duyệt (React + Vite) ──REST /api──> nginx ──> FastAPI (back
                                                        │
                          Job queue trong DB ──> worker (python -m app.jobs.worker)
                                                        │
-                                     llm.LLMProvider (Claude | Fake)
+                                     llm.LLMProvider (Claude | gói cá nhân | Fake)
 DB: SQLite (dev) / Postgres (prod).  File: data/uploads/<sha256>.  Chỉ mục: data/index/<id>/{vectors.npy, ids.json}
 ```
 
@@ -76,7 +76,7 @@ DB: SQLite (dev) / Postgres (prod).  File: data/uploads/<sha256>.  Chỉ mục: 
 | `ingest` | Parse PDF (pdfplumber) / DOCX (python-docx) → `SourceDocument` + `Chunk`; giới hạn zip/trang | `extract.py`, `chunker.py`, `service.py` |
 | `validity` | `LegalDoc`, `Relation`, `Alias`, bí danh, `resolve`, trích tham chiếu bằng regex, nhập CSV | `service.py`, `refs.py`, `importer.py` |
 | `retrieval` | `Embedder` (fake/bge-m3), BM25 tiếng Việt (bỏ dấu), RRF (k=60), lọc hiệu lực, reranker, `IndexVersion` | `hybrid.py`, `index.py`, `embed.py`, `rerank.py` |
-| `llm` | `LLMProvider` (Claude có prompt caching, Fake), `extract_json` chịu được văn bản thừa | `base.py`, `claude.py` |
+| `llm` | `LLMProvider` (Claude có prompt caching, Fake), `extract_json` chịu được văn bản thừa | `base.py`, `claude.py`, `personal.py` |
 | `qa` | Hỏi đáp: prompt, parse JSON, verifier | `answer.py`, `verifier.py`, `service.py` |
 | `review` | Trích thông số, luật YAML, judge, pipeline, xuất Word/Excel | `pipeline.py`, `params.py`, `rules.py`, `judge.py`, `export.py` |
 | `eval` | Golden set, metric, `EvalRun`, champion/challenger | `runner.py` |
@@ -104,6 +104,7 @@ DB: SQLite (dev) / Postgres (prod).  File: data/uploads/<sha256>.  Chỉ mục: 
 | Hiệu lực | `POST /validity/import` (contributor), `GET /validity/resolve`, `GET /validity/docs` | viewer đọc |
 | Chỉ mục | `POST /index/reindex`, `POST /index/{id}/evaluate` (contributor), `GET /index/versions`, `POST /index/{id}/promote` | **promote: admin** |
 | Hỏi đáp | `POST /qa/ask` | viewer |
+| Gói AI cá nhân | `GET/PUT /ai/personal`, `POST /ai/personal/test` | admin |
 | Rà soát | `POST /reviews` (contributor), `GET /reviews`, `GET /reviews/{id}`, `GET /reviews/{id}/export?fmt=docx\|xlsx` | viewer đọc |
 | Phản hồi | `POST /feedback` | viewer |
 | Khác | `GET /jobs`, `GET /stats`, `GET /health` | viewer / công khai |
@@ -159,6 +160,7 @@ uv run ruff check backend
 | `JWT_SECRET` | khoá dev | **Phải đổi ở prod** |
 | `LLM_PROVIDER` | `fake` | `claude` cần `ANTHROPIC_API_KEY` |
 | `LLM_MODEL_EXTRACT` / `LLM_MODEL_JUDGE` | `claude-haiku-5-5` / `claude-sonnet-5-5` | model rẻ để trích xuất, model mạnh để phán định |
+| `PERSONAL_AI` | `0` | `1` cho phép quản trị viên dùng gói Claude/ChatGPT đã đăng nhập trên chính máy này; bị từ chối khi `ENV=prod` |
 | `EMBEDDER` | `fake` | `bge-m3` (≈2,3 GB, cần `sentence-transformers`) |
 | `RULES_PATH` | — | tệp luật YAML |
 | `MAX_UPLOAD_MB` | 200 | trần upload |
