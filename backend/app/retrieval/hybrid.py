@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import date
+from math import log
 
 import numpy as np
 from rank_bm25 import BM25Okapi
@@ -42,6 +43,17 @@ class Retriever:
         self.bm25 = BM25Okapi([tokens(t) or ["_"] for t in self.texts]) if self.ids else None
         self._doc_of = {r.id: r.source_document_id for r in rows.values()}
         self._docs = {d.id: d for d in db.scalars(select(SourceDocument).where(SourceDocument.id.in_(set(self._doc_of.values()))))}
+
+    def coverage(self, query: str, hits: list[Hit]) -> float:
+        """Phần từ của câu hỏi (từ hiếm nặng hơn) có trong đoạn khớp nhất, 0 đến 1. Từ kho không có thì nặng nhất."""
+        asked = set(tokens(query))
+        if not hits or not asked:
+            return 0.0
+        words = [set(tokens(t)) for t in self.texts]
+        # Không dùng idf của BM25: thư viện cho trị số âm với từ có trong hơn nửa số đoạn.
+        weights = {t: log(1 + len(words) / (1 + sum(t in w for w in words))) for t in asked}
+        found = [words[self.ids.index(h.chunk_id)] for h in hits]
+        return max(sum(weights[t] for t in asked & w) for w in found) / sum(weights.values())
 
     def _expired(self, doc_id: int, at: date, cache: dict[int, bool]) -> bool:
         if doc_id not in cache:

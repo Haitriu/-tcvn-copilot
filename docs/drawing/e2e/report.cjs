@@ -62,7 +62,8 @@ const out = process.env.E2E_OUT;
 
     await page.getByRole('button', {name:'Dự án mới'}).click();
     await open('flyover', async report => {
-      await report.getByText('Chưa kiểm được: chưa có luật nào được đánh giá.').waitFor();
+      await report.getByText('QCVN 07-4:2023/BXD').first().waitFor();
+      assert.equal(await report.getByText('chưa có luật nào được đánh giá').count(), 0);
       await report.getByText('Chưa kiểm giao cắt cho cầu hiện tại.').waitFor();
       await report.getByRole('heading', {name:'Cầu C1'}).waitFor();
     });

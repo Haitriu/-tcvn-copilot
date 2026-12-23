@@ -106,10 +106,10 @@ def test_legacy_import_reads_road_model_revisions(settings: Settings, db: Sessio
     assert report.revisions_new == 1 and not report.skipped
 
 
-def test_urban_road_has_no_rule_basis(client: TestClient) -> None:
-    """Đường đô thị không được kiểm bằng luật cao tốc, và không được kết luận gì."""
+def test_road_class_without_rules_has_no_rule_basis(client: TestClient) -> None:
+    """Loại đường chưa có bộ luật không được kiểm bằng luật cao tốc, và không được kết luận gì."""
     headers = login_headers(client, "ky-su")
-    key = client.post(ROOT, headers=headers, json=PROJECT | {"road_class": "do_thi", "design_speed_kmh": 60}).json()["id"]
+    key = client.post(ROOT, headers=headers, json=PROJECT | {"road_class": "duong_o_to", "design_speed_kmh": 60}).json()["id"]
     data = (DEFAULT_DIR / "tuyen_mau.xml").read_bytes()
     client.post(f"{ROOT}/{key}/files", headers=headers, files={"file": ("tuyen_mau.xml", data)})
     assert _violations(client, headers, key) == []

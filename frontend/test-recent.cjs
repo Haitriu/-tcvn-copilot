@@ -45,6 +45,7 @@ const { chromium } = require("../e2e/node_modules/playwright");
           rule_basis: [], conclusion: "no_basis", message: "Chưa đủ căn cứ", not_checked: [] });
         case "/api/drawing/projects/sample/infra/bridge":
           return reply({ bridges: [], placed: false, declaration: null, road_changed: false, note: null });
+        case "/api/drawing/clearance-presets": return reply([]);
         default: blocked.push(url.pathname); return route.abort();
       }
     });

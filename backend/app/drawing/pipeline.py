@@ -34,7 +34,7 @@ from app.drawing.models import (
 from app.drawing.parsers.dxf import DEFAULT_LAYER, parse_dxf
 from app.drawing.parsers.ifc import parse_ifc
 from app.drawing.parsers.landxml import parse_landxml
-from app.drawing.rules import load_rules
+from app.drawing.rules import load_rules, rules_path
 from app.drawing.sketch import Sketch, build_sketch
 from app.jobs import queue
 from app.jobs.errors import format_job_error
@@ -234,7 +234,7 @@ def process_project(
     project = project_for(store, key)
     directory = f"{key}/{revision}"
     model = read_model(store, key, revision)
-    rules = load_rules(allow_unverified=True)
+    rules = load_rules(rules_path(project.road_class), allow_unverified=True)
     if not any(str(project.design_speed_kmh) in rule.thresholds for rule in rules):
         model.source.warnings.append(f"Không có ngưỡng cho tốc độ {project.design_speed_kmh} km/h.")
     length = sum(e.length for e in model.alignment.horizontal)
