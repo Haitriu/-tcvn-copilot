@@ -16,7 +16,7 @@ from app.drawing.geo import DEFAULT_DEM, DEM, alignment_geojson
 from app.drawing.models import LineString, RoadModel, RuleMode
 from app.drawing.optimize import Bounds, Proposal, search
 from app.drawing.router import record_upload
-from app.drawing.rules import load_rules
+from app.drawing.rules import load_rules, rules_path
 
 router = APIRouter(prefix="/drawing", tags=["drawing"])
 _SETTINGS = Annotated[Settings, Depends(get_settings)]
@@ -82,7 +82,7 @@ def _current(settings: Settings, key: str) -> tuple[pipeline.LocalStorage, str, 
 def _propose(model: RoadModel, request: VariantRequest) -> Proposal:
     return search(
         model,
-        load_rules(allow_unverified=True),
+        load_rules(rules_path(model.project.road_class), allow_unverified=True),
         budget=request.budget,
         bounds=request.bounds,
         mode=request.mode,

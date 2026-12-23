@@ -93,6 +93,11 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     await panel.getByLabel('Nguồn của yêu cầu').fill('Giá trị thử E2E, không phải tiêu chuẩn');
     const compared = await result();
     assert.deepEqual(compared.map(r=>r.cells[5]),['Thấp hơn yêu cầu đã nhập','Chưa so được','Thấp hơn yêu cầu đã nhập']);
+    // Lấy tĩnh không theo quy chuẩn: điền trị số kèm nguồn, ghi rõ chưa có người duyệt.
+    await panel.getByTestId('clearance-preset').selectOption('NOI_BO');
+    assert.equal(await panel.getByLabel('Khoảng hở yêu cầu (m)').inputValue(),'4.5');
+    assert.match(await panel.getByLabel('Nguồn của yêu cầu').inputValue(),/QCVN 07-4:2023.*chưa có kỹ sư duyệt/);
+    assert.deepEqual((await result()).map(r=>r.cells[5]),['Thấp hơn yêu cầu đã nhập','Chưa so được','Thấp hơn yêu cầu đã nhập']);
     await panel.getByRole('button',{name:'Vật cản 1',exact:true}).click();
     if (process.env.E2E_OUT) {
       require('node:fs').mkdirSync(process.env.E2E_OUT,{recursive:true});

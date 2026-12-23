@@ -16,6 +16,11 @@ from app.validity.service import resolve
 
 NO_MODEL = "Chưa nối mô hình ngôn ngữ nên hệ thống không tự viết câu trả lời. Các điều khoản gần nhất với câu hỏi ở bên dưới."
 
+# Đo ngày 23/12/2026: 20 câu mẫu trong phạm vi kho đều từ 0,47; 8 trong 10 câu ngoài phạm vi không quá 0,41.
+# Ngưỡng chọn trên chính 30 câu này nên chỉ dùng để nhắc, không dùng để giấu nguồn.
+MIN_COVERAGE = 0.44
+OFF_TOPIC = "Kho văn bản có thể không có quy định về câu hỏi này. Các đoạn bên dưới chỉ trùng vài từ, hãy đọc kỹ trước khi dùng."
+
 
 def get_retriever(db: Session, settings: Settings) -> Retriever | None:
     """Dựng Retriever từ chỉ mục đang hoạt động (ma trận nhỏ, tải .npy nhanh nên dựng theo từng yêu cầu)."""
@@ -42,5 +47,5 @@ def ask(db: Session, settings: Settings, question: str, at_date: date | None = N
         sources.append({"chunk_id": p.chunk_id, "label": p.label, "text": p.text, "doc_number": numbers.get(document),
                         "note": check.message if check and check.severity != "ok" else None})
     if settings.llm_provider == "fake" and sources and not answer.grounded:
-        answer.answer = NO_MODEL
+        answer.answer = OFF_TOPIC if retriever.coverage(question, hits) < MIN_COVERAGE else NO_MODEL
     return answer, sources

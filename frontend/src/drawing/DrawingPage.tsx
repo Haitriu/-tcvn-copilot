@@ -33,7 +33,7 @@ const tabs: [Tab, string][] = [["rules","Kiểm tiêu chuẩn"],["legal","Pháp 
 
 const roadClasses = {
   cao_toc: { label: "Đường cao tốc", speeds: [100, 120, 80] },
-  do_thi: { label: "Đường đô thị (chưa có bộ luật)", speeds: [60, 80, 50, 40, 30, 20] },
+  do_thi: { label: "Đường đô thị", speeds: [60, 100, 80, 50, 40, 30, 20] },
 };
 
 export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;userId:number }) {
@@ -108,6 +108,10 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
     if (!file || busy) return;
     setFilename("");
     if (/\.pdf$/i.test(file.name)) { switchMode("pdf"); setPdfFile(file); return; }
+    if (/\.dwg$/i.test(file.name)) {
+      setError("Chưa đọc được DWG. Hãy mở bản vẽ bằng phần mềm đã lập nó, chọn Lưu thành (Save As) DXF rồi tải tệp DXF lên. Giữ tệp DWG gốc để đối chiếu.");
+      return;
+    }
     if (!/\.(xml|dxf|ifc)$/i.test(file.name)) {
       setError("Hãy chọn tệp .xml, .dxf, .ifc hoặc bình đồ .pdf.");
       return;
@@ -249,8 +253,8 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
           </select>
         </label>
         <button className="p" data-testid="drawing-new-project" disabled={!!busy || !name.trim()}>Tạo dự án</button>
-        {roadClass !== "cao_toc" && <p className="msg warning">Hệ thống chưa có bộ luật cho đường đô thị, vì chưa có bản chính thức
-          của TCVN 13592:2022. Vẫn dựng 3D, đặt cầu và kiểm giao cắt được, nhưng sẽ không kiểm được tiêu chuẩn.</p>}
+        {roadClass !== "cao_toc" && <p className="msg info">Đường đô thị được kiểm theo QCVN 07-4:2023/BXD. Các ngưỡng này chưa có kỹ sư duyệt.
+          Hệ thống chưa kiểm nút giao, số làn, dải phân cách và hè phố.</p>}
       </fieldset>
     </form> : <>
       <div className="drawing-heading" ref={heading}>
@@ -279,9 +283,9 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
         <label className="drawing-drop" onDragOver={e => e.preventDefault()}
           onDrop={e => { e.preventDefault(); void upload(e.dataTransfer.files[0]); }}>
           <strong>Kéo thả hoặc chọn tệp .xml, .dxf, .ifc, .pdf</strong>
-          <input type="file" accept=".xml,.dxf,.ifc,.pdf" data-testid="drawing-upload" disabled={!!busy}
+          <input type="file" accept=".xml,.dxf,.ifc,.pdf,.dwg" data-testid="drawing-upload" disabled={!!busy}
             onChange={e => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
-          LandXML, DXF bình đồ, IFC 4.3 có tim tuyến hoặc bình đồ PDF.
+          LandXML, DXF bình đồ, IFC 4.3 có tim tuyến hoặc bình đồ PDF. Tệp DWG cần lưu thành DXF trước.
         </label>
         {dxf&&<DxfPick plan={dxf.plan} file={dxf.file} chosen={dxf.chosen} onChoose={chosen=>setDxf({...dxf,chosen})}
           onUse={()=>void run("Đang tải bản vẽ lên…",()=>send(dxf.file,dxf.chosen!))}/>}

@@ -1,0 +1,167 @@
+# Bộ luật đường đô thị. Duet chép từ bản chính thức ngày 23/12/2026:
+#   QCVN 07-4:2023/BXD (Thông tư 15/2023/TT-BXD), https://datafiles.chinhphu.vn/cpp/files/vbpq/2024/01/15-bxd.pdf
+#   SHA-256 của tệp: 9ed405d6…; số trang bên dưới là số in trên quy chuẩn (trang PDF lớn hơn 1).
+# Sửa đổi 1:2025 (Thông tư 42/2025/TT-BXD) chỉ sửa QCVN 07-1 và 07-9, không đổi phần 07-4.
+# CHƯA có kỹ sư duyệt: verified_by = null. Khóa ngưỡng là tốc độ thiết kế km/h; null là quy chuẩn không yêu cầu.
+# Không đưa vào đây: mục cần biết cấp đường, loại mặt đường, nút giao hoặc xe thô sơ. Xem docs/ke-hoach/QUYET_DINH_2026-12-23.md.
+- id: H-RMIN-DT
+  title: Bán kính đường cong nằm nhỏ hơn tối thiểu giới hạn
+  applies_to: {road_class: do_thi}
+  check: horizontal_radius_min
+  thresholds: {'100': 400, '80': 250, '60': 125, '50': 80, '40': 60, '30': 30, '20': 15}
+  unit: m
+  severity: high
+  citation:
+    doc: QCVN 07-4:2023/BXD
+    clause: Mục 2.2.1.2
+    table: Bảng 1 dòng 1a, trang 48 (không áp dụng trong nút giao)
+  verified_by: null
+- id: H-SPIRAL-DT
+  title: Thiếu đường cong chuyển tiếp giữa đoạn thẳng và cung tròn
+  applies_to: {road_class: do_thi}
+  check: spiral_present
+  thresholds: {'100': 0, '80': 0, '60': 0, '50': null, '40': null, '30': null, '20': null}
+  unit: m
+  severity: medium
+  citation:
+    doc: QCVN 07-4:2023/BXD
+    clause: Mục 2.2.1.5
+    table: Bắt buộc khi tốc độ thiết kế từ 60 km/h, trang 50; không quy định chiều dài
+  verified_by: null
+- id: H-SE-DT
+  title: Siêu cao vượt tối đa hoặc thiếu ở cung bán kính nhỏ
+  applies_to: {road_class: do_thi}
+  check: superelevation
+  thresholds:
+    '100': {max: 8, for_radius: 4000}
+    '80': {max: 8, for_radius: 2500}
+    '60': {max: 7, for_radius: 1500}
+    '50': {max: 6, for_radius: 1000}
+    '40': {max: 6, for_radius: 600}
+    '30': {max: 6, for_radius: 350}
+    '20': {max: 6, for_radius: 250}
+  unit: '%'
+  severity: medium
+  citation:
+    doc: QCVN 07-4:2023/BXD
+    clause: Mục 2.2.1.2
+    table: Bảng 1 dòng 1c và 5, trang 48 (nút giao đơn giản được miễn)
+  verified_by: null
+- id: V-GMAX-DT
+  title: Độ dốc dọc vượt tối đa
+  applies_to: {road_class: do_thi}
+  check: grade_max
+  thresholds: {'100': 4, '80': 5, '60': 6, '50': 6, '40': 7, '30': 8, '20': 9}
+  unit: '%'
+  severity: high
+  citation:
+    doc: QCVN 07-4:2023/BXD
+    clause: Mục 2.2.2.3
+    table: Bảng 1 dòng 4, trang 48 (địa hình khó khăn được tăng thêm; đường lên cầu vượt có xe thô sơ tối đa 4 %)
+  verified_by: null
+- id: V-GLEN-DT
+  title: Chiều dài đoạn dốc giữa hai điểm đổi dốc quá ngắn
+  applies_to: {road_class: do_thi}
+  check: grade_length
+  thresholds:
+    '100': {min: 200, max_on_steep_grade: {}}
+    '80': {min: 150, max_on_steep_grade: {}}
+    '60': {min: 100, max_on_steep_grade: {}}
+    '50': {min: 80, max_on_steep_grade: {}}
+    '40': {min: 70, max_on_steep_grade: {}}
+    '30': {min: 50, max_on_steep_grade: {}}
+    '20': {min: 30, max_on_steep_grade: {}}
+  unit: m
+  severity: medium
+  citation:
+    doc: QCVN 07-4:2023/BXD
+    clause: Mục 2.2 (chỉ nêu trong bảng)
+    table: Bảng 1 dòng 6, trang 49 (đường cải tạo dùng trị số thấp hơn)
+  verified_by: null
+- id: V-CURVE-DT
+  title: Thiếu đường cong đứng ở chỗ đổi dốc
+  applies_to: {road_class: do_thi}
+  check: vertical_curve_required
+  thresholds: {'100': 1, '80': 1, '60': 1, '50': 2, '40': 2, '30': 2, '20': 2}
+  unit: '%'
+  severity: medium
+  citation:
+    doc: QCVN 07-4:2023/BXD
+    clause: Mục 2.2.2.7
+    table: Hiệu đại số hai độ dốc từ 1 % (V ≥ 60) hoặc 2 % (V < 60), trang 51
+  verified_by: null
+- id: V-CLEN-DT
+  title: Đường cong đứng ngắn hơn tối thiểu
+  applies_to: {road_class: do_thi}
+  check: vertical_curve_length_min
+  thresholds: {'100': 85, '80': 70, '60': 50, '50': 40, '40': 35, '30': 25, '20': 20}
+  unit: m
+  severity: medium
+  citation:
+    doc: QCVN 07-4:2023/BXD
+    clause: Mục 2.2.2.8
+    table: Bảng 1 dòng 8, trang 49
+  verified_by: null
+- id: V-RCREST-DT
+  title: Bán kính đường cong đứng lồi nhỏ hơn tối thiểu giới hạn
+  applies_to: {road_class: do_thi}
+  check: crest_radius_min
+  thresholds: {'100': 6500, '80': 3000, '60': 1400, '50': 800, '40': 450, '30': 250, '20': 100}
+  unit: m
+  severity: medium
+  citation:
+    doc: QCVN 07-4:2023/BXD
+    clause: Mục 2.2.2.8
+    table: Bảng 1 dòng 7a, trang 49 (giới hạn)
+  verified_by: null
+- id: V-RSAG-DT
+  title: Bán kính đường cong đứng lõm nhỏ hơn tối thiểu giới hạn
+  applies_to: {road_class: do_thi}
+  check: sag_radius_min
+  thresholds: {'100': 3000, '80': 2000, '60': 1000, '50': 700, '40': 450, '30': 250, '20': 100}
+  unit: m
+  severity: medium
+  citation:
+    doc: QCVN 07-4:2023/BXD
+    clause: Mục 2.2.2.8
+    table: Bảng 1 dòng 7b, trang 49 (giới hạn)
+  verified_by: null
+- id: X-LANE-DT
+  title: Bề rộng làn xe không đủ
+  applies_to: {road_class: do_thi}
+  check: lane_width_min
+  thresholds: {'100': 3.75, '80': 3.75, '60': 3.5, '50': 3.5, '40': 3.5, '30': 3.0, '20': 3.0}
+  unit: m
+  severity: high
+  citation:
+    doc: QCVN 07-4:2023/BXD
+    clause: Mục 2.2.3.2.6
+    table: Bảng 3, trang 52 (đường cải tạo được phép giảm)
+  verified_by: null
+- id: G-CRS
+  title: Tim tuyến nằm ngoài tỉnh đã khai báo
+  applies_to: {road_class: do_thi}
+  check: alignment_in_province
+  thresholds: {'100': null, '80': null, '60': null, '50': null, '40': null, '30': null, '20': null}
+  unit: null
+  severity: high
+  citation: {doc: null, clause: null, table: null}
+  verified_by: null
+- id: G-ROW
+  title: Thân đường vượt ranh giới mặt bằng
+  applies_to: {road_class: do_thi}
+  check: corridor_in_right_of_way
+  thresholds: {'100': null, '80': null, '60': null, '50': null, '40': null, '30': null, '20': null}
+  unit: null
+  severity: high
+  citation: {doc: null, clause: null, table: null}
+  verified_by: null
+- id: G-CROSS
+  title: Giao cắt với đối tượng hiện hữu cần xem xét
+  applies_to: {road_class: do_thi}
+  check: crossing_without_structure
+  thresholds: {'100': null, '80': null, '60': null, '50': null, '40': null, '30': null, '20': null}
+  unit: null
+  severity: info
+  citation: {doc: null, clause: null, table: null}
+  verified_by: null

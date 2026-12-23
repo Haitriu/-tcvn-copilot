@@ -26,7 +26,7 @@ from app.drawing.legal import LegalCheck
 from app.drawing.legal_router import project_legal
 from app.drawing.models import RoadModel, RuleOutcome, Violation
 from app.drawing.report import VALIDITY, format_station
-from app.drawing.rules import Rule, load_rules
+from app.drawing.rules import Rule, load_rules, rules_path
 from app.infra import store as infra_store
 from app.infra.declare import extent
 from app.infra.models import Bridge
@@ -771,6 +771,7 @@ def collect(db: Session, settings: Settings, key: str, at: date) -> ReportData:
     local = pipeline.LocalStorage(settings.data_dir / "drawing")
     revision = pipeline.current(local, key)
     result = pipeline.Result.model_validate_json(local.read(f"{key}/{revision}/result.json"))
+    road_class = result.model.project.road_class
     runs = [r for r in index.list_runs(db, key) or [] if r.revision_id == revision]
     finished = [r for r in runs if r.conclusion and r.finished_at]
     run = max(finished, key=lambda r: r.finished_at) if finished else None
@@ -782,8 +783,8 @@ def collect(db: Session, settings: Settings, key: str, at: date) -> ReportData:
         file=next((r for r in index.list_revisions(db, key) or [] if r.id == revision), None),
         run=run,
         pending=next((r for r in runs if run and r.id > run.id and not r.conclusion), None),
-        rules=load_rules(allow_unverified=True),
-        rules_sha256=index.rules_sha256(),
+        rules=load_rules(rules_path(road_class), allow_unverified=True),
+        rules_sha256=index.rules_sha256(rules_path(road_class)),
         legal=project_legal(db, settings, key, at),
         state=state,
         bridges=[s for s in infra.structures if isinstance(s, Bridge)] if infra else [],
