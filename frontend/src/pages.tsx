@@ -174,7 +174,11 @@ export function Eval({ canWrite, isAdmin }: { canWrite: boolean; isAdmin: boolea
   const [golden, setGolden] = useState<File | null>(null); const [k, setK] = useState(5); const [ok, setOk] = useState(""); const [err, setErr] = useState("");
   const run = async (fn: () => Promise<unknown>, msg: string) => { setErr(""); setOk(""); try { await fn(); setOk(msg); await vers.reload(); } catch (e) { setErr(fail(e)); } };
   const fmt = (v?: number) => (v === undefined ? "—" : v.toFixed(3));
+  const waiting = isAdmin && vers.data && !vers.data.some((v) => v.status === "active") ? vers.data.filter((v) => v.status === "ready").sort((a, b) => b.id - a.id)[0] : undefined;
   return (<>
+    {waiting && <div className="card" data-testid="kho-cho-dung"><h2>Kho văn bản đã tải xong, chưa dùng</h2>
+      <p>Có {waiting.n_chunks} đoạn chờ bạn duyệt. Bấm nút dưới đây thì mục Hỏi đáp mới tra cứu được.</p>
+      <button className="p" onClick={() => run(() => request(`/index/${waiting.id}/promote`, { method: "POST" }), "Đã bắt đầu dùng. Mở mục Hỏi đáp để tra cứu.")}>Dùng kho văn bản này</button></div>}
     <div className="card"><h2>Phiên bản chỉ mục</h2>
       {canWrite && <p><button className="p" onClick={() => run(() => request("/index/reindex", { method: "POST" }), "Đã đưa re-index vào hàng đợi.")}>Re-index kho văn bản</button></p>}
       {canWrite && <div className="row"><div><label>Golden set (JSONL)</label><input type="file" accept=".jsonl,.json,.txt" onChange={(e) => setGolden(e.target.files?.[0] ?? null)} /></div>
