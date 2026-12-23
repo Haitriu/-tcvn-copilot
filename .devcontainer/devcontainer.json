@@ -1,0 +1,13 @@
+{
+  "name": "Duyệt Đường (chạy trên GitHub Codespaces)",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:22-bookworm",
+  "hostRequirements": { "cpus": 2 },
+  "forwardPorts": [5173],
+  "portsAttributes": {
+    "5173": { "label": "Duyệt Đường", "onAutoForward": "openBrowserOnce" },
+    "8000": { "label": "API nội bộ", "onAutoForward": "ignore" }
+  },
+  "postCreateCommand": "bash .devcontainer/chuan-bi.sh",
+  "postStartCommand": "bash .devcontainer/mo.sh",
+  "postAttachCommand": "bash .devcontainer/dia-chi.sh"
+}

@@ -1,5 +1,7 @@
 # Bắt đầu
 
+> Chưa có máy tính? Làm theo [DIEN_THOAI.md](DIEN_THOAI.md) để chạy hệ thống trên máy của GitHub và mở bằng điện thoại.
+
 Cách mở hệ thống trên máy của bạn và xem thử trong khoảng 10 phút. Bản bàn giao cũ ngày 15/12 nằm ở [docs/drawing/BAN_GIAO_2026-12-15.md](docs/drawing/BAN_GIAO_2026-12-15.md).
 
 ## 1. Chuẩn bị (một lần)

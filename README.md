@@ -1,5 +1,7 @@
 # TCVN-Copilot
 
+**Mở thử bằng trình duyệt hoặc điện thoại, không cần cài gì:** xem [`DIEN_THOAI.md`](DIEN_THOAI.md).
+
 Trợ lý AI cho kỹ sư và đơn vị thẩm tra ngành giao thông–xây dựng Việt Nam: **tra cứu tiêu chuẩn có trích dẫn** và **rà soát hồ sơ thiết kế/dự toán** đối chiếu TCVN, QCVN, Luật, Nghị định, Thông tư.
 
 > Đây là công cụ **hỗ trợ**. Người có chuyên môn vẫn là người kết luận. Hệ thống được thiết kế để thà nói "không đủ căn cứ" còn hơn trả lời bừa.

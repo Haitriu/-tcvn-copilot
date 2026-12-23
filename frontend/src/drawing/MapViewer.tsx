@@ -37,6 +37,8 @@ const red = Color.fromCssColorString("#f32732");
 const bridgeTint = Color.fromBytes(150, 157, 170);
 const darkRed = Color.fromCssColorString("#990023");
 
+const touch = matchMedia("(pointer: coarse)").matches;
+
 function position([lon, lat, height]: Position): Cartesian3 {
   return Cartesian3.fromDegrees(lon, lat, height);
 }
@@ -506,7 +508,7 @@ function Scene({ id, drawing, violations, selection, onOverview, area, onSelect,
       {closeUp && spanIndex!==null && spans[spanIndex] &&
         <span>Nhịp {spanIndex+1} · {metres(spans[spanIndex].from,2)} – {metres(spans[spanIndex].to,2)} m</span>}
       {technical && bridge && <span className="layer-key"><i/> Cầu <i/> Đường</span>}
-      {is3D && <span>Kéo trái xoay · Kéo phải dịch · Cuộn thu phóng</span>}
+      {is3D && <span>{touch ? "Một ngón xoay · Hai ngón dịch và thu phóng" : "Kéo trái xoay · Kéo phải dịch · Cuộn thu phóng"}</span>}
     </div>
     <div className="drawing-map-status" role="status">
       {!available && <span className="msg warning" role="alert">Không khởi tạo được WebGL. Vẫn xem được bản vẽ CAD 2D.</span>}
