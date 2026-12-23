@@ -10,7 +10,7 @@ MEBIBYTE = 1024 * 1024
 MAX_STANDARD_BODY_BYTES = 64 * 1024
 UPLOAD_BODY_OVERHEAD_BYTES = MEBIBYTE
 _STANDARD_BODY_PREFIXES = ("/auth/", "/admin/", "/qa/")
-_UPLOAD_PATHS = {"/corpus/upload", "/validity/import", "/reviews"}
+_UPLOAD_PATHS = {"/corpus/upload", "/validity/import", "/reviews", "/knowledge/sources"}
 _DRAWING_UPLOAD_PATH = re.compile(r"/drawing/projects/[^/]+/(?:files|layers)")
 _EVALUATE_PATH = re.compile(r"/index/[^/]+/evaluate")
 
