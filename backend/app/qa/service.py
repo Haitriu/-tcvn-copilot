@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.ingest.models import Chunk, SourceDocument
+from app.ingest.ocr import SCAN_NOTE
 from app.llm.base import FakeLLM, LLMUnavailable
 from app.llm.personal import provider_for
 from app.qa.answer import Answer, answer_question
@@ -43,8 +44,10 @@ def ask(db: Session, settings: Settings, question: str, at_date: date | None = N
         answer = answer_question(llm, question, passages, model=settings.llm_model_judge)
     except LLMUnavailable as exc:
         answer = Answer(f"{exc} Các điều khoản gần nhất với câu hỏi ở bên dưới.")
-    numbers = {d.id: d.doc_number for d in db.query(SourceDocument).filter(
-        SourceDocument.id.in_({c.source_document_id for c in chunks.values()}))}
+    documents = db.query(SourceDocument).filter(
+        SourceDocument.id.in_({c.source_document_id for c in chunks.values()})).all()
+    numbers = {d.id: d.doc_number for d in documents}
+    scanned = {d.id for d in documents if d.needs_ocr}
     # Văn bản đã bị sửa đổi hoặc chưa rõ hiệu lực vẫn được trích, nhưng người đọc phải thấy điều đó.
     checks = {i: resolve(db, n, at_date or date.today()) for i, n in numbers.items() if n}
     sources = []
@@ -52,7 +55,9 @@ def ask(db: Session, settings: Settings, question: str, at_date: date | None = N
         document = chunks[p.chunk_id].source_document_id
         check = checks.get(document)
         sources.append({"chunk_id": p.chunk_id, "label": p.label, "text": p.text, "doc_number": numbers.get(document),
-                        "note": check.message if check and check.severity != "ok" else None})
+                        "note": " ".join(filter(None, (
+                            check.message if check and check.severity != "ok" else None,
+                            f"{SCAN_NOTE} Trang {chunks[p.chunk_id].page_from}." if document in scanned else None))) or None})
     if no_model and sources and not answer.grounded:
         answer.answer = OFF_TOPIC if retriever.coverage(question, hits) < MIN_COVERAGE else NO_MODEL
     return answer, sources

@@ -1,0 +1,71 @@
+"""Đọc chữ trên trang quét bằng Tesseract. Không cài Tesseract thì bỏ qua, trang vẫn được đánh dấu cần OCR.
+
+Chữ nhận dạng có thể sai dấu, sai số và mất kẻ bảng, nên nơi hiển thị phải kèm `SCAN_NOTE`.
+"""
+
+import os
+import re
+import shutil
+import subprocess
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from functools import cache
+from pathlib import Path
+
+SCAN_NOTE = "Chữ đọc tự động từ bản quét, có thể sai dấu hoặc sai số. Hãy đối chiếu bản gốc trước khi dùng."
+DPI = 300
+PAGE_TIMEOUT = 120
+# Chữ I hoa trong số chương La Mã hay bị đọc thành T, l, | hoặc H.
+_CHAPTER = re.compile(r"^(Chương|CHƯƠNG)\s+([IVXTHLl|1ÏỊÍ]{1,6})$")
+_ROMAN = str.maketrans({"T": "I", "l": "I", "|": "I", "1": "I", "L": "I", "Ï": "I", "Ị": "I", "Í": "I", "H": "II"})
+type PageReader = Callable[[Path, list[int]], dict[int, list[str]]]
+
+
+@cache
+def available() -> bool:
+    if shutil.which("tesseract") is None:
+        return False
+    found = subprocess.run(["tesseract", "--list-langs"], capture_output=True, text=True, timeout=30, check=False)
+    return "vie" in found.stdout.split()
+
+
+def _images(path: Path, pages: Iterable[int]) -> Iterator[bytes]:
+    import pymupdf
+
+    with pymupdf.open(path) as pdf:
+        for number in pages:
+            page = pdf[number - 1]
+            # Giới hạn điểm ảnh để trang khổ lớn không chiếm hết bộ nhớ.
+            dpi = min(DPI, int(72 * 6000 / max(page.rect.width, page.rect.height)))
+            yield page.get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY).tobytes("png")
+
+
+def _read(image: bytes) -> list[str]:
+    done = subprocess.run(
+        ["tesseract", "stdin", "stdout", "-l", "vie", "--psm", "4"], input=image, capture_output=True,
+        timeout=PAGE_TIMEOUT, check=True, env={**os.environ, "OMP_THREAD_LIMIT": "1"},
+    )
+    return keep(done.stdout.decode("utf-8").splitlines())
+
+
+def keep(lines: list[str]) -> list[str]:
+    """Bỏ dòng rác từ con dấu, chữ ký: không có số và ít hơn hai chữ cái liền nhau, hoặc phần lớn là ký hiệu."""
+    kept = []
+    for line in lines:
+        solid = [c for c in line if not c.isspace()]
+        good = sum(c.isalnum() for c in solid)
+        if solid and 2 * good >= len(solid) and (any(c.isdigit() for c in solid) or good >= 2):
+            chapter = _CHAPTER.match(line.strip())
+            kept.append(f"{chapter[1]} {chapter[2].translate(_ROMAN)}" if chapter else line)
+    return kept
+
+
+def read_pages(path: Path, pages: list[int]) -> dict[int, list[str]]:
+    """Trả chữ theo từng trang. Chạy song song theo số lõi, mỗi lúc chỉ giữ ít ảnh trong bộ nhớ."""
+    workers = max(1, os.cpu_count() or 1)
+    result: dict[int, list[str]] = {}
+    with ThreadPoolExecutor(workers) as pool:
+        for i in range(0, len(pages), 4 * workers):
+            batch = pages[i:i + 4 * workers]
+            result.update(zip(batch, pool.map(_read, _images(path, batch)), strict=True))
+    return result

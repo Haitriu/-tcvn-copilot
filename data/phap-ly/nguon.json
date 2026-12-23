@@ -22,5 +22,14 @@
     "url": "https://datafiles.chinhphu.vn/cpp/files/vbpq/2024/12/57-bgtvt.pdf",
     "sha256": "f4de2854a6a9d3470b799928004809fd5aee9b83b6c73c9155a76e076f5cc608",
     "license": "Văn bản nhà nước công bố; Luật Sở hữu trí tuệ, Điều 15 khoản 2"
+  },
+  {
+    "doc_number": "135/2025/QH15",
+    "doc_type": "LUAT",
+    "title": "Luật Xây dựng (bản gốc, bản quét)",
+    "url": "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/01/luat135-2025.pdf",
+    "sha256": "3f4615874b8922eb05a3e955d05084ae0d9bedb399c7f59e76c15eea112f5885",
+    "license": "Văn bản nhà nước công bố; Luật Sở hữu trí tuệ, Điều 15 khoản 2",
+    "scan": true
   }
 ]

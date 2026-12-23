@@ -20,6 +20,7 @@ from app.core.db import SessionLocal, engine, init_db
 from app.documents.models import Dataset, DatasetFile, DatasetVersion, StoredFile
 from app.documents.service import CORPUS, audit, draft_version, save_upload
 from app.eval.runner import load_golden, run_eval
+from app.ingest import ocr
 from app.ingest.models import SourceDocument
 from app.ingest.service import ingest_file
 from app.retrieval.embed import get_embedder
@@ -62,7 +63,9 @@ def load(db: Session, client: httpx.Client, user: User, folder: Path = DATA) -> 
             report = load_csv(db, stream)
         if report.error_count:
             raise ValueError(f"{name}: {report.errors}")
-    missing = [i for i in json.loads((folder / "nguon.json").read_text(encoding="utf-8")) if not _loaded(db, i["sha256"])]
+    # Bản quét không có Tesseract thì chưa nạp, để lần chạy sau khi cài vẫn nạp được.
+    missing = [i for i in json.loads((folder / "nguon.json").read_text(encoding="utf-8"))
+               if not _loaded(db, i["sha256"]) and (not i.get("scan") or ocr.available())]
     # Tải hết trước khi tách chữ: máy chủ trả lỗi 400 khi kết nối bị bỏ không vài giây rồi dùng lại.
     files = [download(client, item["url"], item["sha256"]) for item in missing]
     added = []
@@ -87,7 +90,9 @@ def main() -> int:
         if user is None:
             print("Chưa có tài khoản quản trị. Hãy mở hệ thống một lần bằng bat-drawing.sh rồi chạy lại.")
             return 1
-        print("Đang tải văn bản từ datafiles.chinhphu.vn…")
+        print("Đang tải văn bản từ datafiles.chinhphu.vn. Bản quét cần vài phút để đọc chữ…")
+        if not ocr.available():
+            print("Máy chưa có Tesseract tiếng Việt nên bỏ qua các bản quét. Cài gói tesseract-ocr-vie rồi chạy lại để có đủ.")
         try:
             with httpx.Client(timeout=60) as client:
                 added = load(db, client, user)
@@ -101,7 +106,9 @@ def main() -> int:
             return 0
         embedder = get_embedder(get_settings().embedder)
         version = build_index(db, embedder)
-        cases = load_golden((DATA / "cau-hoi.jsonl").read_text(encoding="utf-8"))
+        numbers = set(db.scalars(select(SourceDocument.doc_number)))
+        cases = [c for c in load_golden((DATA / "cau-hoi.jsonl").read_text(encoding="utf-8"))
+                 if {doc for doc, _ in c.expected} <= numbers]
         metrics = run_eval(db, version, embedder, cases).metrics
         db.commit()
         print(f"Đã lập chỉ mục {version.n_chunks} đoạn. Thử {len(cases)} câu hỏi mẫu: "

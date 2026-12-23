@@ -42,7 +42,7 @@ quy tắc hay ngưỡng. Bàn giao S1-10 để xử lý các bước pháp lý v
 
 ## Nạp vào kho (S1-10, 23/12/2026)
 
-`bash nap-phap-ly.sh` (bản chạy thử) hoặc `python -m app.ingest.official` tải ba tệp có lớp chữ, kiểm SHA-256, tách đoạn, lập chỉ mục và đo truy xuất. Chỉ mục chỉ hoạt động khi quản trị viên đồng ý. Danh sách nguồn, bảng hiệu lực và bộ câu hỏi nằm ở `data/phap-ly`.
+`bash nap-phap-ly.sh` (bản chạy thử) hoặc `python -m app.ingest.official` tải ba tệp có lớp chữ và một bản quét, kiểm SHA-256, tách đoạn, lập chỉ mục và đo truy xuất. Chỉ mục chỉ hoạt động khi quản trị viên đồng ý. Danh sách nguồn, bảng hiệu lực và bộ câu hỏi nằm ở `data/phap-ly`.
 
 | | Kết quả ngày 23/12 |
 |---|---|
@@ -53,6 +53,8 @@ quy tắc hay ngưỡng. Bàn giao S1-10 để xử lý các bước pháp lý v
 | Bộ nhúng | `fake-hash-256`, so theo từ. Chưa thử bge-m3 |
 
 - Câu hỏi được soạn trước khi đo và không sửa theo kết quả. Người soạn cũng là người viết bộ tách, nên cần người khác duyệt lại.
-- Ba bản quét chưa nạp: 135/2025/QH15, 146/2026/VBHN-LQ-VPQH và 15/2023/TT-BXD. Trong bảng hiệu lực, ngày của các bản này được đọc trên ảnh trang.
+- **Bản quét (thêm sau):** 135/2025/QH15 được đọc bằng Tesseract, đủ 95 điều theo đúng thứ tự và 8 chương. Kho có 1.253 đoạn. Trên 28 câu (thêm 8 câu về Luật Xây dựng, soạn trước khi đo): `hit@5` 0,57, MRR 0,49; riêng 20 câu cũ giảm từ 13 xuống 12 câu vì kho lớn hơn.
+- Chưa nạp 15/2023/TT-BXD (QCVN 07:2023/BXD): 10 phần đánh số riêng và nhiều bảng mất kẻ khi quét, mục bị gán nhầm vào Điều 3 của thông tư. Chưa nạp 146/2026/VBHN-LQ-VPQH vì gồm sửa đổi có hiệu lực từ 01/3/2027.
+- Chỉ đọc bản quét của kho pháp luật. Hồ sơ rà soát dạng quét vẫn báo cần OCR, vì số liệu nhận dạng có thể sai. Trong bảng hiệu lực, ngày của các bản này được đọc trên ảnh trang.
 - Trang 66 của 49/VBHN-VPQH (Điều 86, chuyển tiếp) có lớp chữ hỏng nên bị bỏ. Điều 86 vẫn tra được ở bản gốc 35/2024/QH15.
 - Bảng hiệu lực chỉ ghi điều nêu trong chính các văn bản này. Chưa rà văn bản sửa đổi ban hành sau đó.
