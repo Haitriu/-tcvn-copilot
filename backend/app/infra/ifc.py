@@ -591,12 +591,31 @@ class _Builder:
         shift = self._shift(roads[bridge.alignment_id])
 
         def element(piece: BridgePiece, part_place: Ref, entity: str, name: str, object_type: str | None,
-                    predefined: str) -> Ref:
+                    predefined: str, *extra: object) -> Ref:
             shape = self.shape([self.face_set(piece.mesh, shift)])
             return w.add(
-                entity, self.gid(f"{base}/{piece.kind}/{piece.index}"), None, name, None, object_type,
-                self.placement(part_place), shape, None, Enum(predefined),
+                entity, self.gid(key(piece)), None, name, None, object_type,
+                self.placement(part_place), shape, None, Enum(predefined), *extra,
             )
+
+        def key(piece: BridgePiece) -> str:
+            tail = "" if piece.part in ("", "stem") else f"/{piece.part}"
+            return f"{base}/{piece.owner + '/' if piece.owner else ''}{piece.kind}/{piece.index}{tail}"
+
+        def under(kind: str, index: int, part_place: Ref) -> list[Ref]:
+            """Xà mũ, bệ và cọc của một trụ hoặc mố."""
+            name = f"{'trụ' if kind == 'pier' else 'mố'} {index + 1}"
+            found = []
+            for p in built.pieces:
+                if p.index != index:
+                    continue
+                if (p.kind, p.part) == (kind, "cap"):
+                    found.append(element(p, part_place, "IFCBEAM", f"Xà mũ {name}", None, "PIERCAP"))
+                elif (p.kind, p.owner) == ("footing", kind):
+                    found.append(element(p, part_place, "IFCFOOTING", f"Bệ {name}", None, "NOTDEFINED"))
+                elif (p.kind, p.owner) == ("pile", kind):
+                    found.append(element(p, part_place, "IFCPILE", f"Nhóm cọc {name}", None, "NOTDEFINED", None))
+            return found
 
         def part(key: str, name: str, predefined: str) -> tuple[Ref, Ref]:
             part_place = self.placement(place)
@@ -616,7 +635,8 @@ class _Builder:
             starts = list(itertools.accumulate((s.length for s in bridge.spans), initial=bridge.sta_from))
             for piece in decks:
                 span = bridge.spans[piece.index]
-                slab = element(piece, deck_place, "IFCSLAB", f"Bản mặt cầu nhịp {piece.index + 1}", None, "NOTDEFINED")
+                entity, name = ("IFCBEAM", "Dầm và bản mặt cầu nhịp") if span.shape else ("IFCSLAB", "Bản mặt cầu nhịp")
+                slab = element(piece, deck_place, entity, f"{name} {piece.index + 1}", None, "NOTDEFINED")
                 slabs.append(slab)
                 self.pset(f"{base}/deck/{piece.index}", [slab], _PSET, [
                     ("Lý trình đầu", Typed("IFCLENGTHMEASURE", starts[piece.index])),
@@ -625,10 +645,12 @@ class _Builder:
                     ("Loại dầm", Typed("IFCLABEL", span.girder_type)),
                     ("Chiều dày bản", Typed("IFCLENGTHMEASURE", span.deck_depth) if span.deck_depth else None),
                 ])
-            self.rel("IFCRELCONTAINEDINSPATIALSTRUCTURE", f"{base}/part/superstructure/contains", deck_part, slabs)
+            self.rel("IFCRELCONTAINEDINSPATIALSTRUCTURE", f"{base}/part/superstructure/contains", deck_part,
+                     slabs + [element(p, deck_place, "IFCRAILING", f"Lan can {('trái', 'phải')[p.index]}", None, "GUARDRAIL")
+                              for p in built.pieces if p.kind == "barrier"])
 
         for piece in built.pieces:
-            if piece.kind == "pier":
+            if piece.kind == "pier" and piece.part == "stem":
                 pier = bridge.piers[piece.index]
                 part_ref, part_place = part(f"pier/{piece.index}", f"Trụ {piece.index + 1}", "PIER")
                 item = element(piece, part_place, "IFCCOLUMN", f"Thân trụ {piece.index + 1}", None, "PIERSTEM")
@@ -665,7 +687,7 @@ class _Builder:
                 continue
             parts.append(part_ref)
             self.rel("IFCRELCONTAINEDINSPATIALSTRUCTURE", f"{base}/part/{piece.kind}/{piece.index}/contains",
-                     part_ref, [item])
+                     part_ref, [item, *under(piece.kind, piece.index, part_place)])
         self.rel("IFCRELAGGREGATES", f"{base}/parts", ref, parts)
         self.rel("IFCRELCONTAINEDINSPATIALSTRUCTURE", f"{base}/contains", ref, loose)
         return ref

@@ -17,7 +17,19 @@ from app.drawing.geo import HeightSource, to_wgs84
 from app.drawing.geometry import elev_at, point_at
 from app.drawing.models import RoadModel
 from app.infra.bridge import BridgeBuild, BridgeBuildError, _half, _section_at, build_bridge
-from app.infra.models import Abutment, Approach, Bridge, InfraModel, Pier, Span, infra_from_road
+from app.infra.models import (
+    Abutment,
+    Approach,
+    Barrier,
+    Bridge,
+    Foundation,
+    GirderShape,
+    InfraModel,
+    Pier,
+    PierCap,
+    Span,
+    infra_from_road,
+)
 
 ALIGNMENT = "A1"
 #: Mặt đường và mặt cầu trùng nhau. Nâng mặt đường để trình xem không nhấp nháy, chỉ dùng khi hiển thị.
@@ -30,17 +42,23 @@ class _Form(BaseModel):
 
 
 class SpanForm(_Form):
-    """Cả ba trường đều bắt buộc; thiếu thì lỗi 422 liệt kê rõ."""
+    """Ba trường đầu bắt buộc; thiếu thì lỗi 422 liệt kê rõ. Không có `shape` thì nhịp là khối đặc."""
 
     length: FiniteFloat | None = Field(None, description="Chiều dài nhịp (m).")
     girder_type: str = Field("", max_length=100, description="Loại dầm.")
     deck_depth: FiniteFloat | None = Field(None, description="Chiều cao kết cấu nhịp, mặt cầu tới đáy dầm (m).")
+    shape: GirderShape | None = None
 
 
 class PierForm(_Form):
     type: str = Field("", max_length=100)
     along: FiniteFloat | None = Field(None, description="Kích thước chân trụ dọc tuyến (m).")
-    across: FiniteFloat | None = Field(None, description="Kích thước chân trụ ngang tuyến (m).")
+    across: FiniteFloat | None = Field(None, description="Kích thước một cột ngang tuyến, là đường kính nếu trụ tròn (m).")
+    columns: int = Field(1, ge=1, le=12)
+    spacing: FiniteFloat | None = Field(None, description="Khoảng cách tim các cột (m).")
+    round: bool = False
+    cap: PierCap | None = None
+    foundation: Foundation | None = None
 
 
 class EndForm(_Form):
@@ -50,14 +68,19 @@ class EndForm(_Form):
     length: FiniteFloat | None = Field(None, description="Chiều dài dọc tuyến (m).")
 
 
+class AbutmentForm(EndForm):
+    foundation: Foundation | None = None
+
+
 class BridgeForm(_Form):
     id: str = Field("", max_length=60)
     sta_from: FiniteFloat | None = Field(None, description="Lý trình đầu cầu (m).")
     spans: list[SpanForm] = Field(default=[], max_length=200)
     pier: PierForm | None = Field(None, description="Dùng chung cho mọi vị trí giữa hai nhịp.")
-    abutment: EndForm | None = Field(None, description="Dùng chung cho hai đầu cầu.")
+    abutment: AbutmentForm | None = Field(None, description="Dùng chung cho hai đầu cầu.")
     approach_start: EndForm | None = None
     approach_end: EndForm | None = None
+    barrier: Barrier | None = Field(None, description="Lan can hai mép cầu và cầu dẫn.")
     ground_m: FiniteFloat | None = Field(None, description="Cao độ nền phẳng giả định (m).")
 
 
@@ -97,6 +120,8 @@ def _problems(form: BridgeForm) -> list[str]:
         text(form.pier.type, "loại trụ")
         positive(form.pier.along, "kích thước trụ dọc tuyến")
         positive(form.pier.across, "kích thước trụ ngang tuyến")
+        if form.pier.columns > 1:
+            positive(form.pier.spacing, "khoảng cách cột trụ")
     for end, name in (
         (form.abutment, "mố"), (form.approach_start, "cầu dẫn đầu"), (form.approach_end, "cầu dẫn cuối"),
     ):
@@ -127,15 +152,20 @@ def _bridge(form: BridgeForm) -> Bridge:
         sta_from=start,
         sta_to=end,
         spans=[
-            Span(length=s.length, girder_type=s.girder_type.strip(), deck_depth=s.deck_depth) for s in form.spans
+            Span(length=s.length, girder_type=s.girder_type.strip(), deck_depth=s.deck_depth, shape=s.shape)
+            for s in form.spans
         ],
         piers=[
-            Pier(sta=s, type=pier.type.strip(), footprint=(pier.along, pier.across)) for s in joints[1:-1]
+            Pier(sta=s, type=pier.type.strip(), footprint=(pier.along, pier.across), columns=pier.columns,
+                 spacing=pier.spacing, round=pier.round, cap=pier.cap, foundation=pier.foundation)
+            for s in joints[1:-1]
         ] if pier else [],
         abutments=[
-            Abutment(sta=s, type=abutment.type.strip(), length=abutment.length) for s in (start, end)
+            Abutment(sta=s, type=abutment.type.strip(), length=abutment.length, foundation=abutment.foundation)
+            for s in (start, end)
         ] if abutment else [],
         approaches=approaches,
+        barrier=form.barrier,
     )
 
 

@@ -41,16 +41,89 @@ class CrossSectionEntry(BaseModel):
     section: TypicalSection
 
 
+class BoxShape(BaseModel):
+    """Dầm hộp. Mọi kích thước tính bằng mét, chiều cao lấy từ `deck_depth`."""
+
+    kind: Literal["box"] = "box"
+    top_width: PositiveFinite  # giữa hai mặt ngoài sườn, tại đáy bản trên
+    bottom_width: PositiveFinite
+    top_slab: PositiveFinite
+    edge_slab: PositiveFinite  # bề dày mép cánh hẫng
+    bottom_slab: PositiveFinite
+    web: PositiveFinite  # đo theo phương ngang
+    cells: int = Field(default=1, ge=1, le=8)
+
+
+class BeamShape(BaseModel):
+    """Các dầm chữ I song song liên kết với bản mặt cầu."""
+
+    kind: Literal["beams"] = "beams"
+    count: int = Field(ge=1, le=40)
+    spacing: PositiveFinite
+    slab: PositiveFinite
+    top_flange: PositiveFinite
+    top_thick: PositiveFinite
+    web: PositiveFinite
+    bottom_flange: PositiveFinite
+    bottom_thick: PositiveFinite
+
+
+type GirderShape = Annotated[BoxShape | BeamShape, Field(discriminator="kind")]
+
+
 class Span(BaseModel):
     length: PositiveFinite
     girder_type: str
     deck_depth: PositiveFinite | None = None
+    shape: GirderShape | None = None  # thiếu thì coi là khối đặc
+
+
+class PierCap(BaseModel):
+    along: PositiveFinite
+    across: PositiveFinite
+    depth: PositiveFinite
+
+
+class Piles(BaseModel):
+    rows: int = Field(ge=1, le=20)  # dọc tuyến
+    columns: int = Field(ge=1, le=20)  # ngang tuyến
+    spacing: PositiveFinite
+    diameter: PositiveFinite
+    length: PositiveFinite
+
+
+class Foundation(BaseModel):
+    along: PositiveFinite
+    across: PositiveFinite
+    depth: PositiveFinite
+    cover: Annotated[float, Field(ge=0, allow_inf_nan=False)]  # từ mặt đất tới đỉnh bệ
+    piles: Piles | None = None
+
+
+class Rail(BaseModel):
+    """Lan can thép trên gờ bê tông."""
+
+    height: PositiveFinite  # tâm ống trên cùng, tính từ đỉnh gờ
+    diameter: PositiveFinite
+    post_spacing: PositiveFinite
+
+
+class Barrier(BaseModel):
+    height: PositiveFinite
+    width: PositiveFinite
+    rail: Rail | None = None
 
 
 class Pier(BaseModel):
     sta: FiniteFloat
     type: str
+    # Kích thước một cột. Trụ tròn lấy đường kính bằng số thứ hai.
     footprint: tuple[PositiveFinite, PositiveFinite] | None = None
+    columns: int = Field(default=1, ge=1, le=12)
+    spacing: PositiveFinite | None = None
+    round: bool = False
+    cap: PierCap | None = None
+    foundation: Foundation | None = None
 
 
 class Abutment(BaseModel):
@@ -58,6 +131,7 @@ class Abutment(BaseModel):
     type: str
     # Chiều dài dọc tuyến, tâm đặt tại `sta`. Thiếu thì bộ dựng cầu bỏ qua mố và báo cảnh báo.
     length: PositiveFinite | None = None
+    foundation: Foundation | None = None
 
 
 class Approach(BaseModel):
@@ -76,6 +150,7 @@ class Bridge(BaseModel):
     piers: list[Pier] = []
     abutments: list[Abutment] = []
     approaches: list[Approach] = []
+    barrier: Barrier | None = None  # hai mép cầu và cầu dẫn
 
     @model_validator(mode="after")
     def _within_range(self) -> Self:

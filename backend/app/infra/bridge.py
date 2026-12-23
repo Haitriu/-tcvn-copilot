@@ -9,6 +9,8 @@ thiếu kích thước của một bộ phận phụ thì bỏ bộ phận đó 
 
 Giản lược đã biết (ghi trong báo cáo):
 - Trụ và mố có đỉnh tại đáy dầm ở tim tuyến, bỏ qua độ chênh do dốc ngang.
+- Dầm có khai báo `shape` thì dựng đúng dầm hộp hoặc dầm chữ I; không có thì là khối đặc theo chiều dày bản.
+  Chưa có dầm ngang, gối cầu, khe co giãn, cốt thép và cáp.
 - Mố đặt tâm tại lý trình khai báo. Đoạn cầu dẫn là khối đắp có hai mặt bên thẳng đứng thay cho tường chắn.
 """
 
@@ -24,7 +26,8 @@ from app.drawing.corridor import _GROUPS, XYZ, _crossfall, corridor_origin
 from app.drawing.geo import to_wgs84
 from app.drawing.geometry import elev_at, point_at, tangent_at
 from app.drawing.models import RoadModel, TypicalSection
-from app.infra.models import Bridge, InfraModel
+from app.infra.models import Bridge, GirderShape, InfraModel, Pier
+from app.infra.shape import Ring, ShapeError, Solid, foundation_solids, girder_rings, pier_solids, sweep
 
 type Ground = float | Callable[[float, float], float | None] | None
 type Point = tuple[float, float, float]
@@ -33,6 +36,9 @@ _COLORS = {
     "pier": (140, 140, 138, 255),
     "abutment": (120, 120, 118, 255),
     "approach": (174, 122, 81, 255),
+    "barrier": (205, 208, 205, 255),
+    "footing": (112, 112, 110, 255),
+    "pile": (98, 98, 97, 255),
 }
 _TOLERANCE = 0.01
 
@@ -55,11 +61,16 @@ class BridgeBuild:
 
 @dataclass
 class BridgePiece:
-    """Một bộ phận đã dựng. `index` là vị trí trong `spans`, `piers`, `abutments` hoặc `approaches`."""
+    """Một bộ phận đã dựng. `index` là vị trí trong `spans`, `piers`, `abutments` hoặc `approaches`.
+
+    Với `barrier`, 0 là bên trái và 1 là bên phải. Với `footing` và `pile`, `owner` cho biết thuộc trụ hay mố nào.
+    """
 
     kind: str
     index: int
     mesh: trimesh.Trimesh  # số thực 64 bit, đã trừ gốc đầu tuyến như trong GLB
+    part: str = ""  # `stem` hoặc `cap` với trụ
+    owner: str = ""  # `pier` hoặc `abutment`
 
 
 @dataclass
@@ -163,6 +174,65 @@ def deck_ring(road: RoadModel, sta: float, depth: float) -> list[Point]:
     return [tuple(tl), tuple(tr), tuple(tr - down), tuple(tl - down)]
 
 
+def deck_points(road: RoadModel, sta: float, depth: float, shape: GirderShape | None) -> tuple[Ring, list[Ring], list[np.ndarray]]:
+    """Mặt cắt dầm (đường bao, lỗ rỗng) và tọa độ 3D từng đỉnh. Mặt trên nối thẳng hai mép như `deck_ring`."""
+    center, _, side = _frame(road, sta)
+    section = _section_at(road, sta)
+    (lw, ld), (rw, rd) = _half(road, section, sta, "left"), _half(road, section, sta, "right")
+    outer, holes = girder_rings(shape, lw, rw, depth)
+
+    def at(u: float, v: float) -> np.ndarray:
+        return center + side * u + (0, 0, ld + (rd - ld) * (u + lw) / (lw + rw) - v)
+
+    return outer, holes, [at(u, v) for ring in (outer, *holes) for u, v in ring]
+
+
+def barrier_ring(road: RoadModel, sta: float, side: str, width: float, height: float) -> list[Point]:
+    """Bốn góc gờ lan can đặt trên mép mặt đường: đỉnh ngoài, đỉnh trong, chân trong, chân ngoài."""
+    tl, tr, _, _ = (np.array(p) for p in deck_ring(road, sta, 0))
+    span = float(np.hypot(*(tr - tl)[:2]))
+    if 2 * width >= span:
+        raise BridgeBuildError(f"Hai gờ lan can rộng {width:g} m không nằm vừa mặt cầu {span:g} m.")
+    outer, inner = (tl, tl + (tr - tl) * width / span) if side == "left" else (tr, tr + (tl - tr) * width / span)
+    up = np.array((0, 0, height))
+    return [tuple(outer + up), tuple(inner + up), tuple(inner), tuple(outer)]
+
+
+def solid_corners(road: RoadModel, sta: float, solid: Solid) -> list[tuple[float, float]]:
+    center, forward, side = _frame(road, sta)
+    return [(center[0] + forward[0] * a + side[0] * w, center[1] + forward[1] * a + side[1] * w) for a, w in solid.outline]
+
+
+def support_solids(road: RoadModel, ground: Ground, bridge: Bridge, kind: str, index: int) -> list[Solid]:
+    """Các khối của một trụ hoặc phần móng của một mố, cao độ tuyệt đối."""
+    support = bridge.piers[index] if kind == "pier" else bridge.abutments[index]
+    center = _frame(road, support.sta)[0]
+    base, soffit = _ground_at(ground, road, center[0], center[1]), center[2] - depth_at(bridge, support.sta)
+    if base >= soffit:
+        raise BridgeBuildError(f"Đất nền cao hơn đáy dầm tại lý trình {support.sta:g}.")
+    try:
+        if isinstance(support, Pier):
+            return pier_solids(support, base, soffit)
+        return foundation_solids(support.foundation, base) if support.foundation else []
+    except ShapeError as exc:
+        name = "Trụ" if kind == "pier" else "Mố"
+        raise BridgeBuildError(f"{name} {index + 1}: {exc}") from exc
+
+
+def _solid_mesh(road: RoadModel, sta: float, solid: Solid) -> trimesh.Trimesh:
+    corners = solid_corners(road, sta, solid)
+    n = len(corners)
+    vertices = np.asarray([(x, y, z) for z in (solid.base, solid.top) for x, y in corners])
+    faces = [(0, i + 1, i) for i in range(1, n - 1)] + [(n, n + i, n + i + 1) for i in range(1, n - 1)]
+    for i in range(n):
+        j = (i + 1) % n
+        faces += [(i, j, n + j), (i, n + j, n + i)]
+    mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
+    if mesh.volume < 0:
+        mesh.invert()
+    return mesh
+
+
 def approach_ring(road: RoadModel, ground: Ground, sta: float) -> list[Point]:
     """Bốn góc khối đắp cầu dẫn tại một lý trình, cùng thứ tự với `deck_ring`."""
     center = _frame(road, sta)[0]
@@ -240,9 +310,15 @@ def bridge_meshes(infra: InfraModel, bridge_id: str, *, ground: Ground = None, s
     start = bridge.sta_from
     for i, span in enumerate(bridge.spans):
         end = start + span.length
-        rings = [deck_ring(road, s, span.deck_depth) for s in _stations(road, start, end, step)]
-        pieces.append(BridgePiece("deck", i, _prism(rings)))
+        try:
+            cuts = [deck_points(road, s, span.deck_depth, span.shape) for s in _stations(road, start, end, step)]
+        except ShapeError as exc:
+            raise BridgeBuildError(f"Nhịp {i + 1}: {exc}") from exc
+        pieces.append(BridgePiece("deck", i, sweep([c[:2] for c in cuts], [c[2] for c in cuts])))
         start = end
+
+    if bridge.barrier:
+        pieces += _barriers(road, bridge, step)
 
     solid_parts = (bridge.piers, bridge.abutments, bridge.approaches)
     if ground is None and any(solid_parts):
@@ -252,10 +328,7 @@ def bridge_meshes(infra: InfraModel, bridge_id: str, *, ground: Ground = None, s
             if pier.footprint is None:
                 warnings.append(f"Trụ tại lý trình {pier.sta:g} thiếu footprint, bỏ qua.")
                 continue
-            half = pier.footprint[1] / 2
-            pieces.append(
-                BridgePiece("pier", i, _column(road, ground, pier.sta, pier.footprint[0], depth_at(bridge, pier.sta), half, half))
-            )
+            pieces += _support(road, ground, bridge, "pier", i)
         for i, abutment in enumerate(bridge.abutments):
             if abutment.length is None:
                 warnings.append(f"Mố tại lý trình {abutment.sta:g} thiếu length, bỏ qua.")
@@ -265,6 +338,7 @@ def bridge_meshes(infra: InfraModel, bridge_id: str, *, ground: Ground = None, s
             right = _half(road, section, abutment.sta, "right")[0]
             mesh = _column(road, ground, abutment.sta, abutment.length, depth_at(bridge, abutment.sta), left, right)
             pieces.append(BridgePiece("abutment", i, mesh))
+            pieces += _support(road, ground, bridge, "abutment", i)
         for i, approach in enumerate(bridge.approaches):
             pieces.append(BridgePiece("approach", i, _approach(road, ground, approach.sta_from, approach.sta_to, step)))
 
@@ -273,6 +347,55 @@ def bridge_meshes(infra: InfraModel, bridge_id: str, *, ground: Ground = None, s
     for piece in pieces:
         piece.mesh.vertices = piece.mesh.vertices - offset
     return BridgeMeshes(pieces=pieces, origin=origin, warnings=warnings)
+
+
+def _support(road: RoadModel, ground: Ground, bridge: Bridge, kind: str, index: int) -> list[BridgePiece]:
+    """Gộp các khối cùng loại (nhiều cột, nhiều cọc) của một trụ hoặc mố thành một bộ phận."""
+    sta = (bridge.piers if kind == "pier" else bridge.abutments)[index].sta
+    groups: dict[str, list[trimesh.Trimesh]] = {}
+    for solid in support_solids(road, ground, bridge, kind, index):
+        groups.setdefault(solid.part, []).append(_solid_mesh(road, sta, solid))
+    return [
+        BridgePiece(part if part in ("footing", "pile") else kind, index, trimesh.util.concatenate(meshes),
+                    part="" if part in ("footing", "pile") else part, owner=kind if part in ("footing", "pile") else "")
+        for part, meshes in groups.items()
+    ]
+
+
+def barrier_range(bridge: Bridge) -> tuple[float, float]:
+    return (min([bridge.sta_from, *(a.sta_from for a in bridge.approaches)]),
+            max([bridge.sta_to, *(a.sta_to for a in bridge.approaches)]))
+
+
+def _barriers(road: RoadModel, bridge: Bridge, step: float) -> list[BridgePiece]:
+    shape, (start, end) = bridge.barrier, barrier_range(bridge)
+    result = []
+    for index, side in enumerate(("left", "right")):
+        meshes = [_prism([barrier_ring(road, s, side, shape.width, shape.height) for s in _stations(road, start, end, step)])]
+        if rail := shape.rail:
+            if rail.diameter >= min(shape.width, rail.height):
+                raise BridgeBuildError("Ống lan can thép phải nhỏ hơn bề rộng gờ và chiều cao tay vịn.")
+            half = rail.diameter / 2
+
+            def middle(sta: float, up: float, side: str = side) -> np.ndarray:
+                a, b, _, _ = barrier_ring(road, sta, side, shape.width, shape.height)
+                return (np.array(a) + np.array(b)) / 2 + (0, 0, up)
+
+            tube = []
+            for sta in _stations(road, start, end, step):
+                c, across = middle(sta, rail.height), _frame(road, sta)[2] * half
+                up = np.array((0, 0, half))
+                tube.append([tuple(c - across + up), tuple(c + across + up), tuple(c + across - up), tuple(c - across - up)])
+            meshes.append(_prism(tube))
+            count = max(1, int((end - start - rail.diameter) // rail.post_spacing))
+            for k in range(count + 1):
+                sta = start + half + (end - start - rail.diameter) * k / count
+                _, forward, across = _frame(road, sta)
+                low, high = middle(sta, 0), middle(sta, rail.height - half)
+                corners = [forward * a * half + across * b * half for a, b in ((-1, -1), (-1, 1), (1, 1), (1, -1))]
+                meshes.append(_extrude([tuple(high + c) for c in corners], [tuple(low + c) for c in corners]))
+        result.append(BridgePiece("barrier", index, trimesh.util.concatenate(meshes)))
+    return result
 
 
 def build_bridge(infra: InfraModel, bridge_id: str, *, ground: Ground = None, step: float = 5.0) -> BridgeBuild:
@@ -287,5 +410,5 @@ def build_bridge(infra: InfraModel, bridge_id: str, *, ground: Ground = None, st
         mesh = trimesh.util.concatenate(items)
         mesh.visual.vertex_colors = color
         scene.add_geometry(mesh, geom_name=name, node_name=name)
-        parts[name] = len(items)
+        parts[name] = len({(p.owner, p.index) for p in built.pieces if p.kind == name})
     return BridgeBuild(glb=scene.export(file_type="glb"), origin=built.origin, parts=parts, warnings=built.warnings)
