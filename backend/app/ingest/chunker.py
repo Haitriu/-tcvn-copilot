@@ -1,6 +1,7 @@
 """Nhận diện cấu trúc văn bản (Chương/Mục/Điều/Khoản/Điểm hoặc mục số TCVN) và chia thành chunk trích dẫn được."""
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 from app.ingest.extract import Line, RawDocument, Table
@@ -10,6 +11,11 @@ CHUONG = re.compile(r"^(?:Chương|CHƯƠNG)\s+([IVXLC]+|\d+)\b[.:]?\s*(.*)$")
 MUC = re.compile(r"^(?:Mục|MỤC)\s+(\d+|[IVXLC]+)\b[.:]?\s*(.*)$")
 DIEU = re.compile(r"^Điều\s+(\d+[a-zđ]?)\s*[.:]\s*(.*)$")
 LETTERHEAD = re.compile(r"^(?:CỘNG H[OÒ][AÀ] XÃ HỘI|CÔNG BÁO|ĐỘC LẬP|VĂN PHÒNG|BỘ |CHÍNH PHỦ|QUỐC HỘI|NƠI NHẬN)", re.IGNORECASE)
+BASIS = re.compile(r"^Căn cứ\b", re.IGNORECASE)
+# "Số: 32/2026/TT-BXD", "Luật số: 35/2024/QH15". Dòng gãy "số 207/2026/NĐ-CP ngày ..." viết thường và không có dấu hai chấm.
+OWN_NUMBER = re.compile(r"^(?:(?:Luật|LUẬT|Nghị quyết|NGHỊ QUYẾT)\s+)?(?:Số|SỐ|số(?=\s*:))\s*:?\s*")
+KINDS = {"NGHỊ ĐỊNH": "NGHI_DINH", "THÔNG TƯ": "THONG_TU", "QUYẾT ĐỊNH": "QUYET_DINH", "LUẬT": "LUAT"}
+KIND = re.compile(rf"^({'|'.join(KINDS)})\b")
 ATTACHED = re.compile(r"^(?:QUY CHUẨN KỸ THUẬT QUỐC GIA|TIÊU CHUẨN QUỐC GIA)\b")
 CONTENTS = re.compile(r"\.{5,}\s*\d+$")  # dòng mục lục có dấu chấm dẫn
 NOTE = re.compile(r"^([1-9]\d{0,2})\s+\S")
@@ -86,19 +92,44 @@ def _notes(lines: list[Line]) -> list[Line]:
     return out
 
 
+def _head(raw: RawDocument) -> list[str]:
+    """Các dòng đầu văn bản. Khung quốc hiệu của tệp PDF thường bị nhận là bảng nên phải đọc cả ô bảng."""
+    out: list[str] = []
+    for e in raw.elements[:25]:
+        if isinstance(e, Line):
+            out.append(e.text)
+        elif e.page == 1:
+            out += [part for row in e.rows for cell in row for part in (cell or "").split("\n")]
+    lines = [unicodedata.normalize("NFC", " ".join(t.split())) for t in out]
+    stop = next((i for i, t in enumerate(lines) if BASIS.match(t)), len(lines))
+    return [t for t in lines[:stop] if t]  # sau "Căn cứ" chỉ còn văn bản được viện dẫn
+
+
+def own_number(raw: RawDocument) -> str | None:
+    """Số hiệu của chính văn bản. Không thấy, hoặc thấy nhiều số khác nhau, thì trả None để người nạp tự ghi.
+
+    Số hiệu chỉ được nhắc tới trong tên gọi ("quy định chi tiết Nghị định số ...") không phải số hiệu của văn bản này.
+    """
+    head = _head(raw)
+    labelled = {refs[0].key for t in head if (m := OWN_NUMBER.match(t)) and (refs := extract_refs(t[m.end():])) and refs[0].start == 0}
+    if labelled:
+        return labelled.pop() if len(labelled) == 1 else None
+    for t in head:
+        refs = extract_refs(t)
+        if refs and (refs[0].raw == t or refs[0].doc_type in ("TCVN", "QCVN", "TCN", "TCCS")
+                     and (refs[0].start == 0 or t.startswith(("TIÊU CHUẨN", "QUY CHUẨN")) and t[:refs[0].start].isupper())):
+            return refs[0].key
+    return None
+
+
 def detect_metadata(raw: RawDocument, overrides: dict | None) -> tuple[str, str | None, str | None]:
     overrides = overrides or {}
-    head = " ".join(e.text for e in raw.elements[:25] if isinstance(e, Line))
-    number = overrides.get("doc_number")
-    doc_type = overrides.get("doc_type")
-    if number is None:
-        refs = extract_refs(head)
-        if refs:
-            number, doc_type = refs[0].key, doc_type or doc_type_of(refs[0].key)
-    if doc_type is None:
-        upper = head.upper()
-        doc_type = next((t for k, t in (("NGHỊ ĐỊNH", "NGHI_DINH"), ("THÔNG TƯ", "THONG_TU"), ("QUYẾT ĐỊNH", "QUYET_DINH"),
-                                         ("LUẬT", "LUAT")) if k in upper), "KHAC")
+    number = overrides.get("doc_number") or own_number(raw)
+    head = _head(raw)
+    kind = next(((i, m.group(1)) for i, t in enumerate(head) if (m := KIND.match(t))), None)
+    doc_type = overrides.get("doc_type") or (doc_type_of(number) if number else "KHAC")
+    if doc_type == "KHAC" and kind and not overrides.get("doc_type"):
+        doc_type = KINDS[kind[1]]
     title = overrides.get("title")
     if title is None:
         for e in raw.elements[:25]:
@@ -106,6 +137,8 @@ def detect_metadata(raw: RawDocument, overrides: dict | None) -> tuple[str, str 
                     sum(c.isalpha() for c in e.text), 1) > 0.6 and not extract_refs(e.text):
                 title = e.text
                 break
+    if title is None and kind and head[kind[0]] == kind[1]:  # "THÔNG TƯ" đứng riêng, tên văn bản ở các dòng ngay sau
+        title = " ".join(head[kind[0] + 1:kind[0] + 7])[:300] or None
     return doc_type, number, title
 
 

@@ -59,4 +59,5 @@ def _handle(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
     db.commit()
     count = db.scalar(select(Chunk).where(Chunk.source_document_id == source.id).with_only_columns(Chunk.id).limit(1))
     return {"source_document_id": source.id, "doc_number": source.doc_number, "needs_ocr": source.needs_ocr,
+            "warnings": [] if source.doc_number else ["Không đọc được số hiệu của văn bản. Hãy nạp lại tệp và ghi số hiệu."],
             "has_chunks": count is not None}
