@@ -215,3 +215,6 @@ main:has(.pdf-plan) { max-width: 1500px; }
   background: var(--card); color: var(--brand); font: inherit; cursor: pointer; }
 .ai-explain small { display: block; margin-top: 4px; color: var(--muted); }
 .ai-explain ul { margin: 4px 0; padding-left: 20px; }
+.sight-panel :is(button, input) { min-height: 44px; }
+.sight-panel caption { text-align: left; font-weight: 600; padding: 6px 0; }
+.sight-panel [data-status=short] strong { color: #a61b1b; }

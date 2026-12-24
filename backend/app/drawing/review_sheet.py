@@ -16,9 +16,11 @@ from app.drawing.rules import (
     RULES_DIR,
     ClearancePreset,
     Rule,
+    SightLimit,
     Threshold,
     load_clearances,
     load_rules,
+    load_sight,
 )
 
 _TITLES = {"cao_toc": "Đường cao tốc", "do_thi": "Đường đô thị"}
@@ -33,7 +35,7 @@ th{background:#eee}tr{break-inside:avoid}h1{font-size:15pt}h2{font-size:12pt;bre
 .k{display:flex;gap:30px;margin-top:24px}.k div{flex:1;border-top:1px solid #777;padding-top:4px}"""
 
 
-def fingerprint(rule: Rule | ClearancePreset) -> str:
+def fingerprint(rule: Rule | ClearancePreset | SightLimit) -> str:
     """Mã của nội dung luật. Sửa trị số hay nguồn thì mã đổi, nên chữ ký trên phiếu cũ không dùng được cho luật mới."""
     content = rule.model_dump(exclude={"verified_by", "title", "label", "severity"})
     return hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]
@@ -53,7 +55,7 @@ def _numeric(value: Threshold) -> bool:
     return any(_numeric(v) for v in value.values()) if isinstance(value, dict) else value is not None
 
 
-def _row(rule: Rule | ClearancePreset, title: str, values: str, source: str, checked: str) -> str:
+def _row(rule: Rule | ClearancePreset | SightLimit, title: str, values: str, source: str, checked: str) -> str:
     cells = [f"<b>{escape(rule.id)}</b><br><code>{fingerprint(rule)}</code>", escape(title), values, escape(source), escape(checked)]
     return "<tr>" + "".join(f"<td>{c}</td>" for c in cells) + '<td class="o">☐ Đúng<br>☐ Sai</td><td></td></tr>'
 
@@ -77,6 +79,13 @@ def build() -> str:
         parts.append(f"<h2>{_TITLES[road_class]} ({escape(path.name)})</h2>{head}{''.join(rows)}</tbody></table>")
     rows = [_row(c, c.label, escape(_text(c.value_m)) + " m", c.source, checked["luat"][c.id]) for c in load_clearances()]
     parts.append(f"<h2>Tĩnh không cầu vượt trong đô thị</h2>{head}{''.join(rows)}</tbody></table>")
+    rows = []
+    for s in load_sight():
+        values = "<br>".join(f"{speed} km/h: {escape(_text(v))} m" for speed, v in s.stopping_m.items())
+        if s.obstacle_max_m is not None:
+            values += f"<br>Vật cản trong tầm nhìn cao tối đa {escape(_text(s.obstacle_max_m))} m"
+        rows.append(_row(s, s.label, values, s.source, checked["luat"][s.id]))
+    parts.append(f"<h2>Tầm nhìn dừng xe</h2>{head}{''.join(rows)}</tbody></table>")
     sources = "".join(
         f"<li>{escape(name)}: {escape(url or 'chưa có bản chính thức, kỹ sư cần tự dùng bản của mình')}</li>"
         for name, url in checked["nguon"].items()

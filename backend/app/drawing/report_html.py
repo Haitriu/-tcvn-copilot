@@ -53,7 +53,7 @@ _MAX_CROSSINGS = 100  # dòng in ra; phần còn lại chỉ nêu số lượng
 _OPS = {">=": "≥", "<=": "≤"}
 _LIMITS = (
     "Phần mềm lập báo cáo từ số liệu ghi trong bản vẽ, không kiểm số liệu đó có đúng với thực địa.",
-    "Chỉ kiểm các luật nêu ở mục 4. Chưa kiểm tầm nhìn, kết cấu, khả năng chịu lực và các nội dung ngoài bảng đó.",
+    "Chỉ kiểm các luật nêu ở mục 4. Báo cáo này không gồm tầm nhìn, kết cấu, khả năng chịu lực và các nội dung ngoài bảng đó.",
     ("Địa hình (nếu có) lấy từ mô hình bề mặt khoảng 30 m, đường và sông lấy từ OpenStreetMap. Đây không phải số liệu "
     "khảo sát."),
     "Hình bình đồ và trắc dọc chỉ để định vị phát hiện, không thay bản vẽ thiết kế.",

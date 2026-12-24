@@ -47,6 +47,20 @@ const metres = (a, b) => Math.hypot((a[0] - b[0]) * M_LON, (a[1] - b[1]) * M_LAT
     await page.getByTestId('sample-flyover').click();
     await page.getByText('Đã hiển thị cầu 3D.', { exact: true }).waitFor({ timeout: 60000 });
     await shot('0-mau-cau-vuot');
+    // Tầm nhìn: để trống hai cao độ thì báo thiếu, nhập số thử thì đo được trên trắc dọc.
+    await tab('Kiểm tiêu chuẩn');
+    const sight = page.locator('.sight-panel');
+    await sight.getByRole('button', { name: 'Đo tầm nhìn' }).click();
+    await sight.locator('[data-part=profile][data-status=insufficient_data]').waitFor();
+    await sight.getByLabel('Cao độ mắt người lái (m)').fill('1,0');
+    await sight.getByLabel('Cao độ vật cần thấy (m)').fill('0,1');
+    await sight.getByRole('button', { name: 'Đo tầm nhìn' }).click();
+    await sight.getByRole('alert').getByText('Ghi nguồn', { exact: false }).waitFor();
+    await sight.getByLabel('Nguồn của hai cao độ').fill('số thử');
+    await sight.getByRole('button', { name: 'Đo tầm nhìn' }).click();
+    await sight.locator('[data-part=profile][data-status=met]').waitFor();
+    assert.match(await sight.getByRole('status').textContent(), /40 km\/h: 40 m/);
+    if (out) { await sight.scrollIntoViewIfNeeded(); await shot('0-tam-nhin'); }
     await page.getByRole('button', { name: 'Dự án mới' }).click();
 
     const name = 'Cầu vượt Ngã Tư Sở (giả định) ' + Date.now().toString(36);

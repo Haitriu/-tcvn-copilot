@@ -87,6 +87,7 @@ Sau đó mục **Hỏi đáp** tự viết câu trả lời kèm trích dẫn ng
 - Số liệu trong hai mẫu và ví dụ giao thông là **số giả định**.
 - **Chưa ngưỡng nào được chuyên gia xác minh.** Kết quả chỉ để tham khảo, không dùng để kết luận thiết kế đạt hay vi phạm.
 - **Đường đô thị** được kiểm theo QCVN 07-4:2023/BXD, chưa gồm nút giao, số làn và dải phân cách. **Kết cấu cầu chưa có bộ luật.**
+- **Tầm nhìn dừng xe** đo riêng ở cuối thẻ **Kiểm tiêu chuẩn**. Bạn tự nhập cao độ mắt và cao độ vật vì quy chuẩn không ghi. Chưa xét nhà, cây, tường và vật trên dải giữa.
 - Mục **Hỏi đáp** chỉ tìm điều khoản gần nhất với câu hỏi, trừ khi bạn nối gói AI ở mục 5. Cần nạp văn bản trước, xem mục 4.
 
 Danh sách đầy đủ những gì có và chưa có: [docs/ke-hoach/TIEN_DO.md](docs/ke-hoach/TIEN_DO.md).

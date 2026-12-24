@@ -1,0 +1,17 @@
+# Tầm nhìn dừng xe tối thiểu theo loại đường. Duet chép từ bản chính thức ngày 24/12/2026. CHƯA có kỹ sư duyệt.
+# Hai quy chuẩn chỉ cho chiều dài, không cho cao độ mắt người lái và cao độ vật cần thấy: người dùng phải tự nhập.
+# obstacle_max_m: chiều cao lớn nhất của công trình, cây trong phạm vi cần bảo đảm tầm nhìn. null: quy chuẩn không ghi.
+- id: S-STOP-DT
+  road_class: do_thi
+  label: Tầm nhìn dừng xe trên đường đô thị
+  stopping_m: {'100': 150, '80': 100, '60': 75, '50': 55, '40': 40, '30': 30, '20': 20}
+  obstacle_max_m: 0.5
+  source: QCVN 07-4:2023/BXD, mục 2.2.1.1 và Bảng 1 dòng 2, trang 48
+  verified_by: null
+- id: S-STOP
+  road_class: cao_toc
+  label: Tầm nhìn dừng xe trên đường cao tốc
+  stopping_m: {'120': 210, '100': 160, '80': 110, '60': 75}
+  obstacle_max_m: null
+  source: QCVN 117:2024/BGTVT, mục 2.5.2 và Bảng 1 dòng 7, trang 7
+  verified_by: null
