@@ -357,6 +357,34 @@ def test_dense_chords_shorter_than_join_tolerance_still_form_one_arc() -> None:
     assert arc.length_m == pytest.approx(ARC_M, rel=0.005)
 
 
+@pytest.mark.parametrize("text", [
+    "NO SCALE<br>1/2024", "NOSCALE<br>1/2024", "APPROVED FOR USE<br>1/2024", "SCALE<br>1/2024", "NOT TO SCALE<br>1/500",
+    "N.T.S<br>1/500", "KHÔNG THEO TỈ LỆ<br>1/500", "1/2024", "1/1998",
+])
+def test_approval_date_or_no_scale_is_never_a_scale(text: str) -> None:
+    result = read_pdf_plan(make_plan_pdf(scale_text=text))
+    assert result.scale_denominator is None and result.meters_per_pt is None
+    assert result.candidates[0].length_m is None
+    assert not [lb for lb in result.labels if lb.kind == "scale"]
+    assert any("hãy nhập tham số scale" in w for w in result.warnings)
+
+
+@pytest.mark.parametrize(("text", "scale"), [
+    ("TỈ LỆ 1:500<br>1/2024", 500), ("SCALE 1:1000<br>DO NOT SCALE<br>1/2024", 1000), ("1/2000", 2000), ("TỈ LỆ 1:2024", 2024),
+])
+def test_real_scale_survives_next_to_a_date(text: str, scale: int) -> None:
+    result = read_pdf_plan(make_plan_pdf(scale_text=text))
+    assert (result.scale_denominator, result.scale_source) == (scale, "text")
+    assert not any("NO SCALE" in w for w in result.warnings)
+
+
+def test_no_scale_note_beside_a_real_scale_or_an_entered_one_is_warned() -> None:
+    data = make_plan_pdf(scale_text="TL 1:1000<br>CHI TIẾT A: NO SCALE")
+    for result in (read_pdf_plan(data), read_pdf_plan(data, scale=1000)):
+        assert result.scale_denominator == 1000
+        assert any("NO SCALE" in w for w in result.warnings)
+
+
 def test_conflicting_scale_texts_are_not_guessed() -> None:
     result = read_pdf_plan(make_plan_pdf(scale_text="TỈ LỆ 1:1000 - SƠ ĐỒ VỊ TRÍ TL 1:25000"))
     assert result.scale_denominator is None and result.candidates[0].length_m is None
