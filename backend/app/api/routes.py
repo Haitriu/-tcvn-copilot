@@ -31,6 +31,7 @@ from app.review import export
 from app.review.models import Finding, ReviewRun
 from app.validity.importer import InvalidCSV, import_docs_csv, import_relations_csv
 from app.validity.models import LegalDoc
+from app.validity.refs import normalize_ref
 from app.validity.service import resolve
 
 router = APIRouter()
@@ -58,7 +59,7 @@ async def upload_document(user: Curator, db: Db, file: Annotated[UploadFile, Fil
     version = draft_version(db, CORPUS, "legal_corpus", user.id)
     db.add(DatasetFile(dataset_version_id=version.id, stored_file_id=stored.id, source=source, license=license,
                        confidential=confidential))
-    overrides = {k: v for k, v in (("doc_type", doc_type), ("doc_number", doc_number)) if v}
+    overrides = {k: v for k, v in (("doc_type", doc_type), ("doc_number", normalize_ref(doc_number or ""))) if v}
     job = queue.enqueue(db, "ingest_document", {"stored_file_id": stored.id, "dataset_version_id": version.id,
                                                 "overrides": overrides}, user.id)
     audit(db, user.id, "corpus.upload", "stored_file", stored.id, source=source, name=file.filename)

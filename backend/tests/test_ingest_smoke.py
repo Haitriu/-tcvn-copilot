@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from app.documents.service import save_upload
 from app.ingest.chunker import parse
-from app.ingest.extract import Table, extract
+from app.ingest.extract import Line, RawDocument, Table, extract
 from app.ingest.models import Chunk, SourceDocument
 from app.ingest.service import ingest_file
 from app.jobs import queue
@@ -159,3 +159,39 @@ def test_ingest_job_runs_through_worker(db: Session, samples) -> None:
     assert job.status == "succeeded" and job.result["doc_number"] == "10/2021/NĐ-CP" and job.result["has_chunks"]
     assert db.scalar(select(SourceDocument.title)) == "Tiêu đề ghi đè"
     assert isinstance(Table([["a"]], 1).markdown(), str)
+
+
+def _letterhead(*lines: str, cells: list[str]) -> RawDocument:
+    table = Table([["BỘ XÂY DỰNG", "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM"], cells], page=1)
+    return RawDocument(elements=[table, *(Line(t, 1) for t in lines)])
+
+
+_CIRCULAR = ("THÔNG TƯ", "Quy định chi tiết một số điều của Nghị định", "số 207/2026/NĐ-CP ngày 15 tháng 6 năm 2026",
+             "Căn cứ Luật Xây dựng số 135/2025/QH15;", "Điều 1. Phạm vi điều chỉnh", "Thông tư này quy định chi tiết.")
+
+
+@pytest.mark.parametrize("cell", ["Số: 32/2026/TT-BXD", "Hà Nội\nSố:  32/2026/TT-BXD", "SỐ 32/2026/TT-BXD"])
+def test_number_comes_from_the_letterhead_not_from_a_cited_decree(cell: str) -> None:
+    parsed = parse(_letterhead(*_CIRCULAR, cells=[cell, "Hà Nội, ngày 22 tháng 6 năm 2026"]), min_chars=0)
+    assert (parsed.doc_type, parsed.doc_number) == ("THONG_TU", "32/2026/TT-BXD")
+    assert parsed.title == "Quy định chi tiết một số điều của Nghị định số 207/2026/NĐ-CP ngày 15 tháng 6 năm 2026"
+    assert next(c for c in parsed.chunks if c.label == "Điều 1").path[0] == "32/2026/TT-BXD"
+
+
+@pytest.mark.parametrize("cell", ["Số:      /2026/TT-BXD", "Số: 32/2026/TT-BXD\nSố: 33/2026/TT-BXD"])
+def test_missing_or_conflicting_number_is_left_for_the_person(cell: str) -> None:
+    raw = _letterhead(*_CIRCULAR, cells=[cell, ""])
+    parsed = parse(raw)
+    assert parsed.doc_number is None and parsed.doc_type == "THONG_TU"
+    typed = parse(raw, {"doc_number": "32/2026/TT-BXD"})
+    assert (typed.doc_type, typed.doc_number) == ("THONG_TU", "32/2026/TT-BXD")
+
+
+@pytest.mark.parametrize(("line", "number"), [
+    ("Luật số: 35/2024/QH15", "35/2024/QH15"), ("Số: 49/VBHN-VPQH", "49/VBHN-VPQH"), ("QCVN 07-4:2023/BXD", "QCVN 07-4:2023/BXD"),
+    ("TIÊU CHUẨN QUỐC GIA TCVN 4054:2005", "TCVN 4054:2005"), ("Thiết kế theo TCVN 4054:2005", None),
+    # Văn bản hợp nhất không in số hiệu của mình: không được mang số của luật gốc.
+    ("Luật Đường bộ số 35/2024/QH15 ngày 27 tháng 6 năm 2024 của Quốc hội,", None),
+])
+def test_number_on_other_kinds_of_cover(line: str, number: str | None) -> None:
+    assert parse(RawDocument(elements=[Line(line, 1), Line("Nội dung.", 1)])).doc_number == number

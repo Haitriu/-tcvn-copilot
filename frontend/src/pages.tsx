@@ -112,25 +112,26 @@ export function Review({ canWrite }: { canWrite: boolean }) {
 type Doc = { id: number; doc_number: string | null; doc_type: string; title: string | null; needs_ocr: boolean; page_count: number };
 export function Corpus({ canWrite }: { canWrite: boolean }) {
   const docs = usePoll<Doc[]>("/documents", 5000);
-  const [file, setFile] = useState<File | null>(null); const [source, setSource] = useState(""); const [lic, setLic] = useState("");
+  const [file, setFile] = useState<File | null>(null); const [source, setSource] = useState(""); const [number, setNumber] = useState(""); const [lic, setLic] = useState("");
   const [conf, setConf] = useState(false); const [ok, setOk] = useState(""); const [err, setErr] = useState("");
   const [chunks, setChunks] = useState<{ id: number; label: string; text: string; page_from: number }[] | null>(null);
   async function submit() {
     setErr(""); setOk("");
-    const f = new FormData(); f.append("file", file!); f.append("source", source); if (lic) f.append("license", lic); f.append("confidential", String(conf));
-    try { const r = await postForm<{ job_id: number }>("/corpus/upload", f); setOk(`Đã nạp (tác vụ #${r.job_id}).`); setFile(null); } catch (e) { setErr(fail(e)); }
+    const f = new FormData(); f.append("file", file!); f.append("source", source); if (number.trim()) f.append("doc_number", number.trim()); if (lic) f.append("license", lic); f.append("confidential", String(conf));
+    try { const r = await postForm<{ job_id: number }>("/corpus/upload", f); setOk(`Đã nạp (tác vụ #${r.job_id}). Xem lại số hiệu ở bảng dưới.`); setFile(null); setNumber(""); } catch (e) { setErr(fail(e)); }
   }
   return (<>
     {canWrite && <div className="card"><h2>Nạp văn bản (TCVN, QCVN, Luật, Nghị định, Thông tư)</h2>
       <p className="muted">Chỉ nạp bản có nguồn hợp pháp; bắt buộc ghi rõ nguồn.</p>
       <div className="row"><div className="grow"><label>Tệp PDF/Word</label><input type="file" accept=".pdf,.docx" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></div>
         <div className="grow"><label>Nguồn (URL / nơi mua)</label><input style={{ width: "100%" }} value={source} onChange={(e) => setSource(e.target.value)} /></div>
+        <div><label>Số hiệu (để trống thì tự đọc)</label><input placeholder="32/2026/TT-BXD" value={number} onChange={(e) => setNumber(e.target.value)} /></div>
         <div><label>Giấy phép / bản quyền</label><input value={lic} onChange={(e) => setLic(e.target.value)} /></div>
         <label style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={conf} onChange={(e) => setConf(e.target.checked)} />Nội bộ</label>
         <button className="p" disabled={!file || source.trim().length < 3} onClick={submit}>Nạp</button></div><Msg ok={ok} err={err} /></div>}
     <div className="card"><h2>Văn bản trong kho</h2>
       <div className="scroll"><table><thead><tr><th>Số hiệu</th><th>Loại</th><th>Tiêu đề</th><th>Trang</th><th /></tr></thead><tbody>
-        {docs.data?.map((d) => <tr key={d.id}><td>{d.doc_number ?? "—"}</td><td>{d.doc_type}</td><td>{d.title}{d.needs_ocr && <> <Badge v="warning" text="bản quét" /></>}</td><td>{d.page_count}</td>
+        {docs.data?.map((d) => <tr key={d.id}><td>{d.doc_number ?? <Badge v="warning" text="chưa rõ, nạp lại và ghi số hiệu" />}</td><td>{d.doc_type}</td><td>{d.title}{d.needs_ocr && <> <Badge v="warning" text="bản quét" /></>}</td><td>{d.page_count}</td>
           <td><button className="s" onClick={async () => setChunks(await get(`/documents/${d.id}/chunks`))}>Xem đoạn</button></td></tr>)}
       </tbody></table></div></div>
     {chunks && <div className="card"><h2>Các đoạn ({chunks.length})</h2>{chunks.map((c) => <div key={c.id} style={{ marginBottom: 10 }}><b>{c.label}</b> <span className="muted">trang {c.page_from} · #{c.id}</span><pre>{c.text}</pre></div>)}</div>}
