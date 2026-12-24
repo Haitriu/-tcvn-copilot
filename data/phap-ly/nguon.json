@@ -33,10 +33,46 @@
     "scan": true,
     "misreads": [
       {"page": 2, "read": "53. Người quyết định", "printed": "5. Người quyết định"},
-      {"page": 11, "read": "9, Gây cản trở", "printed": "9. Gây cản trở"},
       {"page": 17, "read": "6. Trường hợp dự án đầu tư", "printed": "8. Trường hợp dự án đầu tư"},
       {"page": 32, "read": "4. Việc khởi công xây dựng công trình nhà ở", "printed": "3. Việc khởi công xây dựng công trình nhà ở"},
       {"page": 55, "read": "¡. Hợp đồng xây dựng có hiệu lực khi", "printed": "1. Hợp đồng xây dựng có hiệu lực khi"}
     ]
+  },
+  {
+    "doc_number": "91/2026/VBHN-NĐ-BXD",
+    "doc_type": "NGHI_DINH",
+    "title": "Nghị định 217/2026/NĐ-CP về quản lý hoạt động xây dựng (hợp nhất)",
+    "url": "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/9/91-vbhn-bxd.signed.pdf",
+    "sha256": "d1b974d6ed7533b4972985486552d90f7588b5064d46416db17819ccb51b2cff",
+    "license": "Văn bản nhà nước công bố; Luật Sở hữu trí tuệ, Điều 15 khoản 2"
+  },
+  {
+    "doc_number": "207/2026/NĐ-CP",
+    "doc_type": "NGHI_DINH",
+    "title": "Nghị định về chất lượng, thi công và bảo trì công trình (bản quét, chưa gồm phụ lục)",
+    "url": "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/6/207-ndcp.signed.pdf",
+    "sha256": "0396fc28f610b17cf52cec8adc098e0d1e05b7dc83fe4f44580910a09a685cdc",
+    "license": "Văn bản nhà nước công bố; Luật Sở hữu trí tuệ, Điều 15 khoản 2",
+    "scan": true,
+    "last_page": 68,
+    "misreads": [
+      {"page": 14, "read": "3) Tổ chức thực hiện", "printed": "a) Tổ chức thực hiện"},
+      {"page": 18, "read": "6. Thi công xây dựng theo", "printed": "8. Thi công xây dựng theo"},
+      {"page": 20, "read": "h 5. Kiểm tra, xác nhận", "printed": "5. Kiểm tra, xác nhận"},
+      {"page": 20, "read": "b8. Thực hiện trách nhiệm", "printed": "8. Thực hiện trách nhiệm"},
+      {"page": 34, "read": "._“- Cơ quan chuyên môn", "printed": "2. Cơ quan chuyên môn"},
+      {"page": 40, "read": "Chương II", "printed": "Chương III"},
+      {"page": 50, "read": "1.Nội dung đánh giá", "printed": "1. Nội dung đánh giá"},
+      {"page": 57, "read": "$. Đối với việc phá dỡ", "printed": "5. Đối với việc phá dỡ"},
+      {"page": 61, "read": "2 Các tài liệu về", "printed": "2. Các tài liệu về"}
+    ]
+  },
+  {
+    "doc_number": "34/2026/TT-BXD",
+    "doc_type": "THONG_TU",
+    "title": "Thông tư về cấp công trình xây dựng",
+    "url": "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/7/34-bxd.pdf",
+    "sha256": "4710cf8cb2124f3ff1fe821783855ba61ad59ec98282969852b812aded5bdbe5",
+    "license": "Văn bản nhà nước công bố; Luật Sở hữu trí tuệ, Điều 15 khoản 2"
   }
 ]

@@ -16,7 +16,7 @@ from app.jobs.registry import job_handler
 
 def ingest_file(
     db: Session, stored_file: StoredFile, dataset_version_id: int | None, overrides: dict[str, Any] | None = None,
-    misreads: list[dict[str, Any]] | None = None,
+    misreads: list[dict[str, Any]] | None = None, last_page: int | None = None,
 ) -> SourceDocument:
     # Chỉ đọc bản quét của kho pháp luật. Số liệu trong hồ sơ rà soát không được lấy từ chữ nhận dạng.
     kind = db.scalar(select(Dataset.kind).join(DatasetVersion, DatasetVersion.dataset_id == Dataset.id)
@@ -24,6 +24,8 @@ def ingest_file(
     scans = ocr.read_pages if kind == "legal_corpus" and ocr.available() else None
     if scans and misreads:
         scans = ocr.corrected(scans, misreads)
+    if scans and last_page:
+        scans = ocr.up_to(scans, last_page)
     raw = extract(Path(stored_file.path), stored_file.content_type, scans)
     parsed = parse(raw, overrides)
     # Nạp lại cùng tệp trong cùng phiên bản dữ liệu thì thay thế, không nhân đôi.

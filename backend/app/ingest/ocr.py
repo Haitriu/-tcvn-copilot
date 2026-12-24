@@ -17,7 +17,9 @@ SCAN_NOTE = "Chữ đọc tự động từ bản quét, có thể sai dấu ho�
 DPI = 300
 PAGE_TIMEOUT = 120
 # Chữ I hoa trong số chương La Mã hay bị đọc thành T, l, | hoặc H.
-_CHAPTER = re.compile(r"^(Chương|CHƯƠNG)\s+([IVXTHLl|1ÏỊÍ]{1,6})$")
+_CHAPTER = re.compile(r"^[\W_]*(Chương|CHƯƠNG|Phụ lục|PHỤ LỤC)\s+([IVXTHLl|1ÏỊÍ]{1,6})$")
+# Đầu khoản dính vết bẩn ("__ 6. Chủ đầu tư", "| 11. Tổ chức") hoặc dấu chấm đọc thành dấu phẩy.
+_CLAUSE = re.compile(r"^[\s\-–—_.|“\"]*(\d{1,2})[.,]\s+(?=[A-ZÀ-ỸĐ])")
 _ROMAN = str.maketrans({"T": "I", "l": "I", "|": "I", "1": "I", "L": "I", "Ï": "I", "Ị": "I", "Í": "I", "H": "II"})
 type PageReader = Callable[[Path, list[int]], dict[int, list[str]]]
 
@@ -57,7 +59,7 @@ def keep(lines: list[str]) -> list[str]:
         good = sum(c.isalnum() for c in solid)
         if solid and 2 * good >= len(solid) and (any(c.isdigit() for c in solid) or good >= 2):
             chapter = _CHAPTER.match(line.strip())
-            kept.append(f"{chapter[1]} {chapter[2].translate(_ROMAN)}" if chapter else line)
+            kept.append(f"{chapter[1]} {chapter[2].translate(_ROMAN)}" if chapter else _CLAUSE.sub(r"\1. ", line))
     return kept
 
 
@@ -73,6 +75,11 @@ def corrected(read: PageReader, misreads: list[dict[str, Any]]) -> PageReader:
         return result
 
     return wrapper
+
+
+def up_to(read: PageReader, last_page: int) -> PageReader:
+    """Chỉ đọc đến `last_page`, khi phần sau là biểu mẫu hoặc bị con dấu che nên sẽ gắn sai nhãn."""
+    return lambda path, pages: read(path, [p for p in pages if p <= last_page])
 
 
 def read_pages(path: Path, pages: list[int]) -> dict[int, list[str]]:

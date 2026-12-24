@@ -26,6 +26,8 @@ PHULUC = re.compile(r"^(?:PHỤ LỤC|Phụ lục)\s+([A-ZĐ0-9]+)\b[.:]?\s*(.*)
 SECTION = re.compile(r"^(\d{1,2}(?:\.\d{1,2}){0,3})\.?\s+([A-ZÀ-ỸĐ][^\n]{2,150})$")
 CLAUSE = re.compile(r"^(\d{1,2}(?:\.\d{1,2}){1,3})\.\s+([A-ZÀ-ỸĐ][^\n]{2,})$")  # mục có nội dung ngay trên dòng đánh số
 TABLE_TITLE = re.compile(r"^(?:Bảng|BẢNG)\s+([A-ZĐ]?\.?\d+[\w.]*)\s*[-–—:.]?\s*(.*)$")
+# Dòng xuống hàng giữa câu: "Phụ lục I Nghị định này.", "Chương IV Nghị định này;".
+CITED = re.compile(r"[a-zà-ỹđ]|(?:Nghị định|Thông tư|Luật|Quy chuẩn|Tiêu chuẩn|Quyết định)\s+(?:này|số)\b")
 SENTENCE_END = (".", ";", ":", "!", "?")
 
 
@@ -219,11 +221,11 @@ def parse(raw: RawDocument, overrides: dict | None = None, *, max_chars: int = 2
             cur = start(_Unit([prefix], "Mở đầu quy chuẩn", (prefix, "")), text, page)
         elif cur is not None and CONTENTS.search(text):
             add_line(cur, text, page)
-        elif m := PHULUC.match(text):
+        elif (m := PHULUC.match(text)) and not CITED.match(m.group(2)):
             state.update(phuluc=f"Phụ lục {m.group(1)}", chuong=None, muc=None, dieu=None)
             cur = start(_Unit(base_path(), f"Phụ lục {m.group(1)}", tuple(base_path())), text, page)
             section_stack, last_child = [], {}
-        elif m := CHUONG.match(text):
+        elif (m := CHUONG.match(text)) and not CITED.match(m.group(2)):
             state.update(chuong=f"Chương {m.group(1)}", muc=None, dieu=None)
             cur = start(_Unit(base_path(), state["chuong"], tuple(base_path())), text, page)
         elif has_articles and (m := MUC.match(text)):

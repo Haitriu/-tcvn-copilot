@@ -26,3 +26,14 @@
 {"question": "Luật Xây dựng 2025 có hiệu lực từ ngày nào?", "expected": [{"doc_number": "135/2025/QH15", "label": "Điều 94 Khoản 1"}], "at_date": "2026-12-22"}
 {"question": "Hợp đồng xây dựng ký trước ngày 01/7/2026 thì áp dụng luật nào?", "expected": [{"doc_number": "135/2025/QH15", "label": "Điều 95 Khoản 7"}], "at_date": "2026-12-22"}
 {"question": "Hệ thống định mức xây dựng bao gồm những loại định mức nào?", "expected": [{"doc_number": "135/2025/QH15", "label": "Điều 77 Khoản 1"}], "at_date": "2026-12-22"}
+{"question": "Dự án vốn bao nhiêu thì chỉ cần lập báo cáo kinh tế - kỹ thuật?", "expected": [{"doc_number": "91/2026/VBHN-NĐ-BXD", "label": "Điều 27 Khoản 2"}], "at_date": "2026-12-24"}
+{"question": "Hồ sơ xin giấy phép xây dựng công trình theo tuyến gồm những gì?", "expected": [{"doc_number": "91/2026/VBHN-NĐ-BXD", "label": "Điều 57 Khoản 1"}], "at_date": "2026-12-24"}
+{"question": "Công trình từ cấp mấy thì bắt buộc áp dụng BIM?", "expected": [{"doc_number": "91/2026/VBHN-NĐ-BXD", "label": "Điều 8 Khoản 1"}], "at_date": "2026-12-24"}
+{"question": "Hồ sơ trình thẩm định báo cáo nghiên cứu khả thi gồm những tài liệu nào?", "expected": [{"doc_number": "91/2026/VBHN-NĐ-BXD", "label": "Điều 35 Khoản 2 (phần 1/2)"}, {"doc_number": "91/2026/VBHN-NĐ-BXD", "label": "Điều 35 Khoản 2 (phần 2/2)"}], "at_date": "2026-12-24"}
+{"question": "Khi nào phải lập chỉ dẫn kỹ thuật riêng?", "expected": [{"doc_number": "91/2026/VBHN-NĐ-BXD", "label": "Điều 24 Khoản 3"}], "at_date": "2026-12-24"}
+{"question": "Công trình nào phải được cơ quan nhà nước kiểm tra công tác nghiệm thu?", "expected": [{"doc_number": "207/2026/NĐ-CP", "label": "Điều 25 Khoản 1"}], "at_date": "2026-12-24"}
+{"question": "Trước khi khởi công, chủ đầu tư phải gửi thông báo khởi công tới đâu?", "expected": [{"doc_number": "207/2026/NĐ-CP", "label": "Điều 12 Khoản 2"}], "at_date": "2026-12-24"}
+{"question": "Hồ sơ hoàn thành công trình do ai lập và lập khi nào?", "expected": [{"doc_number": "207/2026/NĐ-CP", "label": "Điều 28 Khoản 1"}], "at_date": "2026-12-24"}
+{"question": "Nhà thầu phải giao những tài liệu gì khi bàn giao công trình?", "expected": [{"doc_number": "207/2026/NĐ-CP", "label": "Điều 30 Khoản 2"}], "at_date": "2026-12-24"}
+{"question": "Thông tư về cấp công trình có hiệu lực từ ngày nào?", "expected": [{"doc_number": "34/2026/TT-BXD", "label": "Điều 4 Khoản 1 – Điều 4 Khoản 2"}], "at_date": "2026-12-24"}
+{"question": "Dự án đã quyết định đầu tư trước ngày 01/7/2026 thì cấp công trình xác định theo quy định nào?", "expected": [{"doc_number": "34/2026/TT-BXD", "label": "Điều 5 Khoản 1"}, {"doc_number": "207/2026/NĐ-CP", "label": "Điều 53 Khoản 1"}], "at_date": "2026-12-24"}
