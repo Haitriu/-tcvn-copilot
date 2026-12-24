@@ -10,6 +10,7 @@ from uuid import uuid4
 from app.drawing.pipeline import LocalStorage, Storage
 from app.infra.declare import BridgeRecord
 from app.infra.models import InfraModel
+from app.infra.sight import SightRecord
 from app.infra.site_check import ClearanceRecord
 
 DESIGN = "design.json"
@@ -17,6 +18,7 @@ PLACED = "placed.json"
 PLACEMENT = "placement.json"
 DECLARED = "declared.json"
 CLEARANCE = "clearance.json"
+SIGHT = "sight.json"  # của dự án, vì tuyến chưa có cầu vẫn đo được
 
 
 def save_design(
@@ -84,6 +86,17 @@ def load_placed(store: Storage, key: str) -> tuple[str, str, InfraModel]:
     revision = current(store, key)
     raw = store.read(f"{key}/infra/{revision}/{PLACED}")
     return revision, sha256(raw).hexdigest(), InfraModel.model_validate_json(raw)
+
+
+def save_sight(store: Storage, key: str, record: SightRecord) -> None:
+    store.write(f"{key}/{SIGHT}", record.model_dump_json().encode())
+
+
+def last_sight(store: Storage, key: str) -> SightRecord | None:
+    try:
+        return SightRecord.model_validate_json(store.read(f"{key}/{SIGHT}"))
+    except FileNotFoundError:
+        return None
 
 
 def save_clearance(store: Storage, key: str, revision: str, record: ClearanceRecord) -> None:

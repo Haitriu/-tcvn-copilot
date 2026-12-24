@@ -9,7 +9,7 @@ type Report = {
   speed_kmh:number; required_m:number|null; source:string|null; verified:boolean;
   profile:{ status:Status; reason:string; available_min_m:number|null; stretches:(Stretch & {direction:"forward"|"backward"; available_m:number})[] };
   plan:{ status:Status; reason:string; stretches:(Stretch & {side:Side; intrusion_m:number})[]; clear_zones:(Stretch & {side:Side; beyond_edge_m:number})[] };
-  notes:string[];
+  notes:string[]; saved:boolean;
 };
 const labels: Record<Status,string> = { met:"Không bị che", short:"Bị che", insufficient_data:"Chưa đủ dữ liệu" };
 const sides = { left:"Bên trái", right:"Bên phải" };
@@ -79,6 +79,7 @@ export function SightPanel({id, version, bridge, onFocus}: { id:string; version:
       {report.plan.clear_zones.length>0 && <div className="scroll"><table><caption>Phạm vi cần giữ thông thoáng ngoài mép đường</caption>
         <thead><tr><th>Lý trình</th><th>Phía</th><th>Rộng tới</th></tr></thead>
         <tbody>{report.plan.clear_zones.map((s,i)=><tr key={i}><td>{spot(s)}</td><td>{sides[s.side]}</td><td>{metres(s.beyond_edge_m)}</td></tr>)}</tbody></table></div>}
+      <p>{report.saved ? "Kết quả này đã được ghi lại và sẽ có trong báo cáo." : "Tài khoản chỉ xem, nên kết quả không được ghi vào báo cáo."}</p>
       <ul className="muted">{report.notes.map(n=><li key={n}>{n}</li>)}</ul>
     </div>}
   </section>;

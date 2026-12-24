@@ -316,6 +316,39 @@ def test_viewer_can_measure_but_not_change_the_report(client: TestClient) -> Non
     assert "Chưa kiểm giao cắt cho cầu hiện tại." in _report(client, path).text
 
 
+def test_sight_result_is_printed_until_the_road_or_bridge_changes(client: TestClient) -> None:
+    path = _project(client, road_class="do_thi", design_speed_kmh=80)
+    assert client.post(path + "/sketch", json=SKETCH).status_code == 200
+    assert client.post(path + "/process").status_code == 200
+    assert "Chưa đo tầm nhìn." in _report(client, path).text
+    given = {"eye_m": 1, "object_m": 0.1, "source": EVIL}
+    viewer = login_headers(client, "nguoi-xem")
+    assert client.post(path + "/sight", json=given, headers=viewer).status_code == 200
+    assert "Chưa đo tầm nhìn." in _report(client, path).text  # người chỉ xem không đổi được báo cáo
+
+    sent = client.post(path + "/sight", json=given).json()
+    page = _report(client, path)
+    _assert_inert(page)
+    assert "Người đo ky-su, " in page.text and "100 m ở 80 km/h (QCVN 07-4:2023/BXD" in page.text
+    assert f"Mắt 1 m, vật 0,1 m, theo người đo nhập: {EVIL}" in page.text
+    assert "Bình đồ Chưa đủ dữ liệu." in page.text and "chưa phải kết luận tuân thủ" in page.text
+    assert sent["profile"]["status"] == "short"
+    shortest = f"{sent['profile']['available_min_m']:.1f} m".replace(".", ",")
+    assert f"Trắc dọc Bị che. {sent['profile']['reason']} Chỗ ngắn nhất thấy được {shortest}." in page.text
+    assert page.text.count("Theo chiều tuyến") + page.text.count("Ngược chiều tuyến") == len(sent["profile"]["stretches"])
+
+    old = "Tuyến, cầu hoặc trị số đã đổi sau lần đo tầm nhìn gần nhất"
+    assert client.post(path + "/infra/bridge", json=BRIDGE).status_code == 200  # thêm cầu
+    page = _report(client, path)
+    assert old in page.text and "Người đo" not in page.text and "Bị che" not in page.text
+    assert client.post(path + "/sight", json={}).status_code == 200
+    page = _report(client, path)
+    assert old not in page.text and "Không nhập, nên không đo được trên trắc dọc" in page.text
+    assert client.post(path + "/sketch", json={**SKETCH, "z_end": 7}).status_code == 200  # tuyến khác, cầu còn theo tuyến cũ
+    assert client.post(path + "/process").status_code == 200
+    assert old in _report(client, path).text
+
+
 def test_signature_cells_are_blank(client: TestClient) -> None:
     path = _project(client)
     _upload(client, path)

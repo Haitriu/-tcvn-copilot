@@ -31,7 +31,8 @@ from app.drawing.rules import Rule, load_rules, rules_path
 from app.infra import store as infra_store
 from app.infra.declare import extent
 from app.infra.models import Bridge
-from app.infra.router import BridgeState, get_bridge
+from app.infra.router import BridgeState, get_bridge, last_sight
+from app.infra.sight import SightRecord
 from app.infra.site_check import ClearanceFinding, ClearanceRecord
 
 router = APIRouter(prefix="/drawing", tags=["drawing"])
@@ -50,10 +51,14 @@ _STATUS = {
 _CROSSING = {"intersects": "Giao nhau", "insufficient_data": "Thiếu dữ liệu", "no_intersection": "Không giao"}
 _OBSTRUCTION = {"user": "Vật cản tự khai", "building": "Nhà", "road": "Tim đường"}
 _MAX_CROSSINGS = 100  # dòng in ra; phần còn lại chỉ nêu số lượng
+_SIGHT = {"met": "Không bị che", "short": "Bị che", "insufficient_data": "Chưa đủ dữ liệu"}
+_SIDE = {"left": "Bên trái", "right": "Bên phải"}
+_MAX_STRETCHES = 30  # dòng in ra của mỗi bảng tầm nhìn
 _OPS = {">=": "≥", "<=": "≤"}
 _LIMITS = (
     "Phần mềm lập báo cáo từ số liệu ghi trong bản vẽ, không kiểm số liệu đó có đúng với thực địa.",
-    "Chỉ kiểm các luật nêu ở mục 4. Báo cáo này không gồm tầm nhìn, kết cấu, khả năng chịu lực và các nội dung ngoài bảng đó.",
+    ("Chỉ kiểm các luật nêu ở mục 4. Tầm nhìn dừng xe chỉ là số đo hình học. Báo cáo này không gồm kết cấu, khả năng chịu lực và "
+    "các nội dung ngoài hai phần đó."),
     ("Địa hình (nếu có) lấy từ mô hình bề mặt khoảng 30 m, đường và sông lấy từ OpenStreetMap. Đây không phải số liệu "
     "khảo sát."),
     "Hình bình đồ và trắc dọc chỉ để định vị phát hiện, không thay bản vẽ thiết kế.",
@@ -452,6 +457,7 @@ class ReportData:
     state: BridgeState
     bridges: list[Bridge]
     clearance: tuple[ClearanceRecord, bool] | None  # lần kiểm giao cắt gần nhất, còn khớp vị trí cầu không
+    sight: tuple[SightRecord, bool] | None  # lần đo tầm nhìn gần nhất, còn khớp tuyến, cầu và trị số không
     created_at: datetime
 
     @property
@@ -594,6 +600,48 @@ def _coverage(d: ReportData) -> Html:
         table([("Luật", "c-rule"), ("Luật tìm lỗi gì", None), ("Trạng thái", "c-st"), ("Số lần", "c-cnt"),
                ("Lý do, phần còn thiếu", None), ("Xác minh", "c-ver")], rows),
     ])
+
+
+def _sight(d: ReportData) -> Html:
+    title = el("h3", "Tầm nhìn dừng xe")
+    if d.sight is None:
+        return join([title, el("p", el("strong", "Chưa đo tầm nhìn."),
+                               " Bấm Đo tầm nhìn ở cuối thẻ Kiểm tiêu chuẩn rồi lập lại báo cáo.")])
+    record, current = d.sight
+    if not current:
+        return join([title, el("p", el("strong", "Tuyến, cầu hoặc trị số đã đổi sau lần đo tầm nhìn gần nhất"),
+                               f" ({record.measured_by}, {when(record.measured_at)}), nên kết quả cũ không đưa vào đây. "
+                               "Hãy đo lại rồi lập lại báo cáo.")])
+    report, given = record.report, record.report.given
+    profile, plan = report.profile, report.plan
+    shortest = (f" Chỗ ngắn nhất thấy được {number(profile.available_min_m, 1)} m."
+                if profile.status == "short" and profile.available_min_m is not None else "")
+    parts = [title, fields([
+        ("Người đo", f"{record.measured_by}, {when(record.measured_at)}"),
+        ("Tầm nhìn yêu cầu", "Không có trị số" if report.required_m is None else
+         f"{number(report.required_m)} m ở {report.speed_kmh} km/h ({report.source}"
+         f"{'' if report.verified else ', chưa có kỹ sư duyệt'})"),
+        ("Cao độ mắt và vật", "Không nhập, nên không đo được trên trắc dọc" if given.eye_m is None or given.object_m is None else
+         f"Mắt {number(given.eye_m)} m, vật {number(given.object_m)} m, theo người đo nhập: {given.source}"),
+        ("Trắc dọc", f"{_SIGHT[profile.status]}. {profile.reason}{shortest}"),
+        ("Bình đồ", f"{_SIGHT[plan.status]}. {plan.reason}"),
+    ])]
+
+    def listing(heading: str, second: str, last: str, rows: list[tuple[Child, ...]]) -> None:
+        if rows:
+            parts.append(el("p", el("strong", heading)))
+            parts.append(table([("Lý trình", None), (second, None), (last, "c-doc")], rows[:_MAX_STRETCHES]))
+        if len(rows) > _MAX_STRETCHES:
+            parts.append(el("p", f"Còn {len(rows) - _MAX_STRETCHES} dòng không in. Xem đủ trên màn hình."))
+
+    listing("Vị trí người lái không thấy đủ xa", "Chiều đi", "Thấy được", [
+        (stations(s.sta_from, s.sta_to), "Theo chiều tuyến" if s.direction == "forward" else "Ngược chiều tuyến",
+         f"{number(s.available_m, 1)} m") for s in profile.stretches])
+    listing("Lan can nằm trong phạm vi cần thông thoáng", "Phía", "Lấn vào", [
+        (stations(s.sta_from, s.sta_to), _SIDE[s.side], f"{number(s.intrusion_m, 1)} m") for s in plan.stretches])
+    listing("Phạm vi cần giữ thông thoáng ngoài mép đường", "Phía", "Rộng tới", [
+        (stations(s.sta_from, s.sta_to), _SIDE[s.side], f"{number(s.beyond_edge_m, 1)} m") for s in plan.clear_zones])
+    return join([*parts, bullets(report.notes)])
 
 
 def _legal(legal: LegalCheck) -> Html:
@@ -777,7 +825,7 @@ def build_report_html(d: ReportData) -> str:
             _drawn(plan_figure, road, violations, drawn),
             _drawn(profile_figure, road, violations, drawn, ground),
             _findings(violations, notes),
-            _coverage(d),
+            _coverage(d), _sight(d),
             _legal(d.legal),
             _grades(d.dossier), _dossier(d.dossier),
             _structures(d),
@@ -821,6 +869,7 @@ def collect(db: Session, settings: Settings, key: str, at: date) -> ReportData:
         state=state,
         bridges=[s for s in infra.structures if isinstance(s, Bridge)] if infra else [],
         clearance=infra_store.last_clearance(local, key) if state.bridges else None,
+        sight=last_sight(local, key),
         created_at=utcnow(),
     )
 

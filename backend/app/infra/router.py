@@ -23,7 +23,7 @@ from app.drawing import pipeline
 from app.drawing.geo import DEFAULT_DEM, DEM, grid_convergence
 from app.drawing.geometry import point_at
 from app.drawing.models import RoadModel
-from app.drawing.rules import ClearancePreset, load_clearances, load_sight
+from app.drawing.rules import ClearancePreset, SightLimit, load_clearances, load_sight
 from app.drawing.sketch import require_metric_crs
 from app.infra import export, store
 from app.infra import placement as pl
@@ -32,7 +32,7 @@ from app.infra.declare import BridgeForm, BridgeRecord, centerline, declare, roa
 from app.infra.ifc import MEDIA_TYPE, IfcExportError, build_ifc
 from app.infra.models import Bridge, InfraModel
 from app.infra.section import CrossSection, cross_section, section_dxf
-from app.infra.sight import SightReport, SightRequest, check_sight
+from app.infra.sight import SightRecord, SightReport, SightRequest, check_sight, inputs_sha256
 from app.infra.site_check import ClearanceRecord, ClearanceReport, ClearanceRequest, check_site
 from app.infra.strength import StrengthInput, StrengthResult, estimate
 from app.infra.studio import StudioModel, studio_model
@@ -557,10 +557,11 @@ def get_cross_section_dxf(
                     headers={"Content-Disposition": f'attachment; filename="mat-cat-{sta:.2f}.dxf"'})
 
 
-@router.post("/projects/{id}/sight", dependencies=_VIEW)
-def measure_sight(id: str, request: SightRequest, settings: _SETTINGS) -> SightReport:
-    """Đo tầm nhìn dừng xe trên trắc dọc và bình đồ. Có cầu thì xét cả lan can cầu. Không ghi gì vào dự án."""
-    local = _store(settings, id)
+type _SightInputs = tuple[RoadModel, list[SightLimit], Bridge | None, list[str]]
+
+
+def _sight_inputs(local: pipeline.LocalStorage, id: str) -> _SightInputs:
+    """Tuyến, trị số, cầu và lời báo cầu cũ: mọi thứ phép đo tầm nhìn dùng ngoài số người dùng nhập."""
     road, bridge, notes = _road(local, id), None, []
     try:
         infra = store.load(local, id, placed=store.has_placement(local, id))
@@ -568,11 +569,36 @@ def measure_sight(id: str, request: SightRequest, settings: _SETTINGS) -> SightR
         infra = None  # chưa khai cầu
     if infra and (bridge := next((s for s in infra.structures if isinstance(s, Bridge)), None)):
         road, notes = infra.road_view(bridge.alignment_id), _stale(local, id)
+    return road, load_sight(), bridge, notes
+
+
+def last_sight(local: pipeline.LocalStorage, id: str) -> tuple[SightRecord, bool] | None:
+    """Lần đo tầm nhìn gần nhất và việc nó còn khớp tuyến, cầu, trị số hiện tại hay không."""
+    record = store.last_sight(local, id)
+    return record and (record, record.inputs_sha256 == inputs_sha256(*_sight_inputs(local, id)))
+
+
+@router.post("/projects/{id}/sight")
+def measure_sight(
+    id: str, request: SightRequest, settings: _SETTINGS, user: Annotated[User, Depends(require_role("viewer"))]
+) -> SightReport:
+    """Đo tầm nhìn dừng xe trên trắc dọc và bình đồ. Có cầu thì xét cả lan can cầu.
+
+    Lần đo của người có quyền sửa dự án được ghi lại để đưa vào báo cáo; người chỉ xem thì không ghi gì.
+    """
+    local = _store(settings, id)
+    inputs = _sight_inputs(local, id)
+    road, limits, bridge, notes = inputs
     try:
-        report = check_sight(road, load_sight(), request, bridge)
+        report = check_sight(road, limits, request, bridge)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    return report.model_copy(update={"notes": notes + report.notes})
+    report = report.model_copy(update={"notes": notes + report.notes, "saved": has_role(user, "contributor")})
+    if report.saved:
+        store.save_sight(local, id, SightRecord(
+            measured_by=user.username, measured_at=utcnow(), inputs_sha256=inputs_sha256(*inputs), report=report,
+        ))
+    return report
 
 
 @router.get("/clearance-presets", dependencies=_VIEW)
