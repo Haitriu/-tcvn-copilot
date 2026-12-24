@@ -8,7 +8,12 @@ interface Item {
   cites: { doc: string; title: string; url: string; at: string; page: number; quote: string }[];
   state: Mark["state"]; user_note: string;
 }
+interface Grades {
+  doc: string; title: string; url: string; note: string;
+  items: { name: string; grade_text: string; reasons: string[]; notes: string[]; at: string; pages: number[]; major: boolean | null }[];
+}
 interface Dossier {
+  grades: Grades | null; suggested: Record<string, string>;
   version: string | null; updated_at: string | null; updated_by: string | null;
   questions: { id: string; label: string; basis: string; options: Record<string, string> }[];
   answers: Record<string, string>; items: Item[]; message: string; warnings: string[]; no_basis: string[];
@@ -64,11 +69,20 @@ export function DossierPanel({ id, active, at }: { id: string; active: boolean; 
     {!data && !error && <p role="status">Đang tải danh mục…</p>}
     {data && <>
       <p>Trả lời các câu dưới đây để hệ thống lọc giấy tờ và bước cần có.</p>
+      {data.grades && <div className="dossier-grades" data-testid="dossier-grades"><h4>Cấp công trình tính từ mô hình</h4>
+        <ul>{data.grades.items.map(g => <li key={g.name} data-major={String(g.major)}><strong>{g.name}: {g.grade_text}</strong>
+          {g.reasons.length > 0 && <span>{g.reasons.join("; ")}</span>}
+          {g.notes.map(n => <small key={n}>{n}</small>)}
+          <small>Căn cứ: {g.at}, trang {g.pages.join(", ")}</small></li>)}</ul>
+        <small><a href={data.grades.url} target="_blank" rel="noreferrer">{data.grades.title} {data.grades.doc}</a>. {data.grades.note}</small></div>}
       <div className="dossier-questions">{data.questions.map(q => <label key={q.id}>{q.label}
         <select value={data.answers[q.id]} disabled={busy} onChange={e => void save({ ...data.answers, [q.id]: e.target.value })}>
           <option value="unknown">Chưa rõ</option>
           {Object.entries(q.options).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
-        </select>{(q.options[data.answers[q.id]] ?? "").length > 32 && <span>{q.options[data.answers[q.id]]}</span>}<small>{q.basis}</small></label>)}</div>
+        </select>{(q.options[data.answers[q.id]] ?? "").length > 32 && <span>{q.options[data.answers[q.id]]}</span>}<small>{q.basis}</small>
+        {data.suggested[q.id] && <button type="button" className="secondary" disabled={busy}
+          onClick={() => void save({ ...data.answers, [q.id]: data.suggested[q.id] })}>Chọn theo mô hình: {q.options[data.suggested[q.id]]}</button>}
+      </label>)}</div>
       <p className="msg warning" data-testid="dossier-message">{data.message}{data.warnings.map(w => <small key={w}>{w}</small>)}</p>
       <fieldset disabled={busy} className="dossier-list">{stages.map(stage => <div key={stage}><h4>{stage}</h4><ul className="dossier-items">
         {shown.filter(i => i.stage === stage).map(i => {

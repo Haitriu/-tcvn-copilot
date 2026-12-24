@@ -205,6 +205,9 @@ main:has(.pdf-plan) { max-width: 1500px; }
 .dossier blockquote footer { font-size: 13px; color: var(--muted); }
 .dossier-save { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 0; background: var(--card); }
 .dossier-save button:enabled { background: var(--brand); color: white; }
+.dossier-grades { border: 1px solid var(--line); border-radius: 8px; padding: 4px 12px 10px; margin-bottom: 12px; }
+.dossier-grades ul { list-style: none; padding: 0; margin: 0 0 8px; display: grid; gap: 8px; }
+.dossier-grades li span { display: block; }
 .dossier-questions span { color: var(--ink); }
 
 .ai-explain { padding: 6px 12px 10px; font-size: 14px; }

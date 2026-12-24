@@ -14,9 +14,12 @@ from app.auth.models import User
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
 from app.drawing import dossier, pipeline
+from app.drawing.grade import GradeReport
 from app.drawing.index import DrawingRevision
 from app.drawing.legal import READERS, LegalCheck, TextItem, check_legal
 from app.drawing.rules import load_rules, rules_path
+from app.infra import store as infra_store
+from app.infra.grade import grade_report
 
 router = APIRouter(prefix="/drawing", tags=["drawing"])
 _log = logging.getLogger(__name__)
@@ -76,11 +79,23 @@ def get_legal(
         raise HTTPException(404, "Không tìm thấy bản vẽ của dự án.") from exc
 
 
+def _grades(store: pipeline.LocalStorage, key: str, at: date) -> GradeReport | None:
+    try:
+        road = pipeline.result_for(store, key).model
+    except FileNotFoundError:
+        road = None
+    try:
+        infra, record = infra_store.load(store, key), infra_store.declaration(store, key)
+    except FileNotFoundError:
+        infra, record = None, None
+    return grade_report(road, infra, record.form.ground_m if record else None, at)
+
+
 def project_dossier(settings: Settings, key: str, at: date) -> dossier.Dossier:
     """FileNotFoundError khi không có dự án."""
     store = pipeline.LocalStorage(settings.data_dir / "drawing")
     pipeline.project_for(store, key)
-    return dossier.build(dossier.load(store, key), at)
+    return dossier.build(dossier.load(store, key), at, _grades(store, key, at))
 
 
 @router.get("/projects/{id}/legal-dossier", dependencies=[Depends(require_role("viewer"))])
@@ -111,4 +126,4 @@ def put_dossier(
         raise HTTPException(409, "Người khác vừa sửa danh mục này. Tải lại rồi đánh dấu tiếp.") from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    return dossier.build(saved, at or date.today())
+    return dossier.build(saved, at or date.today(), _grades(store, id, at or date.today()))

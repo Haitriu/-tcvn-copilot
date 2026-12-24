@@ -635,6 +635,18 @@ def _dossier(dossier: Dossier) -> Html:
     ])
 
 
+def _grades(dossier: Dossier) -> Html:
+    if dossier.grades is None:
+        return join([])
+    rows = [(g.name, g.grade_text, "; ".join(g.reasons), " ".join(g.notes), f"{g.at}, trang {', '.join(map(str, g.pages))}")
+            for g in dossier.grades.items]
+    return join([
+        el("h3", "Cấp công trình tính từ mô hình"),
+        el("p", f"Theo {dossier.grades.title} {dossier.grades.doc}. {dossier.grades.note}"),
+        table([("Công trình", None), ("Cấp", None), ("Tính từ", None), ("Lưu ý", None), ("Căn cứ", None)], rows),
+    ])
+
+
 def _bridge_fields(bridge: Bridge, state: BridgeState) -> Html:
     record = state.declaration
     spans = "; ".join(
@@ -767,7 +779,7 @@ def build_report_html(d: ReportData) -> str:
             _findings(violations, notes),
             _coverage(d),
             _legal(d.legal),
-            _dossier(d.dossier),
+            _grades(d.dossier), _dossier(d.dossier),
             _structures(d),
             _assumptions(d),
             _signature(),

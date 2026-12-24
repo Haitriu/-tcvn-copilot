@@ -14,6 +14,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from app.core.db import utcnow
+from app.drawing.grade import GradeReport
 
 if TYPE_CHECKING:  # pipeline nạp report, report nạp tệp này
     from app.drawing.pipeline import Storage
@@ -136,6 +137,9 @@ class Dossier(BaseModel):
     questions: list[Question]
     answers: dict[str, str]
     items: list[DossierItem]
+    grades: GradeReport | None
+    # Câu trả lời suy ra được từ mô hình cho câu còn chưa rõ. Người dùng tự bấm nhận, hệ thống không tự điền.
+    suggested: dict[str, str]
     message: str
     warnings: list[str]
     no_basis: list[str]
@@ -192,7 +196,7 @@ def save(store: "Storage", key: str, entry: DossierInput, user: str) -> Saved:
     return saved
 
 
-def build(saved: Saved | None, at: date) -> Dossier:
+def build(saved: Saved | None, at: date, grades: GradeReport | None = None) -> Dossier:
     c = catalog()
     answers = {q.id: (saved.answers.get(q.id, UNKNOWN) if saved else UNKNOWN) for q in c.questions}
     marks = saved.marks if saved else {}
@@ -224,8 +228,14 @@ def build(saved: Saved | None, at: date) -> Dossier:
             f"Không dùng danh mục này cho ngày {at:%d/%m/%Y}.")
     if unanswered := sum(a == UNKNOWN for a in answers.values()):
         warnings.append(f"Còn {unanswered} câu chưa rõ. Mục phụ thuộc các câu đó ghi là cần xác định.")
+    major = [i for i in grades.items if i.major] if grades else []
+    if major and answers["major"] == "khong":
+        warnings.append(
+            f"Bạn khai không có công trình ảnh hưởng lớn, nhưng theo mô hình thì {major[0].name} là {major[0].grade_text}, "
+            "thuộc danh mục ở Phụ lục IV Nghị định 217/2026/NĐ-CP. Hãy xem lại câu trả lời.")
     return Dossier(
         at_date=at, version=saved.version if saved else None, updated_at=saved.updated_at if saved else None,
         updated_by=saved.updated_by if saved else None, questions=c.questions, answers=answers, items=items,
+        grades=grades, suggested={"major": "co"} if major and answers["major"] == UNKNOWN else {},
         message=message, warnings=warnings, no_basis=c.no_basis,
     )
