@@ -792,9 +792,10 @@ export class Stage {
     if (!ref || !this.model) return null;
     ref.position.set(0, 0, 0); ref.scale.setScalar(o.unit);
     ref.rotation.set(o.standing ? Math.PI / 2 : 0, 0, 0); ref.updateMatrixWorld(true);
+    const size = new THREE.Box3().setFromObject(ref).getSize(new THREE.Vector3()); // đo trước khi xoay theo hướng cầu
     const p = this.at(o.sta), spin = new THREE.Quaternion().setFromAxisAngle(UP, THREE.MathUtils.degToRad(o.turn - p.bearing));
     ref.quaternion.premultiply(spin); ref.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(ref), center = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+    const box = new THREE.Box3().setFromObject(ref), center = box.getCenter(new THREE.Vector3());
     ref.position.copy(p.point).addScaledVector(p.right, o.side).sub(center);
     ref.position.z = this.floorLevel() + o.up - box.min.z;
     this.shade();

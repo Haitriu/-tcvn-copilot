@@ -185,15 +185,37 @@ fs.mkdirSync(out, { recursive: true });
     // Tệp và khối lượng.
     await tab('Khối lượng & tệp');
     assert.ok(await studio.getByTestId('studio-quantities').locator('tbody tr').count() >= 8);
+    let stepFile;
     for (const [name, file, head] of [['STL để in 3D', 'cau-1-200.stl', null], ['3MF để in 3D', 'cau-1-200.3mf', 'PK'], ['STEP mở bằng CAD', 'cau.step', 'ISO-10303-21;'], ['Ảnh góc nhìn này', 'cau.png', '\x89PNG']]) {
       const [saved] = await Promise.all([page.waitForEvent('download'), button(name).click()]);
       assert.equal(saved.suggestedFilename(), file);
       const data = fs.readFileSync(await saved.path());
       assert.ok(data.length > 5000 && (!head || data.toString('latin1').startsWith(head)), name);
+      if (file.endsWith('.step')) stepFile = data;
       if (file.endsWith('.stl')) await studio.getByTestId('studio-reference').setInputFiles({ name: 'mo-hinh.stl', mimeType: 'model/stl', buffer: data });
     }
     // Tệp STL 1:200 vừa tải được mở lại làm mô hình tham chiếu: đơn vị mm nên dài dưới 2 m.
     assert.match(await studio.getByTestId('studio-reference-size').innerText(), /mo-hinh\.stl · [01],\d+ × [01],\d+ × [01](,\d+)? m/);
+    await button('Bỏ mô hình này').click();
+
+    // STEP: hộp 12 × 3 × 2 m vẽ bằng mm tại tọa độ hàng nghìn km, rồi chính tệp cầu vừa tải. Tệp hỏng thì báo lỗi, đang đọc thì dừng được.
+    const step = async file => { await studio.getByTestId('studio-reference').setInputFiles(file); };
+    const size = studio.getByTestId('studio-reference-size');
+    await step(path.join(__dirname, 'hop-12x3x2.step'));
+    await size.getByText('· 12 × 3 × 2 m · 1 khối', { exact: false }).waitFor({ timeout: 30000 });
+    assert.equal(await studio.getByText('Đơn vị trong tệp').count(), 0, 'STEP tự mang đơn vị');
+    await step({ name: 'hong.step', mimeType: 'model/step', buffer: Buffer.from('khong phai STEP') });
+    await studio.getByRole('alert').getByText('Không đọc được tệp STEP này', { exact: false }).waitFor({ timeout: 30000 });
+    await step({ name: 'cau.step', mimeType: 'model/step', buffer: stepFile });
+    await button('Dừng đọc').click();
+    await studio.getByText('Đang đọc cau.step', { exact: false }).waitFor({ state: 'detached' });
+    assert.match(await size.innerText(), /hop-12x3x2/, 'Dừng thì giữ mô hình cũ');
+    await step({ name: 'cau.step', mimeType: 'model/step', buffer: stepFile });
+    await size.getByText('cau.step', { exact: false }).waitFor({ timeout: 60000 });
+    const [, long, , solids] = (await size.innerText()).match(/· ([\d.,]+) × ([\d.,]+) × [\d.,]+ m · ([\d.]+) khối/);
+    assert.ok(Number(long.replace(',', '.')) > 100 && Number(solids) > 20, `Cầu đọc lại từ STEP: ${long} m, ${solids} khối`);
+    await page.waitForTimeout(900);
+    await shot('10-mo-step');
     await button('Bỏ mô hình này').click();
 
     // Lưu, đóng, mở lại thấy đúng bản đã lưu và biểu mẫu ngoài trang cũng theo.
