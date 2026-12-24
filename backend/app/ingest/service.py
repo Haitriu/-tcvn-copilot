@@ -18,20 +18,24 @@ def ingest_file(
     db: Session, stored_file: StoredFile, dataset_version_id: int | None, overrides: dict[str, Any] | None = None,
     scan: dict[str, Any] | None = None,
 ) -> SourceDocument:
-    """`scan` là phần chỉnh cho bản quét của kho pháp luật: khoảng trang, chỗ đọc sai và bảng chép lại."""
+    """`scan` là phần chỉnh cho bản quét của kho pháp luật: khoảng trang, chỗ đọc sai, từ đọc sai và bảng chép lại."""
     # Chỉ đọc bản quét của kho pháp luật. Số liệu trong hồ sơ rà soát không được lấy từ chữ nhận dạng.
     kind = db.scalar(select(Dataset.kind).join(DatasetVersion, DatasetVersion.dataset_id == Dataset.id)
                      .where(DatasetVersion.id == dataset_version_id))
     scans = ocr.read_pages if kind == "legal_corpus" and ocr.available() else None
     scan = scan or {}
     if scans and scan:
-        scans = ocr.corrected(ocr.within(scans, scan.get("first_page", 1), scan.get("last_page")), scan.get("misreads", []))
+        scans = ocr.corrected(ocr.within(scans, scan.get("first_page", 1), scan.get("last_page")),
+                              scan.get("misreads", []), scan.get("words"))
     raw = extract(Path(stored_file.path), stored_file.content_type, scans)
     put_tables(raw, scan.get("tables", []))
     parsed = parse(raw, overrides)
     # Nạp lại cùng tệp trong cùng phiên bản dữ liệu thì thay thế, không nhân đôi.
-    old = db.scalars(select(SourceDocument).where(
-        SourceDocument.stored_file_id == stored_file.id, SourceDocument.dataset_version_id == dataset_version_id)).all()
+    # Một tệp gồm nhiều quy chuẩn thì mỗi phần là một văn bản, chỉ thay đúng phần đang nạp.
+    same = [SourceDocument.stored_file_id == stored_file.id, SourceDocument.dataset_version_id == dataset_version_id]
+    if "first_page" in scan:
+        same.append(SourceDocument.doc_number == parsed.doc_number)
+    old = db.scalars(select(SourceDocument).where(*same)).all()
     for doc in old:
         db.execute(delete(Chunk).where(Chunk.source_document_id == doc.id))
         db.delete(doc)

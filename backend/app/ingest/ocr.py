@@ -64,8 +64,22 @@ def keep(lines: list[str]) -> list[str]:
     return kept
 
 
-def corrected(read: PageReader, misreads: list[dict[str, Any]]) -> PageReader:
-    """Sửa đầu dòng bị đọc sai, theo danh sách người đã đối chiếu với ảnh trang. Chữ khác danh sách thì giữ nguyên."""
+def _respell(words: dict[str, str]) -> Callable[[str], str]:
+    """Thay nguyên từ hoặc cụm từ, giữ kiểu chữ hoa. Chỉ dùng cho lỗi mà cách đọc sai không thể là chữ đúng trong tệp đó."""
+    if not words:
+        return lambda line: line
+    pattern = re.compile(r"\b(" + "|".join(map(re.escape, sorted(words, key=len, reverse=True))) + r")\b", re.IGNORECASE)
+
+    def fix(match: re.Match[str]) -> str:
+        found, right = match[0], words[match[0].lower()]
+        return right.upper() if found.isupper() else right[0].upper() + right[1:] if found[0].isupper() else right
+
+    return lambda line: pattern.sub(fix, line)
+
+
+def corrected(read: PageReader, misreads: list[dict[str, Any]], words: dict[str, str] | None = None) -> PageReader:
+    """Sửa đầu dòng bị đọc sai, theo danh sách người đã đối chiếu với ảnh trang, rồi sửa các từ hay bị đọc sai."""
+    respell = _respell(words or {})
 
     def wrapper(path: Path, pages: list[int]) -> dict[int, list[str]]:
         result = read(path, pages)
@@ -73,7 +87,7 @@ def corrected(read: PageReader, misreads: list[dict[str, Any]]) -> PageReader:
             for i, line in enumerate(lines := result.get(m["page"], [])):
                 if line.startswith(m["read"]):
                     lines[i] = m["printed"] + line.removeprefix(m["read"])
-        return result
+        return {page: [respell(line) for line in lines] for page, lines in result.items()}
 
     return wrapper
 

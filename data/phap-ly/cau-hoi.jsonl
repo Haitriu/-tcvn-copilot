@@ -47,3 +47,11 @@
 {"question": "Hai đường trục chính đô thị giao nhau thì làm nút cùng mức hay khác mức?", "expected": [{"doc_number": "QCVN 07-4:2023/BXD", "label": "Bảng 8"}], "at_date": "2026-12-24"}
 {"question": "Ống thoát nước mặt cầu cần diện tích và đường kính tối thiểu bao nhiêu?", "expected": [{"doc_number": "QCVN 07-4:2023/BXD", "label": "Mục 2.9.11.1 – Mục 2.9.11.2"}, {"doc_number": "QCVN 07-4:2023/BXD", "label": "Mục 2.9.11.3 – Mục 2.9.11.4"}], "at_date": "2026-12-24"}
 {"question": "Góc giao tối thiểu giữa các đường dẫn vào nút giao cùng mức là bao nhiêu độ?", "expected": [{"doc_number": "QCVN 07-4:2023/BXD", "label": "Mục 2.3.2.1"}], "at_date": "2026-12-24"}
+{"question": "Rãnh thoát nước mưa bên đường phải dốc tối thiểu bao nhiêu?", "expected": [{"doc_number": "QCVN 07-2:2023/BXD", "label": "Mục 2.2.4.2"}], "at_date": "2026-12-24"}
+{"question": "Cống thoát nước mưa ngoài đường phố có đường kính nhỏ nhất bao nhiêu?", "expected": [{"doc_number": "QCVN 07-2:2023/BXD", "label": "Mục 2.2.1 – Mục 2.2.2"}], "at_date": "2026-12-24"}
+{"question": "Ống thoát nước dưới đường có xe chạy phải chôn sâu ít nhất bao nhiêu?", "expected": [{"doc_number": "QCVN 07-2:2023/BXD", "label": "Mục 2.2.6"}], "at_date": "2026-12-24"}
+{"question": "Từ giếng thu nước mưa đến giếng thăm được nối ống dài tối đa bao nhiêu mét?", "expected": [{"doc_number": "QCVN 07-2:2023/BXD", "label": "Mục 2.2.9.3"}], "at_date": "2026-12-24"}
+{"question": "Đường trục chính đô thị cần độ chói trung bình bao nhiêu khi chiếu sáng ban đêm?", "expected": [{"doc_number": "QCVN 07-7:2023/BXD", "label": "Bảng 1"}], "at_date": "2026-12-24"}
+{"question": "Cầu thang bộ và cầu vượt cho người đi bộ cần độ rọi bao nhiêu lux?", "expected": [{"doc_number": "QCVN 07-7:2023/BXD", "label": "Bảng 8"}], "at_date": "2026-12-24"}
+{"question": "Hầm đường bộ dài bao nhiêu mét thì phải chiếu sáng nhân tạo ban ngày?", "expected": [{"doc_number": "QCVN 07-7:2023/BXD", "label": "Mục 2.3.1.4"}, {"doc_number": "QCVN 07-7:2023/BXD", "label": "Mục 2.3.1.2 – Mục 2.3.1.3"}], "at_date": "2026-12-24"}
+{"question": "Nút giao thông trong đô thị cần chiếu sáng mạnh hơn các đường dẫn tới bao nhiêu?", "expected": [{"doc_number": "QCVN 07-7:2023/BXD", "label": "Mục 2.6.3"}], "at_date": "2026-12-24"}

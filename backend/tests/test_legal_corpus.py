@@ -33,7 +33,7 @@ from app.retrieval.index import build_index, promote_index
 from app.validity.importer import import_docs_csv, import_relations_csv
 from app.validity.refs import extract_refs, normalize_ref
 from app.validity.service import resolve
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 
@@ -114,7 +114,7 @@ def test_shipped_files_agree(db: Session) -> None:
             assert load(db, stream).errors == []
     sources = json.loads((official.DATA / "nguon.json").read_text(encoding="utf-8"))
     cases = load_golden((official.DATA / "cau-hoi.jsonl").read_text(encoding="utf-8"))
-    assert len(cases) == 49 and {d for c in cases for d, _ in c.expected} == {s["doc_number"] for s in sources}
+    assert len(cases) == 57 and {d for c in cases for d, _ in c.expected} == {s["doc_number"] for s in sources}
     assert all(resolve(db, s["doc_number"], date(2026, 12, 22)).found for s in sources)
 
     def status(ref: str, at: date) -> str:
@@ -272,12 +272,18 @@ def test_copied_table_replaces_the_scanned_one() -> None:
 
 def test_copied_tables_match_the_urban_rules() -> None:
     """Hai lần chép độc lập từ cùng bảng in: bảng trong kho tra cứu và trị số trong bộ luật."""
-    item = next(i for i in json.loads((official.DATA / "nguon.json").read_text(encoding="utf-8")) if i.get("tables"))
-    tables = {t["title"].split(" —")[0]: t for t in json.loads((official.DATA / item["tables"]).read_text(encoding="utf-8"))}
-    assert list(tables) == [f"Bảng {n}" for n in range(1, 10)]
-    for t in tables.values():
-        assert len({len(row) for row in t["rows"]}) == 1 and all(cell.strip() for row in t["rows"] for cell in row)
-        assert all(item["first_page"] <= cut["page"] <= item["last_page"] for cut in t["cut"])
+    copied = {}
+    for item in json.loads((official.DATA / "nguon.json").read_text(encoding="utf-8")):
+        if "tables" not in item:
+            continue
+        found = json.loads((official.DATA / item["tables"]).read_text(encoding="utf-8"))
+        assert all(item["first_page"] <= cut["page"] <= item["last_page"] for t in found for cut in t["cut"])
+        copied[item["doc_number"]] = grids = {t["title"].split(" —")[0]: t for t in found if "rows" in t}
+        for t in grids.values():
+            assert len({len(row) for row in t["rows"]}) == 1 and all(cell.strip() for row in t["rows"] for cell in row)
+    assert {k: list(v) for k, v in copied.items()} == {
+        f"QCVN 07-{part}:2023/BXD": [f"Bảng {n}" for n in range(1, last + 1)] for part, last in ((4, 9), (2, 1), (7, 12))}
+    tables = copied["QCVN 07-4:2023/BXD"]
     rules = {r["id"]: r["thresholds"] for r in yaml.safe_load((official.DATA.parents[1] / "rules/do_thi_v1.yaml").read_text("utf-8"))}
     head, *rows = tables["Bảng 1"]["rows"]
 
@@ -368,3 +374,41 @@ def test_real_tesseract_reads_an_image_page(tmp_path: Path) -> None:
     scan.new_page().insert_image((0, 0, 595, 842), pixmap=text[0].get_pixmap(dpi=200))
     scan.save(tmp_path / "anh.pdf")
     assert "3.75" in " ".join(ocr.read_pages(tmp_path / "anh.pdf", [1])[1])
+
+
+def test_words_are_corrected_whole_and_keep_their_case() -> None:
+    words = {"hằm": "hầm", "tắt cả": "tất cả"}
+    pages = {1: ["Hằm chui, ĐƯỜNG HẰM và tắt cả hằm", "hằmm tắt đèn"]}
+    assert ocr.corrected(lambda *_: pages, [], words)(Path("x"), [1]) == {
+        1: ["Hầm chui, ĐƯỜNG HẦM và tất cả hầm", "hằmm tắt đèn"]}
+
+
+def test_figure_text_is_cut_and_leaves_its_caption() -> None:
+    raw = RawDocument([Line("Trước", 1), Line("Hình 1 rác", 1), Line("@ 0 ?", 1), Line("CHÚ DẪN", 1)], 1, [])
+    put_tables(raw, [{"title": "Hình 1", "cut": [{"page": 1, "from": "Hình 1", "to": "CHÚ"}]}])
+    assert [e.text for e in raw.elements] == ["Trước", "Hình 1", "CHÚ DẪN"]
+
+
+def test_parts_of_one_scan_are_separate_documents(db: Session, shop, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder, user, client, calls, body = shop
+    body[0] = _scan(tmp_path / "gop.pdf", 3)
+    item = json.loads((folder / "nguon.json").read_text())[0] | {"doc_type": "QCVN", "scan": True, "words": "chu.json",
+                                                                "sha256": hashlib.sha256(body[0]).hexdigest()}
+    parts = [item | {"doc_number": f"QCVN 07-{n}:2023/BXD", "first_page": n, "last_page": n} for n in (1, 2, 3)]
+    (folder / "chu.json").write_text(json.dumps({"hằm": "hầm"}))
+    monkeypatch.setattr(ocr, "available", lambda: True)
+    monkeypatch.setattr(ocr, "read_pages", lambda _, pages: {
+        p: ["1 QUY ĐỊNH CHUNG", "1.1 Phạm vi", f"Phần số {p} quy định về đường hằm trong đô thị."] for p in pages})
+
+    # Máy đã nạp phần đầu từ trước vẫn nhận thêm các phần mới của cùng tệp, và chỉ tải tệp một lần.
+    (folder / "nguon.json").write_text(json.dumps(parts[:1]))
+    assert len(official.load(db, client, user, folder)) == 1 and len(calls) == 1
+    (folder / "nguon.json").write_text(json.dumps(parts))
+    assert [d.doc_number for d in official.load(db, client, user, folder)] == [p["doc_number"] for p in parts[1:]]
+    assert len(calls) == 2 and official.load(db, client, user, folder) == [] and len(calls) == 2
+
+    texts = {d.doc_number: " ".join(db.scalars(select(Chunk.text).where(Chunk.source_document_id == d.id)))
+             for d in db.scalars(select(SourceDocument))}
+    assert list(texts) == [p["doc_number"] for p in parts]
+    assert all(f"Phần số {n} quy định về đường hầm" in t for n, t in enumerate(texts.values(), 1))
+    assert db.scalar(select(func.count()).select_from(DatasetFile)) == 1
