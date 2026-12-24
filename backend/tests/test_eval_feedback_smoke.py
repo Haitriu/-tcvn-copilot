@@ -68,8 +68,9 @@ def test_load_golden_valid_and_invalid() -> None:
 def test_metrics_hit_and_mrr(db: Session, corpus, tmp_path) -> None:
     emb = FakeEmbedder()
     r = Retriever(db, build_index(db, emb, root=tmp_path), emb)
-    m = evaluate_retriever(db, r, CASES, k=1)
-    assert m["hit@1"] == pytest.approx(0.75) and m["mrr"] == pytest.approx(0.75)  # ca cuối không có căn cứ từ vựng
+    cases = [*CASES[:3], GoldenCase("qwerty xyz", (("TCVN 1:2000", "Mục 3"),), date(2024, 1, 1))]
+    m = evaluate_retriever(db, r, cases, k=1)
+    assert m["hit@1"] == pytest.approx(0.75) and m["mrr"] == pytest.approx(0.75)  # ca cuối không trùng từ nào
     assert evaluate_retriever(db, r, [], k=1) == {"hit@1": 0.0, "mrr": 0.0}
 
 
@@ -86,8 +87,8 @@ def test_champion_challenger_gate(db: Session, corpus, tmp_path) -> None:
     promote_index(db, first.id)
 
     worse = build_index(db, emb, root=tmp_path)
-    would_promote, new, old = challenge(db, worse, emb, CASES, k=3, reranker=AntiReranker())
-    assert not would_promote and new.metrics["hit@3"] < old.metrics["hit@3"] and active_index(db).id == first.id
+    would_promote, new, old = challenge(db, worse, emb, CASES, k=1, reranker=AntiReranker())
+    assert not would_promote and new.metrics["hit@1"] < old.metrics["hit@1"] and active_index(db).id == first.id
 
     better = build_index(db, emb, root=tmp_path)
     would_promote, new, old = challenge(db, better, emb, CASES, k=3, reranker=OverlapReranker())

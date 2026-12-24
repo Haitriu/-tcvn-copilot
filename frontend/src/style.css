@@ -37,3 +37,4 @@ th { color:var(--muted); font-weight:600; }
   .row { align-items:stretch; } .row > div { flex:1 1 140px; min-width:0; } .row > .grow { flex-basis:100%; } .row > button.p { width:100%; }
   td,th { overflow-wrap:break-word; } .scroll td, .scroll th { min-width:64px; }
 }
+.passage { margin:8px 0; } .passage table { width:max-content; min-width:100%; } .passage :is(th,td) { max-width:170px; }

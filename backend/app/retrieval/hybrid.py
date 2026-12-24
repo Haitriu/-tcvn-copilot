@@ -1,4 +1,8 @@
-"""Truy xuất lai: BM25 + vector (cosine) hợp nhất bằng RRF, lọc hiệu lực, rerank tùy chọn."""
+"""Truy xuất lai: BM25 theo từ và một thứ hạng thứ hai, hợp nhất bằng RRF, lọc hiệu lực, rerank tùy chọn.
+
+Thứ hạng thứ hai là vector khi embedder hiểu nghĩa. Embedder băm từ không hiểu nghĩa và kéo kết quả xuống (đo trên bộ
+câu hỏi mẫu), nên khi đó dùng BM25 theo cả từ và cặp từ.
+"""
 
 from dataclasses import dataclass
 from datetime import date
@@ -10,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ingest.models import Chunk, SourceDocument
-from app.retrieval.embed import Embedder, tokens
+from app.retrieval.embed import Embedder, pairs, tokens
 from app.retrieval.index import load_index, public_corpus_chunks
 from app.retrieval.models import IndexVersion
 from app.retrieval.rerank import NoopReranker, Reranker
@@ -28,6 +32,22 @@ class Hit:
     rerank_score: float = 0.0
 
 
+class _BM25(BM25Okapi):
+    """BM25 với idf luôn dương. Công thức của thư viện cho 0 hoặc số âm khi từ có trong nửa số đoạn, nên kho nhỏ không tìm được gì."""
+
+    def _calc_idf(self, nd: dict[str, int]) -> None:
+        self.idf = {word: log(1 + (self.corpus_size - n + 0.5) / (n + 0.5)) for word, n in nd.items()}
+
+
+def _words_and_pairs(text: str) -> list[str]:
+    return tokens(text) + pairs(text) or ["_"]
+
+
+def _ranks(scores: np.ndarray, pool: int, *, positive: bool = False) -> dict[int, int]:
+    order = np.argsort(-scores, kind="stable")[:pool]
+    return {int(i): r for r, i in enumerate((i for i in order if not positive or scores[i] > 0), start=1)}
+
+
 class Retriever:
     def __init__(self, db: Session, version: IndexVersion, embedder: Embedder, reranker: Reranker | None = None) -> None:
         if version.embedder != embedder.name:
@@ -40,16 +60,17 @@ class Retriever:
         self.matrix = matrix if len(positions) == len(ids) else matrix[positions]
         self.ids = [ids[i] for i in positions]
         self.texts = [rows[i].text for i in self.ids]
-        self.bm25 = BM25Okapi([tokens(t) or ["_"] for t in self.texts]) if self.ids else None
+        self.bm25 = _BM25([tokens(t) or ["_"] for t in self.texts]) if self.ids else None
+        self.phrases = None if embedder.semantic or not self.ids else _BM25([_words_and_pairs(t) for t in self.texts])
         self._doc_of = {r.id: r.source_document_id for r in rows.values()}
         self._docs = {d.id: d for d in db.scalars(select(SourceDocument).where(SourceDocument.id.in_(set(self._doc_of.values()))))}
 
     def coverage(self, query: str, hits: list[Hit]) -> float:
-        """Phần từ của câu hỏi (từ hiếm nặng hơn) có trong đoạn khớp nhất, 0 đến 1. Từ kho không có thì nặng nhất."""
-        asked = set(tokens(query))
-        if not hits or not asked:
+        """Phần từ và cặp từ của câu hỏi (càng hiếm càng nặng) có trong đoạn khớp nhất, 0 đến 1. Từ kho không có thì nặng nhất."""
+        asked = set(_words_and_pairs(query))
+        if not hits or not tokens(query):
             return 0.0
-        words = [set(tokens(t)) for t in self.texts]
+        words = [set(_words_and_pairs(t)) for t in self.texts]
         # Không dùng idf của BM25: thư viện cho trị số âm với từ có trong hơn nửa số đoạn.
         weights = {t: log(1 + len(words) / (1 + sum(t in w for w in words))) for t in asked}
         found = [words[self.ids.index(h.chunk_id)] for h in hits]
@@ -66,14 +87,14 @@ class Retriever:
         if not self.ids:
             return []
         at = at_date or date.today()
-        dense = self.matrix @ self.embedder.embed([query])[0]
-        dense_order = list(np.argsort(-dense)[:pool])
-        bm = self.bm25.get_scores(tokens(query) or ["_"])
-        bm_order = [i for i in np.argsort(-bm)[:pool] if bm[i] > 0]
-        dense_rank = {int(i): r for r, i in enumerate(dense_order, start=1)}
-        bm_rank = {int(i): r for r, i in enumerate(bm_order, start=1)}
+        bm_rank = _ranks(self.bm25.get_scores(tokens(query) or ["_"]), pool, positive=True)
+        dense_rank: dict[int, int] = {}
+        if self.phrases is None:
+            dense_rank = second = _ranks(self.matrix @ self.embedder.embed([query])[0], pool)
+        else:
+            second = _ranks(self.phrases.get_scores(_words_and_pairs(query)), pool, positive=True)
         fused: dict[int, float] = {}
-        for ranks in (dense_rank, bm_rank):
+        for ranks in (second, bm_rank):
             for i, r in ranks.items():
                 fused[i] = fused.get(i, 0.0) + 1.0 / (RRF_K + r)
         cache: dict[int, bool] = {}

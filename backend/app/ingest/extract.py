@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from itertools import islice
 from pathlib import Path
 from statistics import median
+from typing import Any
 from zipfile import BadZipFile, ZipFile
 
 from app.ingest.ocr import PageReader
@@ -79,6 +80,31 @@ def extract(path: Path, content_type: str | None = None, read_scans: PageReader 
     if head.startswith(b"PK"):
         return _extract_docx(path)
     raise ValueError("Chỉ hỗ trợ tệp PDF hoặc DOCX")
+
+
+def put_tables(raw: RawDocument, tables: list[dict[str, Any]]) -> None:
+    """Thay chữ nhận dạng của bảng trong bản quét bằng bảng đã chép từ ảnh trang.
+
+    `cut` ghi dòng đầu của phần cần bỏ và dòng đầu của phần giữ lại sau đó. Không thấy dòng đầu thì không bỏ gì, chỉ thêm
+    bảng vào cuối trang, vì mỗi phiên bản Tesseract có thể đọc khác nhau.
+    """
+    for table in tables:
+        at = None
+        for cut in table["cut"]:
+            on_page = [i for i, e in enumerate(raw.elements) if e.page == cut["page"]]
+            if not on_page:
+                continue
+            start = next((i for i in on_page if isinstance(e := raw.elements[i], Line) and e.text.startswith(cut["from"])), None)
+            if start is None:
+                at = on_page[-1] + 1 if at is None else at
+                continue
+            stop = on_page[-1] + 1 if (keep := cut.get("to")) is None else next(
+                (i for i in on_page if i > start and isinstance(e := raw.elements[i], Line) and e.text.startswith(keep)), start + 1)
+            del raw.elements[start:stop]
+            at = start if at is None else at
+        if at is not None:
+            pages = [cut["page"] for cut in table["cut"]]
+            raw.elements[at:at] = [Line(table["title"], pages[0]), Table([list(r) for r in table["rows"]], pages[0], pages[-1])]
 
 
 def _inside(obj: dict, bboxes: list[tuple[float, float, float, float]]) -> bool:

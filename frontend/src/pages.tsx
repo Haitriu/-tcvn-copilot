@@ -33,6 +33,25 @@ function Msg({ ok, err }: { ok?: string; err?: string }) {
 
 // ---- Hỏi đáp ------------------------------------------------------------------------------
 type Answer = { answer: string; model: string | null; grounded: boolean; confidence: number; citations: { chunk_id: number; quote: string }[]; rejected_citations: number; sources: { chunk_id: number; label: string; text: string; doc_number: string | null; note: string | null }[] };
+/** Đoạn văn bản; các dòng dạng "| ô | ô |" hiện thành bảng, cuộn ngang được trên điện thoại. */
+function Passage({ text }: { text: string }) {
+  const blocks: { table: boolean; lines: string[] }[] = [];
+  for (const line of text.split("\n")) {
+    const table = /^\|.*\|$/.test(line);
+    if (blocks[blocks.length - 1]?.table !== table) blocks.push({ table, lines: [] });
+    blocks[blocks.length - 1].lines.push(line);
+  }
+  const cells = (line: string) => line.slice(1, -1).split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, "|").trim());
+  return <>{blocks.map((b, i) => {
+    if (!b.table || b.lines.length < 3 || !/^[|\s:-]+$/.test(b.lines[1])) return <pre key={i}>{b.lines.join("\n")}</pre>;
+    const [head, , ...rows] = b.lines;
+    return <div className="scroll passage" key={i} tabIndex={0} role="region" aria-label="Bảng, cuộn ngang để xem hết"><table>
+      <thead><tr>{cells(head).map((c, j) => <th key={j}>{c}</th>)}</tr></thead>
+      <tbody>{rows.map((r, k) => <tr key={k}>{cells(r).map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody>
+    </table></div>;
+  })}</>;
+}
+
 export function Ask() {
   const [q, setQ] = useState(""); const [at, setAt] = useState(""); const [res, setRes] = useState<Answer | null>(null);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState(""); const [sent, setSent] = useState<Record<number, string>>({});
@@ -59,7 +78,7 @@ export function Ask() {
         {res.rejected_citations > 0 && <p className="muted">{res.rejected_citations} trích dẫn không khớp nguyên văn đã bị loại.</p>}
         {res.citations.map((c, i) => <div className="quote" key={i}>“{c.quote}” <span className="muted">— đoạn #{c.chunk_id}</span></div>)}
         <h3>Nguồn truy xuất</h3>
-        {res.sources.map((s) => (<div className="card" key={s.chunk_id}><b>{s.doc_number && `${s.doc_number} · `}{s.label}</b> <span className="muted">#{s.chunk_id}</span>{s.note && <p className="msg warning">{s.note}</p>}<pre>{s.text}</pre>
+        {res.sources.map((s) => (<div className="card" key={s.chunk_id}><b>{s.doc_number && `${s.doc_number} · `}{s.label}</b> <span className="muted">#{s.chunk_id}</span>{s.note && <p className="msg warning">{s.note}</p>}<Passage text={s.text} />
           <p><button className="s" disabled={!!sent[s.chunk_id]} onClick={() => vote(s.chunk_id, "positive")}>👍 Đúng</button>{" "}
             <button className="s" disabled={!!sent[s.chunk_id]} onClick={() => vote(s.chunk_id, "negative")}>👎 Sai</button> {sent[s.chunk_id] && <span className="muted">đã ghi nhận</span>}</p></div>))}
       </>)}
@@ -134,7 +153,7 @@ export function Corpus({ canWrite }: { canWrite: boolean }) {
         {docs.data?.map((d) => <tr key={d.id}><td>{d.doc_number ?? <Badge v="warning" text="chưa rõ, nạp lại và ghi số hiệu" />}</td><td>{d.doc_type}</td><td>{d.title}{d.needs_ocr && <> <Badge v="warning" text="bản quét" /></>}</td><td>{d.page_count}</td>
           <td><button className="s" onClick={async () => setChunks(await get(`/documents/${d.id}/chunks`))}>Xem đoạn</button></td></tr>)}
       </tbody></table></div></div>
-    {chunks && <div className="card"><h2>Các đoạn ({chunks.length})</h2>{chunks.map((c) => <div key={c.id} style={{ marginBottom: 10 }}><b>{c.label}</b> <span className="muted">trang {c.page_from} · #{c.id}</span><pre>{c.text}</pre></div>)}</div>}
+    {chunks && <div className="card"><h2>Các đoạn ({chunks.length})</h2>{chunks.map((c) => <div key={c.id} style={{ marginBottom: 10 }}><b>{c.label}</b> <span className="muted">trang {c.page_from} · #{c.id}</span><Passage text={c.text} /></div>)}</div>}
   </>);
 }
 

@@ -37,3 +37,13 @@
 {"question": "Nhà thầu phải giao những tài liệu gì khi bàn giao công trình?", "expected": [{"doc_number": "207/2026/NĐ-CP", "label": "Điều 30 Khoản 2"}], "at_date": "2026-12-24"}
 {"question": "Thông tư về cấp công trình có hiệu lực từ ngày nào?", "expected": [{"doc_number": "34/2026/TT-BXD", "label": "Điều 4 Khoản 1 – Điều 4 Khoản 2"}], "at_date": "2026-12-24"}
 {"question": "Dự án đã quyết định đầu tư trước ngày 01/7/2026 thì cấp công trình xác định theo quy định nào?", "expected": [{"doc_number": "34/2026/TT-BXD", "label": "Điều 5 Khoản 1"}, {"doc_number": "207/2026/NĐ-CP", "label": "Điều 53 Khoản 1"}], "at_date": "2026-12-24"}
+{"question": "Tĩnh không tối thiểu dưới cầu vượt qua đường bộ trong đô thị là bao nhiêu?", "expected": [{"doc_number": "QCVN 07-4:2023/BXD", "label": "Mục 2.9.6.1"}], "at_date": "2026-12-24"}
+{"question": "Lan can cầu trong đô thị phải cao tối thiểu bao nhiêu?", "expected": [{"doc_number": "QCVN 07-4:2023/BXD", "label": "Mục 2.9.10"}], "at_date": "2026-12-24"}
+{"question": "Đường chính đô thị tốc độ 60 km/h cần mỗi làn xe rộng bao nhiêu mét?", "expected": [{"doc_number": "QCVN 07-4:2023/BXD", "label": "Bảng 3"}], "at_date": "2026-12-24"}
+{"question": "Tầm nhìn dừng xe tối thiểu ở tốc độ thiết kế 60 km/h trên đường đô thị là bao nhiêu?", "expected": [{"doc_number": "QCVN 07-4:2023/BXD", "label": "Bảng 1"}], "at_date": "2026-12-24"}
+{"question": "Đường lên cầu vượt được dốc tối đa bao nhiêu khi có xe thô sơ?", "expected": [{"doc_number": "QCVN 07-4:2023/BXD", "label": "Mục 2.2.2.3"}], "at_date": "2026-12-24"}
+{"question": "Vỉa hè đường cấp khu vực phải rộng ít nhất bao nhiêu?", "expected": [{"doc_number": "QCVN 07-4:2023/BXD", "label": "Bảng 6"}], "at_date": "2026-12-24"}
+{"question": "Hầm đường bộ đô thị dài bao nhiêu thì phải có hầm thoát hiểm?", "expected": [{"doc_number": "QCVN 07-4:2023/BXD", "label": "Mục 2.10.4.1"}], "at_date": "2026-12-24"}
+{"question": "Hai đường trục chính đô thị giao nhau thì làm nút cùng mức hay khác mức?", "expected": [{"doc_number": "QCVN 07-4:2023/BXD", "label": "Bảng 8"}], "at_date": "2026-12-24"}
+{"question": "Ống thoát nước mặt cầu cần diện tích và đường kính tối thiểu bao nhiêu?", "expected": [{"doc_number": "QCVN 07-4:2023/BXD", "label": "Mục 2.9.11.1 – Mục 2.9.11.2"}, {"doc_number": "QCVN 07-4:2023/BXD", "label": "Mục 2.9.11.3 – Mục 2.9.11.4"}], "at_date": "2026-12-24"}
+{"question": "Góc giao tối thiểu giữa các đường dẫn vào nút giao cùng mức là bao nhiêu độ?", "expected": [{"doc_number": "QCVN 07-4:2023/BXD", "label": "Mục 2.3.2.1"}], "at_date": "2026-12-24"}

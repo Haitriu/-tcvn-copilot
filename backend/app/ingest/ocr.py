@@ -20,6 +20,7 @@ PAGE_TIMEOUT = 120
 _CHAPTER = re.compile(r"^[\W_]*(Chương|CHƯƠNG|Phụ lục|PHỤ LỤC)\s+([IVXTHLl|1ÏỊÍ]{1,6})$")
 # Đầu khoản dính vết bẩn ("__ 6. Chủ đầu tư", "| 11. Tổ chức") hoặc dấu chấm đọc thành dấu phẩy.
 _CLAUSE = re.compile(r"^[\s\-–—_.|“\"]*(\d{1,2})[.,]\s+(?=[A-ZÀ-ỸĐ])")
+_KMH = re.compile(r"\bkm[ií]h\b")
 _ROMAN = str.maketrans({"T": "I", "l": "I", "|": "I", "1": "I", "L": "I", "Ï": "I", "Ị": "I", "Í": "I", "H": "II"})
 type PageReader = Callable[[Path, list[int]], dict[int, list[str]]]
 
@@ -59,7 +60,7 @@ def keep(lines: list[str]) -> list[str]:
         good = sum(c.isalnum() for c in solid)
         if solid and 2 * good >= len(solid) and (any(c.isdigit() for c in solid) or good >= 2):
             chapter = _CHAPTER.match(line.strip())
-            kept.append(f"{chapter[1]} {chapter[2].translate(_ROMAN)}" if chapter else _CLAUSE.sub(r"\1. ", line))
+            kept.append(f"{chapter[1]} {chapter[2].translate(_ROMAN)}" if chapter else _KMH.sub("km/h", _CLAUSE.sub(r"\1. ", line)))
     return kept
 
 
@@ -77,9 +78,9 @@ def corrected(read: PageReader, misreads: list[dict[str, Any]]) -> PageReader:
     return wrapper
 
 
-def up_to(read: PageReader, last_page: int) -> PageReader:
-    """Chỉ đọc đến `last_page`, khi phần sau là biểu mẫu hoặc bị con dấu che nên sẽ gắn sai nhãn."""
-    return lambda path, pages: read(path, [p for p in pages if p <= last_page])
+def within(read: PageReader, first: int, last: int | None) -> PageReader:
+    """Chỉ đọc một khoảng trang, khi tệp gồm nhiều quy chuẩn hoặc phần sau bị con dấu che nên sẽ gắn sai nhãn."""
+    return lambda path, pages: read(path, [p for p in pages if first <= p and (last is None or p <= last)])
 
 
 def read_pages(path: Path, pages: list[int]) -> dict[int, list[str]]:

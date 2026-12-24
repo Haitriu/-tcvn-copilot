@@ -64,8 +64,11 @@ def load(db: Session, client: httpx.Client, user: User, folder: Path = DATA) -> 
         if report.error_count:
             raise ValueError(f"{name}: {report.errors}")
     # Bản quét không có Tesseract thì chưa nạp, để lần chạy sau khi cài vẫn nạp được.
-    missing = [i for i in json.loads((folder / "nguon.json").read_text(encoding="utf-8"))
-               if not _loaded(db, i["sha256"]) and (not i.get("scan") or ocr.available())]
+    items = json.loads((folder / "nguon.json").read_text(encoding="utf-8"))
+    for item in items:
+        if name := item.get("tables"):
+            item["tables"] = json.loads((folder / name).read_text(encoding="utf-8"))
+    missing = [i for i in items if not _loaded(db, i["sha256"]) and (not i.get("scan") or ocr.available())]
     # Tải hết trước khi tách chữ: máy chủ trả lỗi 400 khi kết nối bị bỏ không vài giây rồi dùng lại.
     files = [download(client, item["url"], item["sha256"]) for item in missing]
     added = []
@@ -75,7 +78,7 @@ def load(db: Session, client: httpx.Client, user: User, folder: Path = DATA) -> 
         db.add(DatasetFile(dataset_version_id=version.id, stored_file_id=stored.id, source=item["url"],
                            license=item["license"], confidential=False))
         added.append(ingest_file(db, stored, version.id, {k: item[k] for k in ("doc_number", "doc_type", "title")},
-                                 item.get("misreads"), item.get("last_page")))
+                                 {k: item[k] for k in ("first_page", "last_page", "misreads", "tables") if k in item}))
         audit(db, user.id, "corpus.upload", "stored_file", stored.id, source=item["url"], name=stored.original_name)
         db.commit()
     return added
