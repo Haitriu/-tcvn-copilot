@@ -86,7 +86,8 @@ def put_tables(raw: RawDocument, tables: list[dict[str, Any]]) -> None:
     """Thay chữ nhận dạng của bảng trong bản quét bằng bảng đã chép từ ảnh trang.
 
     `cut` ghi dòng đầu của phần cần bỏ và dòng đầu của phần giữ lại sau đó. Không thấy dòng đầu thì không bỏ gì, chỉ thêm
-    bảng vào cuối trang, vì mỗi phiên bản Tesseract có thể đọc khác nhau.
+    bảng vào cuối trang, vì mỗi phiên bản Tesseract có thể đọc khác nhau. Không có `rows` thì chỉ bỏ chữ rác của hình vẽ và
+    đặt dòng `title` vào chỗ đó.
     """
     for table in tables:
         at = None
@@ -104,7 +105,8 @@ def put_tables(raw: RawDocument, tables: list[dict[str, Any]]) -> None:
             at = start if at is None else at
         if at is not None:
             pages = [cut["page"] for cut in table["cut"]]
-            raw.elements[at:at] = [Line(table["title"], pages[0]), Table([list(r) for r in table["rows"]], pages[0], pages[-1])]
+            grid = [Table([list(r) for r in table["rows"]], pages[0], pages[-1])] if "rows" in table else []
+            raw.elements[at:at] = [Line(table["title"], pages[0]), *grid]
 
 
 def _inside(obj: dict, bboxes: list[tuple[float, float, float, float]]) -> bool:

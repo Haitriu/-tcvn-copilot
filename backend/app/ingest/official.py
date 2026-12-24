@@ -47,13 +47,13 @@ def download(client: httpx.Client, url: str, sha256: str) -> bytes:
     return bytes(data)
 
 
-def _loaded(db: Session, sha256: str) -> bool:
+def _loaded(db: Session, sha256: str, doc_number: str) -> bool:
     return db.scalar(
         select(SourceDocument.id)
         .join(StoredFile, StoredFile.id == SourceDocument.stored_file_id)
         .join(DatasetVersion, DatasetVersion.id == SourceDocument.dataset_version_id)
         .join(Dataset, Dataset.id == DatasetVersion.dataset_id)
-        .where(StoredFile.sha256 == sha256, Dataset.kind == "legal_corpus").limit(1)) is not None
+        .where(StoredFile.sha256 == sha256, SourceDocument.doc_number == doc_number, Dataset.kind == "legal_corpus").limit(1)) is not None
 
 
 def load(db: Session, client: httpx.Client, user: User, folder: Path = DATA) -> list[SourceDocument]:
@@ -66,19 +66,22 @@ def load(db: Session, client: httpx.Client, user: User, folder: Path = DATA) -> 
     # Bản quét không có Tesseract thì chưa nạp, để lần chạy sau khi cài vẫn nạp được.
     items = json.loads((folder / "nguon.json").read_text(encoding="utf-8"))
     for item in items:
-        if name := item.get("tables"):
-            item["tables"] = json.loads((folder / name).read_text(encoding="utf-8"))
-    missing = [i for i in items if not _loaded(db, i["sha256"]) and (not i.get("scan") or ocr.available())]
+        for key in ("tables", "words"):
+            if name := item.get(key):
+                item[key] = json.loads((folder / name).read_text(encoding="utf-8"))
+    missing = [i for i in items if not _loaded(db, i["sha256"], i["doc_number"]) and (not i.get("scan") or ocr.available())]
     # Tải hết trước khi tách chữ: máy chủ trả lỗi 400 khi kết nối bị bỏ không vài giây rồi dùng lại.
-    files = [download(client, item["url"], item["sha256"]) for item in missing]
+    # Nhiều quy chuẩn có thể nằm trong một tệp, nên mỗi địa chỉ chỉ tải một lần.
+    files = {url: download(client, url, sha256) for url, sha256 in dict.fromkeys((i["url"], i["sha256"]) for i in missing)}
     added = []
-    for item, data in zip(missing, files, strict=True):
-        stored = save_upload(db, io.BytesIO(data), item["url"].rsplit("/", 1)[-1], "application/pdf")
+    for item in missing:
+        stored = save_upload(db, io.BytesIO(files[item["url"]]), item["url"].rsplit("/", 1)[-1], "application/pdf")
         version = draft_version(db, CORPUS, "legal_corpus", user.id)
-        db.add(DatasetFile(dataset_version_id=version.id, stored_file_id=stored.id, source=item["url"],
-                           license=item["license"], confidential=False))
+        if db.get(DatasetFile, (version.id, stored.id)) is None:
+            db.add(DatasetFile(dataset_version_id=version.id, stored_file_id=stored.id, source=item["url"],
+                               license=item["license"], confidential=False))
         added.append(ingest_file(db, stored, version.id, {k: item[k] for k in ("doc_number", "doc_type", "title")},
-                                 {k: item[k] for k in ("first_page", "last_page", "misreads", "tables") if k in item}))
+                                 {k: item[k] for k in ("first_page", "last_page", "misreads", "tables", "words") if k in item}))
         audit(db, user.id, "corpus.upload", "stored_file", stored.id, source=item["url"], name=stored.original_name)
         db.commit()
     return added

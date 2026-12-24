@@ -1,0 +1,77 @@
+[
+{"title": "Bảng 1 — Yêu cầu chiếu sáng các loại đường cho xe cơ giới", "cut": [{"page": 95, "from": "Bảng 1", "to": "2.2.2.2"}], "rows": [
+  ["Cấp đường", "Đặc điểm", "Độ chói trung bình (Ltb), cd/m²", "Độ đồng đều độ chói chung (Uo)", "Độ đồng đều độ chói dọc (Ud)", "Độ tăng ngưỡng tối đa (TI), %", "Tỷ số độ rọi hè đường (SR)"],
+  ["A. Đường cao tốc đô thị", "Tốc độ cao, lưu lượng lớn, không có phương tiện thô sơ", "2,0", "0,4", "0,7", "10", "0,5"],
+  ["B. Đường trục chính, đường chính, đường liên khu vực đô thị", "Có dải phân cách", "1,5", "0,4", "0,7", "10", "0,5"],
+  ["B. Đường trục chính, đường chính, đường liên khu vực đô thị", "Không dải phân cách", "2,0", "0,4", "0,7", "10", "0,5"],
+  ["C. Đường cấp khu vực có hoạt động buôn bán", "Có dải phân cách", "1,0", "0,4", "0,6", "15", "0,5"],
+  ["C. Đường cấp khu vực có hoạt động buôn bán", "Không dải phân cách", "1,5", "0,4", "0,6", "15", "0,5"],
+  ["D. Đường cấp khu vực", "Môi trường ánh sáng hai bên hè đường: sáng", "0,7", "0,3", "0,4", "20", "0,5"],
+  ["D. Đường cấp khu vực", "Môi trường ánh sáng hai bên hè đường: tối", "0,5", "0,3", "0,4", "20", "0,5"],
+  ["E. Đường cấp nội bộ", "–", "0,3", "0,3", "0,4", "20", "0,5"]]},
+{"title": "Bảng 2 — Phân loại cấp chiếu sáng đường hầm", "cut": [{"page": 96, "from": "Bảng 2 —", "to": "CHÚ THÍCH: Dấu"}], "rows": [
+  ["Cấp chiếu sáng", "Lưu lượng cao, giao thông hỗn hợp", "Lưu lượng cao, giao thông riêng cơ giới", "Lưu lượng trung bình, giao thông hỗn hợp", "Lưu lượng trung bình, giao thông riêng cơ giới", "Lưu lượng thấp, giao thông hỗn hợp", "Lưu lượng thấp, giao thông riêng cơ giới"],
+  ["1", "–", "–", "–", "–", "–", "x"],
+  ["2", "–", "–", "–", "x", "x", "–"],
+  ["3", "–", "x", "x", "–", "–", "–"],
+  ["4", "x", "–", "–", "–", "–", "–"]]},
+{"title": "Bảng 3 — Phân loại lưu lượng giao thông", "cut": [{"page": 96, "from": "Bảng 3 —", "to": "1) Số lượng"}], "rows": [
+  ["Loại lưu lượng giao thông", "Số lượng xe/giờ 1), đường một làn", "Số lượng xe/giờ 1), đường hai làn"],
+  ["Cao", "> 1 500", "> 400"],
+  ["Trung bình", "≥ 500; ≤ 1 500", "≥ 100; ≤ 400"],
+  ["Thấp", "< 500", "< 100"]]},
+{"title": "hầm và hai vùng ngoài hầm (Hình 1).", "cut": [{"page": 97, "from": "hầm và hai vùng ngoài", "to": "Hình 1"}]},
+{"title": "Bảng 4 — Khoảng cách dừng (SD) theo các tốc độ thiết kế khác nhau", "cut": [{"page": 97, "from": "Bảng 4 —", "to": "CHÚ THÍCH 1"}], "rows": [
+  ["Tốc độ thiết kế, km/h", "Khoảng cách dừng, m"],
+  ["120", "215"],
+  ["100", "160"],
+  ["85", "120"],
+  ["70", "90"],
+  ["60", "70"],
+  ["50", "50"]]},
+{"title": "Bảng 5 — Giá trị k theo cấp chiếu sáng đường hầm và tốc độ giới hạn của dòng xe", "cut": [{"page": 98, "from": "Bảng 5 —", "to": "CHÚ THÍCH"}], "rows": [
+  ["Cấp chiếu sáng đường hầm", "Giá trị k cho tốc độ giới hạn 50 ÷ 70 km/h", "Giá trị k cho tốc độ giới hạn 80 ÷ 100 km/h", "Giá trị k cho tốc độ giới hạn 110 ÷ 120 km/h"],
+  ["4", "0,05", "0,06", "0,10"],
+  ["3", "0,04", "0,05", "0,07"],
+  ["2", "0,03", "0,04", "0,05"],
+  ["1", "0,02", "0,03", "0,04"]]},
+{"title": "CHÚ THÍCH: Vùng chuyển tiếp bắt đầu ngay sau vùng cửa vào hầm.", "cut": [{"page": 99, "from": "CHÚ THÍCH: Vùng chuyển tiếp", "to": "CHỦ DẪN"}]},
+{"title": "Bảng 6 — Độ chói mặt đường vùng trong hầm (LTR)", "cut": [{"page": 100, "from": "Bảng 6 —", "to": "CHÚ THÍCH"}], "rows": [
+  ["Cấp chiếu sáng đường hầm", "Độ chói trung bình, cd/m², ở tốc độ giới hạn 50 ÷ 70 km/h", "Độ chói trung bình, cd/m², ở tốc độ giới hạn 80 ÷ 100 km/h", "Độ chói trung bình, cd/m², ở tốc độ giới hạn 110 ÷ 120 km/h"],
+  ["4", "3", "6", "10"],
+  ["3", "2", "4", "6"],
+  ["2", "1,5", "2", "4"],
+  ["1", "–", "0,5", "1,5"]]},
+{"title": "Bảng 7 — Độ đồng đều độ chói mặt đường vùng trong hầm", "cut": [{"page": 100, "from": "Bảng 7 —", "to": "2.3.4.4.3"}], "rows": [
+  ["Cấp chiếu sáng hầm", "Độ đồng đều chung, Uo", "Độ đồng đều dọc, Ud"],
+  ["4", "≥ 0,4", "≥ 0,7"],
+  ["3", "≥ 0,4", "≥ 0,6"],
+  ["2", "≥ 0,4", "≥ 0,6"],
+  ["1", "–", "–"]]},
+{"title": "Bảng 8 — Yêu cầu chiếu sáng đường đi bộ, xe đạp", "cut": [{"page": 101, "from": "Bảng 8 —"}, {"page": 102, "from": "Bảng 8", "to": "2.5"}], "rows": [
+  ["Loại đường", "Độ rọi mặt đường trung bình (En,tb), lx", "Độ rọi mặt đường tối thiểu (En,min), lx", "Độ rọi bán trụ (Ebt), lx"],
+  ["1. Phố buôn bán có giao thông hỗn hợp: đô thị loại đặc biệt, loại I và loại II", "25", "10", "10"],
+  ["1. Phố buôn bán có giao thông hỗn hợp: đô thị loại III, loại IV và loại V", "20", "8", "8"],
+  ["2. Phố buôn bán dành riêng đi bộ: đô thị loại đặc biệt, loại I và loại II", "15", "5", "5"],
+  ["2. Phố buôn bán dành riêng đi bộ: đô thị loại III, loại IV và loại V", "10", "3", "4"],
+  ["3. Đường đi bộ, xe đạp ở công viên, vườn hoa và các khu vực khác với lưu lượng người cao (> 6 người/10 m² đường)", "15", "5", "5"],
+  ["3. Đường đi bộ, xe đạp ở công viên, vườn hoa và các khu vực khác với lưu lượng người trung bình (3 ÷ 6 người/10 m² đường)", "8", "4", "3"],
+  ["3. Đường đi bộ, xe đạp ở công viên, vườn hoa và các khu vực khác với lưu lượng người thấp (≤ 2 người/10 m² đường)", "5", "2", "2"],
+  ["4. Cầu thang bộ, cầu vượt", "40", "20", "10"]]},
+{"title": "Bảng 9 — Yêu cầu độ rọi đường hầm dành cho người đi bộ và xe đạp", "cut": [{"page": 102, "from": "Bảng 9 —", "to": "2.6 "}], "rows": [
+  ["Thời gian", "Độ rọi mặt đường trung bình (En,tb), lx", "Độ rọi mặt đường tối thiểu (En,min), lx", "Độ rọi bán trụ (Ebt), lx"],
+  ["Ban ngày", "100", "50", "25"],
+  ["Ban đêm", "40", "20", "10"]]},
+{"title": "Bảng 10 — Yêu cầu độ rọi mặt đường vùng xung đột giao thông", "cut": [{"page": 103, "from": "Bảng 10 —", "to": "2.7 "}], "rows": [
+  ["Vị trí vùng xung đột giao thông theo cấp đường", "Độ rọi trung bình (En,tb), lx", "Độ đồng đều độ rọi, Uo(E)", "Độ rọi bán trụ (Ebt), lx"],
+  ["Đường cấp A, B, C", "30", "0,4", "10"],
+  ["Đường cấp D, E", "20", "0,4", "5"]]},
+{"title": "Bảng 11 — Yêu cầu chiếu sáng sân ga, bến cảng, bến xe, bãi đỗ xe ngoài trời", "cut": [{"page": 104, "from": "Bảng 11 —", "to": "2.10"}], "rows": [
+  ["Đối tượng chiếu sáng", "Độ rọi mặt đường trung bình (En,tb), lx", "Độ rọi mặt đường tối thiểu (En,min), lx", "Độ rọi bán trụ (Ebt), lx"],
+  ["1. Trong đô thị", "30", "10", "10"],
+  ["2. Ngoài đô thị", "20", "5", "5"]]},
+{"title": "Bảng 12 — Yêu cầu độ rọi mặt ngang trung bình và tối thiểu của ga tàu điện", "cut": [{"page": 104, "from": "Bảng 12 -", "to": "2.11"}], "rows": [
+  ["Đặc điểm vỏ bao che nhà ga", "Ban ngày, En,tb, lx", "Ban ngày, En,min, lx", "Ban đêm, En,tb, lx", "Ban đêm, En,min, lx"],
+  ["1. Mở lấy ánh sáng ban ngày", "–", "–", "50", "30"],
+  ["2. Đóng kín", "200", "100", "100", "50"]]}
+]

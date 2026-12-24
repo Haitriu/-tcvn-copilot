@@ -47,7 +47,7 @@ Sau khi đã mở hệ thống ít nhất một lần, mở thêm một cửa s�
 bash nap-phap-ly.sh
 ```
 
-Lệnh tải Luật Đường bộ (bản gốc và bản hợp nhất), Luật Xây dựng 135/2025/QH15, Nghị định 217/2026/NĐ-CP và 207/2026/NĐ-CP, Thông tư 34/2026/TT-BXD, QCVN 07-4:2023/BXD cùng Thông tư 57/2024/TT-BGTVT kèm QCVN 117:2024/BGTVT từ kho văn bản Chính phủ, mất vài phút. Khi được hỏi, gõ `c` để dùng. Sau đó thử mục **Hỏi đáp** và **Hiệu lực**.
+Lệnh tải Luật Đường bộ (bản gốc và bản hợp nhất), Luật Xây dựng 135/2025/QH15, Nghị định 217/2026/NĐ-CP và 207/2026/NĐ-CP, Thông tư 34/2026/TT-BXD, ba phần của QCVN 07:2023/BXD (07-2 thoát nước, 07-4 giao thông đô thị, 07-7 chiếu sáng) cùng Thông tư 57/2024/TT-BGTVT kèm QCVN 117:2024/BGTVT từ kho văn bản Chính phủ, mất vài phút. Khi được hỏi, gõ `c` để dùng. Sau đó thử mục **Hỏi đáp** và **Hiệu lực**.
 
 Luật Xây dựng là bản quét nên cần Tesseract để đọc chữ. Chưa cài thì lệnh bỏ qua luật này. Trên Ubuntu hoặc WSL2:
 
@@ -55,7 +55,7 @@ Luật Xây dựng là bản quét nên cần Tesseract để đọc chữ. Chư
 sudo apt-get install -y tesseract-ocr-vie
 ```
 
-Trên 49 câu hỏi mẫu, 35 câu có điều khoản đúng trong 5 kết quả đầu. Hãy luôn đọc điều khoản gốc. Chữ đọc từ bản quét có thể sai dấu, sai số nên kết quả luôn kèm lời nhắc và số trang. QCVN 07:2023/BXD mới tra được phần 07-4 (giao thông đô thị); chín phần còn lại chỉ tra được hiệu lực.
+Trên 57 câu hỏi mẫu, 41 câu có điều khoản đúng trong 5 kết quả đầu. Hãy luôn đọc điều khoản gốc. Chữ đọc từ bản quét có thể sai dấu, sai số nên kết quả luôn kèm lời nhắc và số trang. QCVN 07:2023/BXD mới tra được ba phần 07-2, 07-4 và 07-7; bảy phần còn lại chỉ tra được hiệu lực.
 
 ## 5. Dùng gói Claude hoặc ChatGPT của bạn (tùy chọn)
 
