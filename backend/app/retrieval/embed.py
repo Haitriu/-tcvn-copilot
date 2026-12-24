@@ -12,6 +12,7 @@ import numpy as np
 class Embedder(Protocol):
     name: str
     dim: int
+    semantic: bool  # vector có mang nghĩa hay chỉ băm từ
 
     def embed(self, texts: list[str]) -> np.ndarray: ...
 
@@ -26,17 +27,23 @@ def tokens(text: str) -> list[str]:
     return re.findall(r"\w+", fold(text))
 
 
+def pairs(text: str) -> list[str]:
+    """Cặp âm tiết liền nhau. Phần lớn từ tiếng Việt có hai âm tiết, ví dụ "tĩnh không", "lan can"."""
+    return [f"{a} {b}" for a, b in itertools.pairwise(tokens(text))]
+
+
 class FakeEmbedder:
     """Băm unigram + bigram từ vào vector 256 chiều rồi chuẩn hoá L2. Chỉ dùng cho test/dev."""
 
     name = "fake-hash-256"
     dim = 256
+    semantic = False
 
     def embed(self, texts: list[str]) -> np.ndarray:
         out = np.zeros((len(texts), self.dim), dtype=np.float32)
         for i, text in enumerate(texts):
             toks = tokens(text)
-            for gram in toks + [f"{a} {b}" for a, b in itertools.pairwise(toks)]:
+            for gram in toks + pairs(text):
                 h = int.from_bytes(hashlib.blake2b(gram.encode(), digest_size=8).digest(), "big")
                 out[i, h % self.dim] += 1.0 if h & 1 << 40 else -1.0
         norms = np.linalg.norm(out, axis=1, keepdims=True)
@@ -48,6 +55,7 @@ class BgeM3Embedder:
 
     name = "bge-m3"
     dim = 1024
+    semantic = True
 
     def __init__(self, model_name: str = "BAAI/bge-m3", batch_size: int = 16) -> None:
         try:

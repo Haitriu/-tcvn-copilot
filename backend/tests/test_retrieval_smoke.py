@@ -124,8 +124,29 @@ def test_hybrid_ranks_reported_and_reranker_used(db: Session, corpus, tmp_path) 
     r = make_retriever(db, tmp_path, OverlapReranker())
     hits = r.search("tầm nhìn tối thiểu", k=2, at_date=date(2024, 1, 1))
     assert hits[0].chunk_id == corpus["TCVN 4054:2005"][1] and hits[0].rerank_score > 0
-    assert hits[0].bm25_rank is not None and hits[0].dense_rank is not None
+    assert hits[0].bm25_rank is not None and hits[0].dense_rank is None  # vector băm từ không được tính
     assert r.search("", k=2) is not None
+
+
+def test_vectors_count_only_when_the_embedder_understands_meaning(db: Session, corpus, tmp_path) -> None:
+    class Meaning(FakeEmbedder):
+        semantic = True
+
+    version = build_index(db, FakeEmbedder(), root=tmp_path)
+    hits = Retriever(db, version, Meaning()).search("tầm nhìn tối thiểu", k=2, at_date=date(2024, 1, 1))
+    assert hits[0].chunk_id == corpus["TCVN 4054:2005"][1] and hits[0].dense_rank is not None
+
+
+def test_word_pairs_beat_the_same_syllables_apart() -> None:
+    """"tĩnh không" là một từ; đoạn có "tĩnh" và "không" rời nhau nói chuyện khác."""
+    from app.retrieval.hybrid import _BM25, _ranks, _words_and_pairs
+
+    texts = ["xe không được đỗ khi mạng tĩnh tải", "tĩnh không dưới cầu là năm mét", "chiều rộng làn xe", "bán kính cong nằm", "độ dốc dọc"]
+    scores = _BM25([_words_and_pairs(t) for t in texts]).get_scores(_words_and_pairs("tĩnh không"))
+    assert scores[1] > scores[0] > 0 and _ranks(scores, 5, positive=True) == {1: 1, 0: 2}
+    assert _words_and_pairs("") == ["_"]
+    # Kho chỉ có một đoạn vẫn phải tìm được đoạn đó.
+    assert _BM25([_words_and_pairs(texts[1])]).get_scores(_words_and_pairs("tĩnh không"))[0] > 0
 
 
 def test_embedder_mismatch_rejected_and_empty_corpus(db: Session, tmp_path) -> None:

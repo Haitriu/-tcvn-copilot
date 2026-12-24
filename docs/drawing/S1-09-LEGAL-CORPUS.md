@@ -54,7 +54,7 @@ quy tắc hay ngưỡng. Bàn giao S1-10 để xử lý các bước pháp lý v
 
 - Câu hỏi được soạn trước khi đo và không sửa theo kết quả. Người soạn cũng là người viết bộ tách, nên cần người khác duyệt lại.
 - **Bản quét (thêm sau):** 135/2025/QH15 được đọc bằng Tesseract, đủ 95 điều theo đúng thứ tự và 8 chương. Kho có 1.253 đoạn. Trên 28 câu (thêm 8 câu về Luật Xây dựng, soạn trước khi đo): `hit@5` 0,57, MRR 0,49; riêng 20 câu cũ giảm từ 13 xuống 12 câu vì kho lớn hơn.
-- Chưa nạp 15/2023/TT-BXD (QCVN 07:2023/BXD): 10 phần đánh số riêng và nhiều bảng mất kẻ khi quét, mục bị gán nhầm vào Điều 3 của thông tư. Chưa nạp 146/2026/VBHN-LQ-VPQH vì gồm sửa đổi có hiệu lực từ 01/3/2027.
+- Từ 15/2023/TT-BXD mới nạp phần QCVN 07-4:2023/BXD (trang 46 đến 71), bảng chép lại trong `data/phap-ly/bang-qcvn-07-4.json`. Chưa nạp chín phần còn lại. Chưa nạp 146/2026/VBHN-LQ-VPQH vì gồm sửa đổi có hiệu lực từ 01/3/2027.
 - Chỉ đọc bản quét của kho pháp luật. Hồ sơ rà soát dạng quét vẫn báo cần OCR, vì số liệu nhận dạng có thể sai. Trong bảng hiệu lực, ngày của các bản này được đọc trên ảnh trang.
 - Trang 66 của 49/VBHN-VPQH (Điều 86, chuyển tiếp) có lớp chữ hỏng nên bị bỏ. Điều 86 vẫn tra được ở bản gốc 35/2024/QH15.
 - Bảng hiệu lực chỉ ghi điều nêu trong chính các văn bản này. Chưa rà văn bản sửa đổi ban hành sau đó.

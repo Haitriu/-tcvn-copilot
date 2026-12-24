@@ -7,6 +7,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+import yaml
 from app.auth.models import User
 from app.auth.security import hash_password
 from app.core.config import get_settings
@@ -14,7 +15,16 @@ from app.documents.models import DatasetFile
 from app.eval.runner import load_golden
 from app.ingest import ocr, official
 from app.ingest.chunker import parse
-from app.ingest.extract import Line, RawDocument, _is_broken, _is_grid, _notes_from, extract
+from app.ingest.extract import (
+    Line,
+    RawDocument,
+    Table,
+    _is_broken,
+    _is_grid,
+    _notes_from,
+    extract,
+    put_tables,
+)
 from app.ingest.models import Chunk, SourceDocument
 from app.ingest.service import ingest_file
 from app.qa.service import NO_MODEL, OFF_TOPIC, ask
@@ -104,7 +114,7 @@ def test_shipped_files_agree(db: Session) -> None:
             assert load(db, stream).errors == []
     sources = json.loads((official.DATA / "nguon.json").read_text(encoding="utf-8"))
     cases = load_golden((official.DATA / "cau-hoi.jsonl").read_text(encoding="utf-8"))
-    assert len(cases) == 39 and {d for c in cases for d, _ in c.expected} == {s["doc_number"] for s in sources}
+    assert len(cases) == 49 and {d for c in cases for d, _ in c.expected} == {s["doc_number"] for s in sources}
     assert all(resolve(db, s["doc_number"], date(2026, 12, 22)).found for s in sources)
 
     def status(ref: str, at: date) -> str:
@@ -166,8 +176,10 @@ def test_load_once_then_answers_warn_about_amended_law(db: Session, shop, tmp_pa
     answer, sources = ask(db, get_settings(), "lane width class 120", date(2026, 12, 22))
     assert answer.answer == NO_MODEL and not answer.grounded
     # Câu ngoài phạm vi vẫn thấy đoạn gần nhất, nhưng phải được báo là có thể không liên quan.
-    answer, _ = ask(db, get_settings(), "Ai vô địch giải bóng đá năm ngoái?")
-    assert answer.answer == OFF_TOPIC
+    answer, near = ask(db, get_settings(), "Which class won the football championship last year?")
+    assert answer.answer == OFF_TOPIC and near
+    # Không trùng từ nào thì không đưa ra đoạn vô can.
+    assert ask(db, get_settings(), "Ai vô địch giải bóng đá?")[1] == []
     assert sources[0]["doc_number"] == "35/2024/QH15" and "118/2025/QH15" in sources[0]["note"]
     _, sources = ask(db, get_settings(), "lane width class 120", date(2026, 2, 28))
     assert sources[0]["note"] is None
@@ -211,12 +223,77 @@ def test_smudged_clause_starts_are_repaired_but_text_is_not() -> None:
         "6. Tổ chức", "6. Chủ sở hữu", "11. Tổ chức", "1. Thẩm quyền", "Phụ lục III", "Chương II"]
     same = ["- 6 tháng", "3,75 m", "12, 13 và 14", "- 5.000 đồng", "1.5. Mục", "Phụ lục I Nghị định này", "a) Chủ đầu tư"]
     assert ocr.keep(same) == same
+    assert ocr.keep(["không quá 25 kmih;", "nhỏ hơn 15 kmíh"]) == ["không quá 25 km/h;", "nhỏ hơn 15 km/h"]
 
 
-def test_scan_stops_at_the_last_page_asked_for() -> None:
+def test_scan_reads_only_the_pages_asked_for() -> None:
     asked: list[int] = []
-    ocr.up_to(lambda _, pages: asked.extend(pages) or {}, 3)(Path("x"), [1, 3, 4, 9])
-    assert asked == [1, 3]
+    read = lambda _, pages: asked.extend(pages) or {}
+    ocr.within(read, 1, 3)(Path("x"), [1, 3, 4, 9])
+    ocr.within(read, 4, None)(Path("x"), [1, 3, 4, 9])
+    assert asked == [1, 3, 4, 9]
+    asked.clear()
+    ocr.within(read, 3, 4)(Path("x"), [1, 3, 4, 9])
+    assert asked == [3, 4]
+
+
+def test_numbered_table_rows_are_not_sections_and_misprinted_parent_is_bridged() -> None:
+    parsed = parse(_raw(
+        "1 QUY ĐỊNH CHUNG", "1.1 Phạm vi điều chỉnh", "Quy chuẩn này quy định các yêu cầu.", "2 QUY ĐỊNH KỸ THUẬT",
+        "2.1 Mặt cắt ngang", "2.1.1 Kích thước lấy theo bảng.", "9. Đường xe đạp 2 1,50", "10. Đường đi bộ 2 0,75",
+        "2.1.2 Đường xe đạp phải bảo đảm mỹ quan.", "2.1 Nút giao thông", "2.2.1 Tổ chức nút giao", "Theo Bảng 8.",
+        "2.2.2 Góc giao tối thiểu là 60 độ.", "2.4.1 Mục nhảy cóc không được nhận.",
+        "2.3 Đường chuyên dụng phục vụ việc vận chuyển cho khu công nghiệp, nhà máy, kho tàng, bến cảng, thành phần xe chạy trên đường "
+        "chủ yếu là các xe tải nặng, xe tải kéo moóc, được quy định như sau:",
+    ), {"doc_number": "QCVN 07-4:2023/BXD"}, min_chars=0)
+    chunks = {c.label: c for c in parsed.chunks}
+    assert list(chunks) == ["Mục 1.1", "Mục 2.1.1", "Mục 2.1.2", "Mục 2.2.1", "Mục 2.2.2", "Mục 2.3"]
+    assert "10. Đường đi bộ" in chunks["Mục 2.1.1"].text and "2.4.1" in chunks["Mục 2.2.2"].text
+    assert chunks["Mục 2.2.2"].path[1:3] == ["Mục 2", "Mục 2.2"] and chunks["Mục 2.3"].path[1:-1] == ["Mục 2"]
+
+
+def test_copied_table_replaces_the_scanned_one() -> None:
+    def scan() -> RawDocument:
+        return RawDocument([Line(t, p) for t, p in (
+            ("2.1.1 Theo Bảng 1.", 1), ("Bảng 1 — Tầm nhìn", 1), ("60 7S", 1), ("Bảng 1 (kết thúc)", 2), ("40 4O", 2), ("Ghi chú.", 2))])
+
+    table = {"title": "Bảng 1 — Tầm nhìn", "rows": [["Tốc độ", "Tầm nhìn"], ["60", "75"]],
+             "cut": [{"page": 1, "from": "Bảng 1"}, {"page": 2, "from": "Bảng 1", "to": "Ghi chú"}]}
+    put_tables(raw := scan(), [table])
+    assert [e.text if isinstance(e, Line) else (e.rows, e.page, e.page_to) for e in raw.elements] == [
+        "2.1.1 Theo Bảng 1.", "Bảng 1 — Tầm nhìn", (table["rows"], 1, 2), "Ghi chú."]
+    # Máy khác đọc tiêu đề khác đi: không bỏ chữ nào, bảng đúng vẫn có mặt.
+    put_tables(raw := scan(), [table | {"cut": [{"page": 1, "from": "Bang I"}]}])
+    assert len(raw.elements) == 8 and [isinstance(e, Table) for e in raw.elements].index(True) == 4
+    # Không thấy dòng kết thúc thì chỉ bỏ dòng tiêu đề, giữ phần còn lại.
+    put_tables(raw := scan(), [table | {"cut": [{"page": 2, "from": "Bảng 1", "to": "Không có"}]}])
+    assert [e.text for e in raw.elements if isinstance(e, Line) and e.page == 2] == ["Bảng 1 — Tầm nhìn", "40 4O", "Ghi chú."]
+
+
+def test_copied_tables_match_the_urban_rules() -> None:
+    """Hai lần chép độc lập từ cùng bảng in: bảng trong kho tra cứu và trị số trong bộ luật."""
+    item = next(i for i in json.loads((official.DATA / "nguon.json").read_text(encoding="utf-8")) if i.get("tables"))
+    tables = {t["title"].split(" —")[0]: t for t in json.loads((official.DATA / item["tables"]).read_text(encoding="utf-8"))}
+    assert list(tables) == [f"Bảng {n}" for n in range(1, 10)]
+    for t in tables.values():
+        assert len({len(row) for row in t["rows"]}) == 1 and all(cell.strip() for row in t["rows"] for cell in row)
+        assert all(item["first_page"] <= cut["page"] <= item["last_page"] for cut in t["cut"])
+    rules = {r["id"]: r["thresholds"] for r in yaml.safe_load((official.DATA.parents[1] / "rules/do_thi_v1.yaml").read_text("utf-8"))}
+    head, *rows = tables["Bảng 1"]["rows"]
+
+    def row(start: str) -> dict[int, float]:
+        cells = next(r for r in rows if r[0].startswith(start))[1:]
+        return {int(v): float(c.split(" (")[0].replace(" ", "")) for v, c in zip(head[1:], cells, strict=True)}
+
+    def limits(rule: str) -> dict[int, float]:
+        return {int(v): float(t["min"] if isinstance(t, dict) else t) for v, t in rules[rule].items()}
+
+    for rule, start in (("H-RMIN-DT", "1. Bán kính đường cong nằm 1), m: tối thiểu giới hạn"), ("V-GMAX-DT", "4."), ("V-GLEN-DT", "6."),
+                        ("V-CLEN-DT", "8."), ("V-RCREST-DT", "7. Bán kính đường cong đứng tối thiểu 7), m, lồi, giới hạn"),
+                        ("V-RSAG-DT", "7. Bán kính đường cong đứng tối thiểu 7), m, lõm, giới hạn")):
+        assert limits(rule) == row(start), rule
+    lanes = {(int(v), float(r[4].replace(",", "."))) for r in tables["Bảng 3"]["rows"][1:] for v in r[2].split(", ") if v != "–"}
+    assert lanes == set(limits("X-LANE-DT").items())
 
 
 def test_wrapped_line_naming_an_annex_is_not_a_heading() -> None:
@@ -256,7 +333,10 @@ def test_scanned_law_waits_for_ocr_then_warns(db: Session, shop, tmp_path: Path,
     body[0] = _scan(tmp_path / "quet.pdf")
     item = json.loads((folder / "nguon.json").read_text())[0] | {
         "doc_number": "135/2025/QH15", "sha256": hashlib.sha256(body[0]).hexdigest(), "scan": True,
-        "misreads": [{"page": 1, "read": "7. Tuân thủ", "printed": "1. Tuân thủ"}], "last_page": 1}
+        "misreads": [{"page": 1, "read": "7. Tuân thủ", "printed": "1. Tuân thủ"}], "first_page": 1, "last_page": 1,
+        "tables": "bang.json"}
+    (folder / "bang.json").write_text(json.dumps([{"title": "Bảng 1 — Mức phạt", "cut": [{"page": 1, "from": "Bảng 1"}],
+                                                   "rows": [["Cấp", "Mức"], ["II", "7,5"]]}]))
     (folder / "nguon.json").write_text(json.dumps([item]))
     monkeypatch.setattr(ocr, "available", lambda: False)
     assert official.load(db, client, user, folder) == [] and calls == []
@@ -266,6 +346,8 @@ def test_scanned_law_waits_for_ocr_then_warns(db: Session, shop, tmp_path: Path,
     law = official.load(db, client, user, folder)[0]
     chunk = db.scalar(select(Chunk).where(Chunk.source_document_id == law.id))
     assert chunk.path == ["135/2025/QH15", "Chương IV", "Điều 20", "Khoản 1"] and law.needs_ocr
+    table = db.scalar(select(Chunk).where(Chunk.source_document_id == law.id, Chunk.kind == "table"))
+    assert table.label == "Bảng 1" and "| II | 7,5 |" in table.table_markdown
     promote_index(db, build_index(db, FakeEmbedder(), root=tmp_path / "index").id)
     _, sources = ask(db, get_settings(), "quy chuẩn thiết kế xây dựng", date(2026, 12, 22))
     assert ocr.SCAN_NOTE in sources[0]["note"] and sources[0]["note"].endswith("Trang 1.")

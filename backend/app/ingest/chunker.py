@@ -24,7 +24,8 @@ KHOAN_NOTE = re.compile(r"^(\d{1,2})\.\d{1,3}\s+([A-ZÀ-ỸĐ].*)$")  # "3.13 Tr
 DIEM = re.compile(r"^([a-zđ])\)\s+\S")
 PHULUC = re.compile(r"^(?:PHỤ LỤC|Phụ lục)\s+([A-ZĐ0-9]+)\b[.:]?\s*(.*)$")
 SECTION = re.compile(r"^(\d{1,2}(?:\.\d{1,2}){0,3})\.?\s+([A-ZÀ-ỸĐ][^\n]{2,150})$")
-CLAUSE = re.compile(r"^(\d{1,2}(?:\.\d{1,2}){1,3})\.\s+([A-ZÀ-ỸĐ][^\n]{2,})$")  # mục có nội dung ngay trên dòng đánh số
+# Mục có nội dung ngay trên dòng đánh số; có quy chuẩn không đặt dấu chấm sau số.
+CLAUSE = re.compile(r"^(\d{1,2}(?:\.\d{1,2}){1,3})\.?\s+([A-ZÀ-ỸĐ][^\n]{2,})$")
 TABLE_TITLE = re.compile(r"^(?:Bảng|BẢNG)\s+([A-ZĐ]?\.?\d+[\w.]*)\s*[-–—:.]?\s*(.*)$")
 # Dòng xuống hàng giữa câu: "Phụ lục I Nghị định này.", "Chương IV Nghị định này;".
 CITED = re.compile(r"[a-zà-ỹđ]|(?:Nghị định|Thông tư|Luật|Quy chuẩn|Tiêu chuẩn|Quyết định)\s+(?:này|số)\b")
@@ -174,6 +175,7 @@ def parse(raw: RawDocument, overrides: dict | None = None, *, max_chars: int = 2
         return start
 
     attached = _attached_number(elements)
+    capital_roots = False  # chương mục viết hoa thì "10. Đường đi bộ" là dòng trong bảng, không phải mục
     clause = 0  # khoản gần nhất của điều đang đọc
     state = {"chuong": None, "muc": None, "dieu": None, "phuluc": None}
     section_stack: list[tuple[tuple[int, ...], str]] = []
@@ -217,7 +219,7 @@ def parse(raw: RawDocument, overrides: dict | None = None, *, max_chars: int = 2
             has_articles = False
             state.update(phuluc=None, chuong=None, muc=None, dieu=None)
             prefix = attached or prefix
-            section_stack, last_child = [], {}
+            section_stack, last_child, capital_roots = [], {}, False
             cur = start(_Unit([prefix], "Mở đầu quy chuẩn", (prefix, "")), text, page)
         elif cur is not None and CONTENTS.search(text):
             add_line(cur, text, page)
@@ -243,10 +245,14 @@ def parse(raw: RawDocument, overrides: dict | None = None, *, max_chars: int = 2
             clause = int(m.group(1))
         elif has_articles and cur is not None and state["dieu"] and (m := DIEM.match(text)):
             add_line(cur, text, page)
-        elif not has_articles and (m := CLAUSE.match(text) or SECTION.match(text)) and _plausible(m.group(1), last_child, section_stack):
+        elif not has_articles and (m := CLAUSE.match(text) or SECTION.match(text)) and _plausible(m.group(1), last_child, section_stack) \
+                and not (capital_roots and "." not in m.group(1) and not m.group(2).isupper()):
             parts = tuple(int(p) for p in m.group(1).split("."))
-            while section_stack and len(section_stack[-1][0]) >= len(parts):
+            capital_roots = capital_roots or len(parts) == 1 and m.group(2).isupper()
+            while section_stack and section_stack[-1][0] != parts[:-1][:len(section_stack[-1][0])]:
                 section_stack.pop()
+            if parts[:-1] and section_stack[-1][0] != parts[:-1]:  # mục cha bị in sai số
+                section_stack.append((parts[:-1], f"Mục {'.'.join(map(str, parts[:-1]))}"))
             section_stack.append((parts, f"Mục {m.group(1)}"))
             last_child[parts[:-1]] = parts[-1]
             heading = len(m.group(2)) <= 150 and not m.group(2).endswith(SENTENCE_END)
@@ -286,7 +292,11 @@ def _plausible(num: str, last_child: dict, stack: list) -> bool:
     parts = tuple(int(p) for p in num.split("."))
     parent = parts[:-1]
     if parent and not any(s[0] == parent for s in stack):
-        return False
+        # Mục cha bị in sai số ("2.2 Nút giao thông" rồi "2.3.1"): vẫn nhận mục con đầu tiên nếu cha đúng là số kế tiếp.
+        if len(parts) < 3 or parts[-1] != 1 or parent[-1] != last_child.get(parent[:-1], 0) + 1 \
+                or not any(s[0] == parent[:-1] for s in stack):
+            return False
+        last_child[parent[:-1]] = parent[-1]
     expected = last_child.get(parent, 0) + 1
     # Cấp 1 hay nhảy cóc (mục 1 → mục 5 vì các mục giữa là thuật ngữ/tài liệu viện dẫn); cấp sâu hơn chặt hơn.
     return expected <= parts[-1] <= expected + (10 if not parent else 2)
