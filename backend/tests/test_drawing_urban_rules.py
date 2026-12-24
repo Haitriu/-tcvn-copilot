@@ -18,6 +18,7 @@ from app.drawing.rules import (
     Rule,
     load_clearances,
     load_rules,
+    load_sight,
     rules_path,
 )
 from app.drawing.samples import build_model
@@ -175,7 +176,7 @@ def test_review_sheet_lists_every_number_and_changes_with_the_rule() -> None:
     sheet = build()
     checked = yaml.safe_load((RULES_DIR / "doi-chieu.yaml").read_text(encoding="utf-8"))["luat"]
     rules = [r for path in PACKS.values() for r in load_rules(path, allow_unverified=True)]
-    items = [r for r in rules if any(v is not None for v in r.thresholds.values())] + load_clearances()
+    items = [r for r in rules if any(v is not None for v in r.thresholds.values())] + load_clearances() + load_sight()
     assert set(checked) == {i.id for i in items}
     for item in items:
         assert f"<b>{item.id}</b><br><code>{fingerprint(item)}</code>" in sheet

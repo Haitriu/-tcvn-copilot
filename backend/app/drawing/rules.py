@@ -9,6 +9,7 @@ RULES_DIR = Path(__file__).resolve().parents[3] / "rules"
 DEFAULT_RULES_PATH = RULES_DIR / "cao_toc_v1.yaml"
 PACKS = {"cao_toc": DEFAULT_RULES_PATH, "do_thi": RULES_DIR / "do_thi_v1.yaml"}
 CLEARANCE_PATH = RULES_DIR / "tinh_khong_v1.yaml"
+SIGHT_PATH = RULES_DIR / "tam_nhin_v1.yaml"
 
 
 def rules_path(road_class: str) -> Path:
@@ -55,6 +56,24 @@ class ClearancePreset(BaseModel):
     value_m: FiniteFloat
     source: str
     verified_by: str | None
+
+
+class SightLimit(BaseModel):
+    """Tầm nhìn dừng xe tối thiểu của một loại đường, theo tốc độ thiết kế."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    id: str
+    road_class: str
+    label: str
+    stopping_m: dict[str, FiniteFloat]
+    obstacle_max_m: FiniteFloat | None
+    source: str
+    verified_by: str | None
+
+
+def load_sight() -> list[SightLimit]:
+    return [SightLimit.model_validate(row) for row in yaml.safe_load(SIGHT_PATH.read_text(encoding="utf-8"))]
 
 
 def load_clearances() -> list[ClearancePreset]:

@@ -23,7 +23,7 @@ from app.drawing import pipeline
 from app.drawing.geo import DEFAULT_DEM, DEM, grid_convergence
 from app.drawing.geometry import point_at
 from app.drawing.models import RoadModel
-from app.drawing.rules import ClearancePreset, load_clearances
+from app.drawing.rules import ClearancePreset, load_clearances, load_sight
 from app.drawing.sketch import require_metric_crs
 from app.infra import export, store
 from app.infra import placement as pl
@@ -32,6 +32,7 @@ from app.infra.declare import BridgeForm, BridgeRecord, centerline, declare, roa
 from app.infra.ifc import MEDIA_TYPE, IfcExportError, build_ifc
 from app.infra.models import Bridge, InfraModel
 from app.infra.section import CrossSection, cross_section, section_dxf
+from app.infra.sight import SightReport, SightRequest, check_sight
 from app.infra.site_check import ClearanceRecord, ClearanceReport, ClearanceRequest, check_site
 from app.infra.strength import StrengthInput, StrengthResult, estimate
 from app.infra.studio import StudioModel, studio_model
@@ -554,6 +555,24 @@ def get_cross_section_dxf(
     data = section_dxf(_cross_section(settings, id, sta, structure, ground_m))
     return Response(data, media_type="image/vnd.dxf",
                     headers={"Content-Disposition": f'attachment; filename="mat-cat-{sta:.2f}.dxf"'})
+
+
+@router.post("/projects/{id}/sight", dependencies=_VIEW)
+def measure_sight(id: str, request: SightRequest, settings: _SETTINGS) -> SightReport:
+    """Đo tầm nhìn dừng xe trên trắc dọc và bình đồ. Có cầu thì xét cả lan can cầu. Không ghi gì vào dự án."""
+    local = _store(settings, id)
+    road, bridge, notes = _road(local, id), None, []
+    try:
+        infra = store.load(local, id, placed=store.has_placement(local, id))
+    except FileNotFoundError:
+        infra = None  # chưa khai cầu
+    if infra and (bridge := next((s for s in infra.structures if isinstance(s, Bridge)), None)):
+        road, notes = infra.road_view(bridge.alignment_id), _stale(local, id)
+    try:
+        report = check_sight(road, load_sight(), request, bridge)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return report.model_copy(update={"notes": notes + report.notes})
 
 
 @router.get("/clearance-presets", dependencies=_VIEW)
