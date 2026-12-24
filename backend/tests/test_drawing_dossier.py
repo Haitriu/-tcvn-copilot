@@ -21,7 +21,9 @@ AT = date(2026, 12, 23)
 PUBLIC = {"invest": "cong", "report": "nckt", "major": "co", "permit": "e", "live_road": "co", "minor_road": "khong"}
 SMALL = {"invest": "kinh_doanh", "report": "ktkt", "major": "khong", "permit": "khong", "live_road": "khong", "minor_road": "co"}
 ALWAYS = {"khao-sat", "quy-hoach", "tham-dinh-du-an", "quyet-dinh", "chung-chi", "mat-bang", "ban-ve-thi-cong",
-          "hop-dong", "nghiem-thu", "hoan-cong", "ban-giao", "thong-bao"}
+          "hop-dong", "nghiem-thu", "hoan-cong", "ban-giao", "thong-bao", "chi-dan-ky-thuat", "ho-so-hoan-thanh"}
+#: Kho chưa có tiêu chí nên luôn để người dùng tự xác định.
+OPEN = {"moi-truong", "phong-chay"}
 
 
 @pytest.fixture
@@ -43,22 +45,23 @@ def test_public_project_with_appraised_feasibility_study() -> None:
     needs = _needs(PUBLIC)
     assert needs["required"] == ALWAYS | {
         "bcnckt", "tham-tra-thiet-ke", "an-toan-giao-thong", "tham-dinh-chuyen-mon", "thiet-ke-sau",
-        "ho-so-kem-thong-bao", "kiem-tra-nghiem-thu"}
+        "ho-so-kem-thong-bao", "kiem-tra-nghiem-thu", "ho-so-trinh-tham-dinh", "giay-to-dat", "ban-ve-giay-phep"}
     # Điều 32 khoản 3 miễn giấy phép thi công cho nhiều dự án, nên không khẳng định là bắt buộc.
-    assert needs["check"] == {"giay-phep-thi-cong"}
+    assert needs["check"] == OPEN | {"giay-phep-thi-cong", "bim"}
     assert needs["not_applicable"] == {"bcktkt", "giay-phep"}
 
 
 def test_small_private_project_needs_a_permit_but_no_agency_appraisal() -> None:
     needs = _needs(SMALL)
-    assert needs["required"] == ALWAYS | {"bcktkt", "giay-phep"} and not needs["check"]
+    assert needs["required"] == ALWAYS | {"bcktkt", "giay-phep", "giay-to-dat", "ban-ve-giay-phep"}
+    assert needs["check"] == OPEN
 
 
 @pytest.mark.parametrize(("changes", "expected"), [
     ({}, "required"),
     ({"invest": "ppp", "major": "khong"}, "required"),
     ({"invest": "kinh_doanh"}, "required"),
-    ({"invest": "kinh_doanh", "major": "khong"}, "not_applicable"),
+    ({"invest": "kinh_doanh", "major": "khong"}, "check"),  # Quốc hội, Thủ tướng chấp thuận chủ trương thì vẫn phải thẩm định
     ({"invest": "kinh_doanh", "major": "unknown"}, "check"),
     ({"invest": "unknown", "major": "khong"}, "check"),
     ({"report": "ktkt"}, "not_applicable"),

@@ -166,6 +166,9 @@ def build_report_xlsx(
         for item in dossier.items:
             sheet.append([item.stage, item.title, NEED_TEXT[item.need], MARK_TEXT[item.state], item.user_note,
                           "; ".join(f"{c.at}, {c.doc}, trang {c.page}" for c in item.cites)])
+        for g in dossier.grades.items if dossier.grades else []:
+            sheet.append(["Cấp công trình", g.name, g.grade_text, "", " ".join((*g.reasons, *g.notes)),
+                          f"{g.at}, {dossier.grades.doc}, trang {', '.join(map(str, g.pages))}. {dossier.grades.note}"])
         for note in (*dossier.warnings, *(f"Chưa có căn cứ trong kho. {n}" for n in dossier.no_basis)):
             sheet.append([note])
         for i, width in enumerate((22, 60, 18, 18, 40, 60), 1):

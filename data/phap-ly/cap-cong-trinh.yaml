@@ -1,0 +1,41 @@
+# Tiêu chí cấp công trình cho đường ô tô, đường đô thị và cầu đường bộ. Duet chép từ bản chính thức ngày 24/12/2026
+# và đối chiếu ảnh trang gốc; chưa có kỹ sư duyệt. Đây không phải luật kiểm thiết kế.
+# Mỗi tiêu chí xét từ cấp cao xuống, dòng đầu tiên đúng thì lấy. `is`: đúng bằng một trong các giá trị.
+# Giá trị không rơi vào dòng nào (ví dụ 70 km/h) thì bảng gốc không quy định, hệ thống không tự nội suy.
+verified_by: null
+valid_from: 2026-07-01
+doc: 34/2026/TT-BXD
+title: Thông tư về cấp công trình xây dựng
+url: https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/7/34-bxd.pdf
+sha256: 4710cf8cb2124f3ff1fe821783855ba61ad59ec98282969852b812aded5bdbe5
+criteria:
+  highway_speed:
+    label: tốc độ thiết kế
+    unit: km/h
+    at: mục 1.4.1.1 Bảng 1.4 Phụ lục I
+    page: 24
+    rows: [{grade: db, gt: 100}, {grade: I, is: [100]}, {grade: II, is: [80]}, {grade: III, is: [60]}, {grade: IV, le: 40}]
+  urban_speed:
+    label: tốc độ thiết kế
+    unit: km/h
+    at: mục 1.4.1.2 Bảng 1.4 Phụ lục I
+    page: 25
+    rows: [{grade: db, gt: 80}, {grade: I, is: [80]}, {grade: II, is: [60, 50]}, {grade: III, is: [40]}, {grade: IV, ge: 20, le: 30}]
+  urban_lanes:
+    label: số làn xe
+    unit: làn
+    at: mục 1.4.1.2 Bảng 1.4 Phụ lục I
+    page: 24
+    rows: [{grade: I, ge: 8}, {grade: II, is: [6]}, {grade: III, is: [2, 4]}, {grade: IV, is: [1]}]
+  bridge_span:
+    label: nhịp lớn nhất
+    unit: m
+    at: mục 2.5.1 Bảng 2 Phụ lục II
+    page: 32
+    rows: [{grade: db, gt: 150}, {grade: I, gt: 100}, {grade: II, gt: 42}, {grade: III, gt: 25}, {grade: IV, gt: 0}]
+  bridge_pier:
+    label: chiều cao trụ
+    unit: m
+    at: mục 2.5.1 Bảng 2 Phụ lục II
+    page: 33
+    rows: [{grade: db, gt: 75}, {grade: I, ge: 30}, {grade: II, ge: 15}, {grade: III, ge: 6}, {grade: IV, gt: 0}]

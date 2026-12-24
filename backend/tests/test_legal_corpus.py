@@ -117,6 +117,10 @@ def test_shipped_files_agree(db: Session) -> None:
     assert status("QCVN 07-11:2026/BXD", date(2026, 12, 23)) == "not_yet_effective"
     assert status("135/2025/QH15", date(2026, 6, 30)) == "not_yet_effective"
     assert status("50/2014/QH13", date(2026, 7, 1)) == "expired"
+    for old, new in (("175/2024/NĐ-CP", "217/2026/NĐ-CP"), ("06/2021/NĐ-CP", "207/2026/NĐ-CP"), ("06/2021/TT-BXD", "34/2026/TT-BXD")):
+        assert status(old, date(2026, 7, 1)) == "expired" and status(new, date(2026, 7, 1)) == "in_force"
+        assert resolve(db, old, date(2026, 12, 24)).current_doc_key == new
+    assert status("91/2026/VBHN-NĐ-BXD", date(2026, 12, 24)) == "in_force"
     assert resolve(db, "QCVN 115:2024/BGTVT", date(2025, 1, 1)).current_doc_key == "QCVN 117:2024/BGTVT"
 
 
