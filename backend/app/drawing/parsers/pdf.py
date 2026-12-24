@@ -483,6 +483,14 @@ _STATION = re.compile(r"\bKM\s*(\d+)\s*\+\s*(\d{1,3}(?:[.,]\d+)?)(?![\d.,])")
 _RADIUS = re.compile(r"(?<![A-Z0-9])R\s*=\s*(\d+(?:[.,]\d+)?)")
 _SCALE = re.compile(r"(?:\bT[IY]\s*LE\b|\bTL\b|\bSCALE\b)\s*[:.]?\s*1\s*[:/]\s*(\d{1,3}(?:\.\d{3})+|\d+)")
 _SCALE_ALONE = re.compile(r"\s*1\s*/\s*(\d{3,6})\s*")
+#: "DO NOT SCALE" chỉ dặn đừng đo trên giấy, không có nghĩa bản vẽ không theo tỉ lệ.
+_NO_SCALE = re.compile(r"\bNO\s*SCALE\b|\bNOT\s+TO\s+SCALE\b|\bN\.?T\.?S\b|\bKHONG\s+(?:THEO\s+|CO\s+|DUNG\s+)?T[IY]\s*LE\b")
+
+
+def _is_date(raw: str) -> bool:
+    """1/2024 ở khung tên là tháng và năm. Riêng 1/2000 là tỉ lệ thông dụng nên không coi là ngày."""
+    parts = re.fullmatch(r".*1\s*/\s*(\d{4})\s*", raw, re.DOTALL)
+    return parts is not None and 1900 <= int(parts[1]) < 2100 and int(parts[1]) != 2000
 
 
 def _texts(page: pymupdf.Page) -> list[tuple[str, BBox, bool]]:
@@ -511,15 +519,21 @@ def _number(raw: str) -> float:
     return float(raw.replace(",", "."))
 
 
+def _says_no_scale(texts: list[tuple[str, BBox, bool]]) -> bool:
+    return any(_NO_SCALE.search(_plain(text)) for text, _, _ in texts)
+
+
 def _labels(texts: list[tuple[str, BBox, bool]]) -> list[PdfLabel]:
     labels: list[PdfLabel] = []
     scales: set[float] = set()
+    unscaled = _says_no_scale(texts)
     for text, box, is_block in texts:
         plain = _plain(text)
         box = tuple(round(v, 3) for v in box)
-        found = [m for m in _SCALE.finditer(plain)]
+        # Bỏ cụm "NO SCALE" trước, nếu không chữ SCALE của nó sẽ ghép với số ở dòng sau.
+        found = [m for m in _SCALE.finditer(_NO_SCALE.sub(" ; ", plain)) if not _is_date(m.group(0))]
         values = [float(re.sub(r"[.\s]", "", m.group(1))) for m in found]
-        if not is_block and (m := _SCALE_ALONE.fullmatch(plain)) is not None:
+        if not is_block and not unscaled and (m := _SCALE_ALONE.fullmatch(plain)) and not _is_date(plain):
             found.append(m)
             values.append(float(m.group(1)))
         for m, value in zip(found, values, strict=True):
@@ -927,8 +941,15 @@ def _read(doc: pymupdf.Document, sha: str, o: _Options) -> PdfPlanResult:
     if pg.rotation:
         warnings.append(f"Trang xoay {pg.rotation}°: tọa độ theo trang chưa xoay, cần kiểm tra hướng.")
     paths = _paths(pg, o.samples, o.join_tol)
-    labels = _labels(_texts(pg))
+    texts = _texts(pg)
+    labels = _labels(texts)
     denominator, source = _scale(labels, o.scale, warnings)
+    if _says_no_scale(texts):
+        warnings.append(
+            "Trên trang có ghi “không theo tỉ lệ” (NO SCALE). "
+            + ("Tỉ lệ đang dùng có thể chỉ đúng cho một phần bản vẽ; hãy đối chiếu một kích thước đã biết."
+               if denominator else "Chỉ nhập tỉ lệ khi biết chắc hình được vẽ đúng tỉ lệ.")
+        )
     k = denominator * PT_TO_PAPER_M if denominator else None
     scale_fields = {
         "scale_denominator": denominator,
