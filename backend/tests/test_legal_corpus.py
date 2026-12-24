@@ -104,7 +104,7 @@ def test_shipped_files_agree(db: Session) -> None:
             assert load(db, stream).errors == []
     sources = json.loads((official.DATA / "nguon.json").read_text(encoding="utf-8"))
     cases = load_golden((official.DATA / "cau-hoi.jsonl").read_text(encoding="utf-8"))
-    assert len(cases) == 28 and {d for c in cases for d, _ in c.expected} == {s["doc_number"] for s in sources}
+    assert len(cases) == 39 and {d for c in cases for d, _ in c.expected} == {s["doc_number"] for s in sources}
     assert all(resolve(db, s["doc_number"], date(2026, 12, 22)).found for s in sources)
 
     def status(ref: str, at: date) -> str:
@@ -206,6 +206,28 @@ def test_noise_dropped_and_chapter_numerals_repaired() -> None:
         "13", "Chương IV", "Chương I", "Chương VII", "Chương trình"]
 
 
+def test_smudged_clause_starts_are_repaired_but_text_is_not() -> None:
+    assert ocr.keep(["- 6. Tổ chức", "__ 6, Chủ sở hữu", "| 11. Tổ chức", "-_1, Thẩm quyền", "_ Phụ lục HI", '" Chương II']) == [
+        "6. Tổ chức", "6. Chủ sở hữu", "11. Tổ chức", "1. Thẩm quyền", "Phụ lục III", "Chương II"]
+    same = ["- 6 tháng", "3,75 m", "12, 13 và 14", "- 5.000 đồng", "1.5. Mục", "Phụ lục I Nghị định này", "a) Chủ đầu tư"]
+    assert ocr.keep(same) == same
+
+
+def test_scan_stops_at_the_last_page_asked_for() -> None:
+    asked: list[int] = []
+    ocr.up_to(lambda _, pages: asked.extend(pages) or {}, 3)(Path("x"), [1, 3, 4, 9])
+    assert asked == [1, 3]
+
+
+def test_wrapped_line_naming_an_annex_is_not_a_heading() -> None:
+    parsed = parse(_raw("Chương II", "THI CÔNG", "Điều 3. Phân loại", "1. Công trình được quy định chi tiết tại", "Phụ lục I Nghị định này.",
+                        "2. Sự cố được quy định tại", "Chương IV Nghị định này; và", "Phụ lục II ban hành kèm theo Nghị định này.",
+                        "Phụ lục III", "MẪU ĐƠN", "Nội dung mẫu đơn đề nghị."), {"doc_number": "207/2026/NĐ-CP"}, min_chars=0)
+    assert [(c.label, c.path[1]) for c in parsed.chunks if c.label.startswith("Điều")] == [
+        ("Điều 3 Khoản 1", "Chương II"), ("Điều 3 Khoản 2", "Chương II")]
+    assert {c.path[1] for c in parsed.chunks if "mẫu đơn" in c.text} == {"Phụ lục III"}
+
+
 def test_only_listed_misreads_are_corrected() -> None:
     fixes = [{"page": 2, "read": "53. Người", "printed": "5. Người"}, {"page": 9, "read": "a", "printed": "b"}]
     pages = {1: ["53. Người"], 2: ["53. Người quyết định", "53. Dự án", "khoản 53. Người"]}
@@ -234,7 +256,7 @@ def test_scanned_law_waits_for_ocr_then_warns(db: Session, shop, tmp_path: Path,
     body[0] = _scan(tmp_path / "quet.pdf")
     item = json.loads((folder / "nguon.json").read_text())[0] | {
         "doc_number": "135/2025/QH15", "sha256": hashlib.sha256(body[0]).hexdigest(), "scan": True,
-        "misreads": [{"page": 1, "read": "7. Tuân thủ", "printed": "1. Tuân thủ"}]}
+        "misreads": [{"page": 1, "read": "7. Tuân thủ", "printed": "1. Tuân thủ"}], "last_page": 1}
     (folder / "nguon.json").write_text(json.dumps([item]))
     monkeypatch.setattr(ocr, "available", lambda: False)
     assert official.load(db, client, user, folder) == [] and calls == []
