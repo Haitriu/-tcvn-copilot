@@ -12,7 +12,7 @@ Chỗ xem và sửa cầu trực tiếp trên hình. Mở từ **Duyệt bản v
 | Xem dầm võng thế nào dưới tải | Thẻ **Chịu tải** |
 | Xem trình tự dựng, lái xe qua cầu | Thẻ **Dựng & lái** |
 | Khối lượng, tệp in 3D (STL, 3MF), tệp CAD (STEP), ảnh | Thẻ **Khối lượng & tệp** |
-| Đặt một mô hình khác cạnh cầu để so | Thẻ **Khối lượng & tệp**, mở tệp STL, 3MF, OBJ, GLB |
+| Đặt một mô hình khác cạnh cầu để so | Thẻ **Khối lượng & tệp**, mở tệp STEP, STL, 3MF, OBJ, GLB |
 
 Bấm **Lưu** thì bản đồ, mặt cắt, IFC và kiểm giao cắt dùng cầu vừa sửa. Chưa lưu thì không gì thay đổi.
 
