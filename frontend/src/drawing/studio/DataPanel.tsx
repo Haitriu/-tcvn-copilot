@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import licence from "occt-import-js/dist/license.occt-import-js.txt?url";
 import { download } from "../../api";
 import type { BridgeDeclaration } from "../bridge";
 import { Check, Choice, Group, Num } from "./Fields";
@@ -28,31 +29,41 @@ async function read(file: File) {
   if (kind === "3mf") { const { ThreeMFLoader } = await import("three/addons/loaders/3MFLoader.js"); return new ThreeMFLoader().parse(data); }
   if (kind === "obj") { const { OBJLoader } = await import("three/addons/loaders/OBJLoader.js"); return new OBJLoader().parse(new TextDecoder().decode(data)); }
   if (kind === "glb" || kind === "gltf") { const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js"); return (await new GLTFLoader().parseAsync(data, "")).scene; }
-  throw new Error("Chỉ mở được tệp STL, 3MF, OBJ và GLB.");
+  throw new Error("Chỉ mở được tệp STEP, STL, 3MF, OBJ và GLB.");
 }
 
 function Reference({ stage, model }: { stage: Stage; model: StudioModel }) {
   const middle = (model.joints[0].sta + model.joints[model.joints.length - 1].sta) / 2;
   const [name, setName] = useState(""), [error, setError] = useState(""), [size, setSize] = useState<XYZ | null>(null);
   const [o, setO] = useState({ unit: 1, turn: 0, sta: middle, side: 20, up: 0, standing: false });
+  const [solids, setSolids] = useState(0), [reading, setReading] = useState(""), reader = useRef<AbortController>();
   useEffect(() => { if (name) setSize(stage.moveReference(o)); }, [o, name]);
+  useEffect(() => () => reader.current?.abort(), []);
   const open = async (file?: File) => {
     if (!file) return;
-    setError("");
+    reader.current?.abort();
+    const { signal } = reader.current = new AbortController();
+    setError(""); setReading(file.name);
     try {
-      if (file.size > 150e6) throw new Error("Tệp lớn hơn 150 MB.");
-      const kind = file.name.toLowerCase().split(".").pop()!, object = await read(file);
-      stage.setReference(object);
+      const kind = file.name.toLowerCase().split(".").pop()!, step = kind === "step" || kind === "stp";
+      if (file.size > (step ? 60e6 : 150e6)) throw new Error(`Tệp lớn hơn ${step ? 60 : 150} MB.`);
+      const { object, solids } = step ? await (await import("./step")).readStep(await file.arrayBuffer(), signal) : { object: await read(file), solids: 0 };
+      if (signal.aborted) return;
+      stage.setReference(object); setSolids(solids);
       const next = { ...o, sta: middle, unit: kind === "stl" || kind === "3mf" ? .001 : 1, standing: kind === "glb" || kind === "gltf" };
       setO(next); setName(file.name); setSize(stage.moveReference(next)); stage.lookAtReference();
-    } catch (e) { setError(e instanceof Error && e.message.startsWith("Chỉ") || e instanceof Error && e.message.startsWith("Tệp") ? e.message : "Không đọc được tệp này. Tệp có thể bị hỏng."); }
+    } catch (e) {
+      if (signal.aborted) return;
+      setError(e instanceof Error && /^(Chỉ|Tệp|Không|Máy) /.test(e.message) ? e.message : "Không đọc được tệp này. Tệp có thể bị hỏng.");
+    } finally { if (reader.current?.signal === signal) setReading(""); }
   };
   return <Group title="Đặt mô hình khác cạnh cầu" open={!!name}>
-    <label className="studio-file">Chọn tệp STL, 3MF, OBJ hoặc GLB<input type="file" accept=".stl,.3mf,.obj,.glb,.gltf" data-testid="studio-reference" onChange={e => { void open(e.target.files?.[0]); e.target.value = ""; }}/></label>
+    <label className="studio-file">Chọn tệp STEP, STL, 3MF, OBJ hoặc GLB<input type="file" accept=".step,.stp,.stl,.3mf,.obj,.glb,.gltf" data-testid="studio-reference" onChange={e => { void open(e.target.files?.[0]); e.target.value = ""; }}/></label>
+    {reading && <p role="status">Đang đọc {reading}… Tệp STEP lớn có thể mất vài chục giây. <button type="button" onClick={() => { reader.current?.abort(); setReading(""); }}>Dừng đọc</button></p>}
     {error && <p className="msg bad" role="alert">{error}</p>}
     {name && <>
-      <p className="studio-hint" data-testid="studio-reference-size">{name}{size && ` · ${size.map(v => vn(v)).join(" × ")} m`}</p>
-      <Choice label="Đơn vị trong tệp" value={String(o.unit)} options={[["0.001", "mm"], ["0.01", "cm"], ["1", "m"]]} onChange={v => setO({ ...o, unit: Number(v) })}/>
+      <p className="studio-hint" data-testid="studio-reference-size">{name}{size && ` · ${size.map(v => vn(v)).join(" × ")} m`}{solids > 0 && ` · ${vn(solids)} khối`}</p>
+      {solids > 0 ? <p className="studio-hint">Kích thước lấy theo đơn vị ghi trong tệp STEP.</p> : <Choice label="Đơn vị trong tệp" value={String(o.unit)} options={[["0.001", "mm"], ["0.01", "cm"], ["1", "m"]]} onChange={v => setO({ ...o, unit: Number(v) })}/>}
       <Num label="Lý trình" step={1} value={o.sta} signed onChange={sta => setO({ ...o, sta })}/>
       <Num label="Lệch khỏi tim" step={1} value={o.side} signed onChange={side => setO({ ...o, side })}/>
       <Num label="Nâng khỏi nền" step={.5} value={o.up} signed onChange={up => setO({ ...o, up })}/>
@@ -60,7 +71,7 @@ function Reference({ stage, model }: { stage: Stage; model: StudioModel }) {
       <Check label="Tệp có trục Y hướng lên" value={o.standing} onChange={standing => setO({ ...o, standing })}/>
       <button type="button" onClick={() => { stage.setReference(null); setName(""); setSize(null); }}>Bỏ mô hình này</button>
     </>}
-    <p className="studio-hint">Chỉ để nhìn và so kích thước. Tệp ở lại trong trình duyệt, không được lưu và không tham gia kiểm giao cắt.</p>
+    <p className="studio-hint">Chỉ để nhìn và so kích thước. Tệp ở lại trong trình duyệt, không được lưu và không tham gia kiểm giao cắt. Bộ đọc STEP: <a href="https://github.com/kovacsv/occt-import-js" target="_blank" rel="noreferrer">occt-import-js</a> (<a href={licence} target="_blank" rel="noreferrer">LGPL-2.1</a>).</p>
   </Group>;
 }
 
