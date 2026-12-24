@@ -199,7 +199,7 @@ def test_each_curve_is_listed_once() -> None:
     assert [z.side for z in check_sight(road, _limit(75), GIVEN).plan.clear_zones] == ["right", "left"]
 
 
-def test_api_measures_without_writing(client) -> None:  # noqa: F811
+def test_api_measures(client) -> None:  # noqa: F811
     points = _SKETCH["points"]
     path = _project(client, _SKETCH | {"points": [points[0], points[-1]]})
     body = client.post(path + "/sight", json={}).json()
@@ -218,6 +218,8 @@ def test_api_measures_without_writing(client) -> None:  # noqa: F811
     assert body["plan"]["reason"].startswith("Lan can cầu nằm ngoài") and body["plan"]["status"] == "insufficient_data"
     assert client.post(path + "/sight", json={"eye_m": 1.0}).status_code == 422
     assert client.post(path + "/sight", json=given | {"la": 1}).status_code == 422
+    assert client.post(path + "/sight", json=given).json()["saved"]
     client.headers.update(login_headers(client, "nguoi-xem"))
-    assert client.post(path + "/sight", json=given).status_code == 200  # chỉ đo, không ghi, nên người xem dùng được
+    sent = client.post(path + "/sight", json=given)
+    assert sent.status_code == 200 and not sent.json()["saved"]  # người xem đo được nhưng không ghi gì
     assert client.post("/drawing/projects/khong-co/sight", json=given).status_code == 404

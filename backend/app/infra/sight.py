@@ -10,6 +10,8 @@ không bao giờ trả "bảo đảm".
 
 from __future__ import annotations
 
+from datetime import datetime
+from hashlib import sha256
 from itertools import pairwise
 from math import ceil, cos, radians, sin
 from typing import Annotated, Literal
@@ -107,6 +109,22 @@ class SightReport(BaseModel):
     profile: ProfileSight
     plan: PlanSight
     notes: list[str] = NOTES
+    saved: bool = False  # đã ghi lại để đưa vào báo cáo
+
+
+class SightRecord(BaseModel):
+    """Lần đo gần nhất của người có quyền sửa dự án, để in vào báo cáo."""
+
+    measured_by: str
+    measured_at: datetime
+    inputs_sha256: str
+    report: SightReport
+
+
+def inputs_sha256(road: RoadModel, limits: list[SightLimit], bridge: Bridge | None, notes: list[str]) -> str:
+    """Mã của mọi thứ quyết định kết quả ngoài số người dùng nhập. Khác mã thì lần đo cũ không còn đúng."""
+    parts = [road.model_dump_json(), bridge.model_dump_json() if bridge else "", *(x.model_dump_json() for x in limits), *notes]
+    return sha256("\0".join(parts).encode()).hexdigest()
 
 
 def _runs(mask: np.ndarray) -> list[tuple[int, int]]:

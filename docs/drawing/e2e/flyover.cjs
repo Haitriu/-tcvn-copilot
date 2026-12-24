@@ -60,6 +60,7 @@ const metres = (a, b) => Math.hypot((a[0] - b[0]) * M_LON, (a[1] - b[1]) * M_LAT
     await sight.getByRole('button', { name: 'Đo tầm nhìn' }).click();
     await sight.locator('[data-part=profile][data-status=met]').waitFor();
     assert.match(await sight.getByRole('status').textContent(), /40 km\/h: 40 m/);
+    await sight.getByText('đã được ghi lại').waitFor();
     if (out) { await sight.scrollIntoViewIfNeeded(); await shot('0-tam-nhin'); }
     await page.getByRole('button', { name: 'Dự án mới' }).click();
 
