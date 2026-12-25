@@ -4,9 +4,11 @@ import { parseProfile, profileError, ProfileTable, type ProfileRow } from "./Pro
 
 type Section = { lanes: number; lane_width: number; shoulder_width: number; median_width: number; crown_pct: number };
 type Profile = { z_start: number; z_end: number; points: { sta: number; elev: number; curve_length: number | null }[] };
+type Strip = { start: number; end: number; slope_pct: number };
+type Drawn = { sta: number; count: number; varies: boolean; outward: boolean; surfaces: { name: string; left: Strip[]; right: Strip[] }[] };
 type State = {
   revision: string; missing: ("section" | "profile")[]; length_m: number;
-  current: { section: Section | null; profile: Profile | null } | null;
+  current: { section: Section | null; profile: Profile | null } | null; drawn: Drawn | null;
 };
 
 const sectionFields = [
@@ -19,6 +21,22 @@ type SectionDraft = Record<(typeof sectionFields)[number][0], string>;
 const emptySection: SectionDraft = { lanes: "", lane_width: "", shoulder_width: "", median_width: "", crown_pct: "" };
 const text = (v: number | null | undefined) => v ? String(v) : "";
 const message = (e: unknown) => e instanceof Error && !(e instanceof TypeError) ? e.message : "Không kết nối được máy chủ.";
+
+const vn = (v: number) => v.toLocaleString("vi-VN", { maximumFractionDigits: 2 });
+const strips = (list: Strip[]) => list.length
+  ? list.map((s, i) => <div key={i}>{vn(s.start)}–{vn(s.end)} m: {vn(s.slope_pct)}%</div>) : "không ghi";
+
+/** Tệp ghi bề rộng và độ dốc nhưng không ghi dải nào là làn hay lề, nên chỉ hiện để đối chiếu, không tự điền. */
+function DrawnSection({ drawn }: { drawn: Drawn }) {
+  return <div className="drawn-section" data-testid="drawn-section">
+    <b>Mặt cắt ghi trong tệp, tại lý trình {vn(drawn.sta)} m</b>
+    <p className="muted">Khoảng cách tính từ tim. Tệp không ghi dải nào là làn xe, lề hay mái, bạn đối chiếu rồi tự điền bên dưới.
+      {drawn.varies && ` Tệp có ${drawn.count} mặt cắt và chúng không giống nhau.`}
+      {drawn.outward ? " Dốc âm là thấp dần ra mép." : " Dấu của dốc theo phần mềm đã xuất tệp, hãy đối chiếu với bản vẽ."}</p>
+    <table><thead><tr><th>Mặt</th><th>Trái, dốc</th><th>Phải, dốc</th></tr></thead>
+      <tbody>{drawn.surfaces.map((s, i) => <tr key={i}><th scope="row">{s.name}</th><td>{strips(s.left)}</td><td>{strips(s.right)}</td></tr>)}</tbody></table>
+  </div>;
+}
 
 /** Bản vẽ không ghi mặt cắt hoặc trắc dọc: người dùng khai để dựng được 3D. Tệp gốc giữ nguyên. */
 export function SupplementPanel({ id, version, busy, onSaved }: {
@@ -74,8 +92,9 @@ export function SupplementPanel({ id, version, busy, onSaved }: {
 
   const change = (apply: () => void) => { apply(); setConfirmed(false); };
   return <details className="card supplement" open={!complete} key={state.revision} data-testid="supplement">
-    <summary>{complete ? `Sửa ${names} đã khai` : `Bản vẽ không có ${names}. Khai thêm để dựng 3D`}</summary>
+    <summary>{complete ? `Sửa ${names} đã khai` : `Bản vẽ ${state.drawn ? "chưa ghi đủ" : "không có"} ${names}. Khai thêm để dựng 3D`}</summary>
     <p className="muted">Lấy số từ hồ sơ của bạn. Số liệu dùng cho cả tuyến và được ghi rõ trong báo cáo là do người dùng khai. Tệp gốc giữ nguyên.</p>
+    {state.drawn && <DrawnSection drawn={state.drawn} />}
     <fieldset disabled={busy || saving}>
       {need("section") && <div className="site-dims" role="group" aria-label="Mặt cắt ngang">
         {sectionFields.map(([key, label, step]) => <label key={key}>{label}

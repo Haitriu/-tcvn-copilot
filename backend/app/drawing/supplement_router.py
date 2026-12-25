@@ -12,6 +12,7 @@ from app.core.config import Settings, get_settings
 from app.core.db import get_db
 from app.drawing import pipeline
 from app.drawing.models import RoadModel
+from app.drawing.parsers.landxml_sections import DrawnSection, read_drawn_section
 from app.drawing.router import record_upload
 from app.drawing.supplement import Part, Supplement, apply_supplement, missing_parts
 
@@ -20,12 +21,16 @@ _SETTINGS = Annotated[Settings, Depends(get_settings)]
 
 
 class SupplementState(BaseModel):
-    """`missing`: phần chính bản vẽ không có. `current`: số liệu đã khai cho phiên bản hiện hành."""
+    """`missing`: phần chính bản vẽ không có. `current`: số liệu đã khai cho phiên bản hiện hành.
+
+    `drawn`: mặt cắt chi tiết ghi trong LandXML, chỉ để đối chiếu khi khai.
+    """
 
     revision: str
     missing: list[Part]
     length_m: float
     current: Supplement | None
+    drawn: DrawnSection | None = None
 
 
 class SupplementRequest(Supplement):
@@ -61,12 +66,15 @@ def _bare(settings: Settings, key: str) -> tuple[pipeline.LocalStorage, str, pip
 
 @router.get("/projects/{id}/supplement", dependencies=[Depends(require_role("viewer"))])
 def get_supplement(id: str, settings: _SETTINGS) -> SupplementState:
-    _, revision, info, _, model = _bare(settings, id)
+    _, revision, info, data, model = _bare(settings, id)
+    missing = missing_parts(model)
+    landxml = not (info.road_model or info.sketch or info.is_dxf or info.is_ifc)
     return SupplementState(
         revision=revision,
-        missing=missing_parts(model),
+        missing=missing,
         length_m=sum(e.length for e in model.alignment.horizontal),
         current=info.supplement,
+        drawn=read_drawn_section(data, info.part) if landxml and "section" in missing else None,
     )
 
 

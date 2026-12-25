@@ -7,7 +7,10 @@ const origin = process.env.E2E_BASE_URL || 'http://127.0.0.1:5173';
 const out = process.env.E2E_OUT;
 const phone = !!process.env.E2E_PHONE;
 const full = fs.readFileSync(path.join(__dirname, '../../../samples/drawing/tuyen_sach.xml'), 'utf8');
-const bare = full.replace(/<Profile[\s\S]*?<\/Profile>/, '').replace(/<Feature code="TypicalSection">[\s\S]*?<\/Feature>/g, '');
+const section = ['left', 'right'].map(side => `<DesignCrossSectSurf name="Mặt đường" side="${side}">` +
+  '<CrossSectPnt dataFormat="Slope Distance">-2 7.5</CrossSectPnt><CrossSectPnt dataFormat="Slope Distance">-4 2.5</CrossSectPnt></DesignCrossSectSurf>').join('');
+const bare = full.replace(/<Profile[\s\S]*?<\/Profile>/, '').replace(/<Feature code="TypicalSection">[\s\S]*?<\/Feature>/g, '')
+  .replace('</Alignment>', `<CrossSects><CrossSect sta="500">${section}</CrossSect></CrossSects></Alignment>`);
 (async () => {
   assert.ok(!/<Profile|TypicalSection/.test(bare));
   const browser = await chromium.launch({ executablePath: process.env.E2E_CHROMIUM,
@@ -33,7 +36,10 @@ const bare = full.replace(/<Profile[\s\S]*?<\/Profile>/, '').replace(/<Feature c
 
     const panel = page.getByTestId('supplement');
     await panel.waitFor({ timeout: 60000 });
-    assert.match(await panel.locator('summary').innerText(), /không có mặt cắt ngang và trắc dọc/);
+    assert.match(await panel.locator('summary').innerText(), /chưa ghi đủ mặt cắt ngang và trắc dọc/);
+    assert.match(await panel.getByTestId('drawn-section').innerText(), /lý trình 500 m[\s\S]*Mặt đường[\s\S]*0–7,5 m: -2%[\s\S]*7,5–10 m: -4%/);
+    await panel.getByTestId('drawn-section').scrollIntoViewIfNeeded();
+    await shot('mat-cat-trong-tep');
     const save = page.getByTestId('supplement-save');
     assert.equal(await save.isDisabled(), true);
     const fill = (label, value) => panel.getByLabel(label).fill(value);
