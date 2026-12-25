@@ -20,14 +20,16 @@ from tests.test_drawing_legal import PROJECT, ROOT
 
 AT = date(2026, 12, 23)
 PUBLIC = {"invest": "cong", "report": "nckt", "major": "co", "permit": "e", "live_road": "co", "minor_road": "khong",
-          "env_impact": "khong", "fire": "khong"}
+          "env_impact": "khong", "fire": "khong", "land": "khong"}
 SMALL = {"invest": "kinh_doanh", "report": "ktkt", "major": "khong", "permit": "khong", "live_road": "khong", "minor_road": "co",
-         "env_impact": "khong", "fire": "khong"}
+         "env_impact": "khong", "fire": "khong", "land": "khong"}
 ALWAYS = {"khao-sat", "quy-hoach", "tham-dinh-du-an", "quyet-dinh", "chung-chi", "mat-bang", "ban-ve-thi-cong",
           "hop-dong", "nghiem-thu", "hoan-cong", "ban-giao", "thong-bao", "chi-dan-ky-thuat", "ho-so-hoan-thanh"}
 #: Kho chưa có tiêu chí nên luôn để người dùng tự xác định.
 OPEN = {"moi-truong"}
-NO_ENV_OR_FIRE = {"danh-gia-moi-truong", "phong-chay", "nghiem-thu-phong-chay"}
+LAND = {"ke-hoach-thu-hoi-dat", "thong-bao-thu-hoi-dat", "phuong-an-boi-thuong", "quyet-dinh-thu-hoi-dat"}
+RESETTLE = {"bo-tri-tai-dinh-cu"}
+NOT_DECLARED = {"danh-gia-moi-truong", "phong-chay", "nghiem-thu-phong-chay"} | LAND | RESETTLE
 
 
 @pytest.fixture
@@ -52,14 +54,14 @@ def test_public_project_with_appraised_feasibility_study() -> None:
         "ho-so-kem-thong-bao", "kiem-tra-nghiem-thu", "ho-so-trinh-tham-dinh", "giay-to-dat", "ban-ve-giay-phep"}
     # Điều 32 khoản 3 miễn giấy phép thi công cho nhiều dự án, nên không khẳng định là bắt buộc.
     assert needs["check"] == OPEN | {"giay-phep-thi-cong", "bim"}
-    assert needs["not_applicable"] == NO_ENV_OR_FIRE | {"bcktkt", "giay-phep"}
+    assert needs["not_applicable"] == NOT_DECLARED | {"bcktkt", "giay-phep"}
 
 
 def test_small_private_project_needs_a_permit_but_no_agency_appraisal() -> None:
     needs = _needs(SMALL)
     assert needs["required"] == ALWAYS | {"bcktkt", "giay-phep", "giay-to-dat", "ban-ve-giay-phep"}
     assert needs["check"] == OPEN
-    assert needs["not_applicable"] >= NO_ENV_OR_FIRE
+    assert needs["not_applicable"] >= NOT_DECLARED
 
 
 @pytest.mark.parametrize(("changes", "expected"), [
@@ -102,6 +104,28 @@ def test_environmental_impact_assessment_follows_the_date(answer: str, now: str,
 def test_fire_safety_items_follow_appendix_three(answer: str, expected: str) -> None:
     items = [i for i in catalog().items if i.id in {"phong-chay", "nghiem-thu-phong-chay"}]
     assert [need(i, PUBLIC | {"fire": answer}, AT) for i in items] == [expected, expected]
+
+
+@pytest.mark.parametrize(("answer", "at", "land", "resettle"), [
+    ("co", date(2027, 6, 30), "required", "not_applicable"),
+    ("tdc", date(2027, 6, 30), "required", "required"),
+    ("unknown", date(2027, 6, 30), "check", "check"),
+    ("khong", date(2027, 6, 30), "not_applicable", "not_applicable"),
+    # Luật Đất đai 47/2026/QH16 thay luật cũ từ 01/7/2027, kho chưa có bản chính thức nên không khẳng định.
+    ("co", date(2027, 7, 1), "check", "not_applicable"),
+    ("tdc", date(2027, 7, 1), "check", "check"),
+    ("khong", date(2027, 7, 1), "not_applicable", "not_applicable"),
+])
+def test_land_recovery_steps_follow_the_answer_and_the_date(answer: str, at: date, land: str, resettle: str) -> None:
+    got = {i.id: need(i, PUBLIC | {"land": answer}, at) for i in catalog().items if i.id in LAND | RESETTLE}
+    assert got == dict.fromkeys(LAND, land) | dict.fromkeys(RESETTLE, resettle)
+
+
+def test_outdated_notice_periods_are_not_quoted_as_the_rule() -> None:
+    # Nghị quyết 254/2025/QH15 đặt thời hạn báo trước khác với khoản 1 Điều 85 Luật Đất đai.
+    notice = next(i for i in catalog().items if i.id == "thong-bao-thu-hoi-dat")
+    assert not any("90 ngày" in c.quote or "180 ngày" in c.quote for c in notice.cites)
+    assert notice.note is not None and "254/2025/QH15" in notice.note
 
 
 def test_nothing_is_dropped_when_nothing_is_declared() -> None:

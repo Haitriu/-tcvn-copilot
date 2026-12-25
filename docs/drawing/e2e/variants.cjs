@@ -194,6 +194,10 @@ const out = process.env.E2E_OUT;
     await dossier.locator('[data-item=danh-gia-moi-truong][data-need=required]').waitFor();
     await dossier.getByLabel(/thẩm định thiết kế phòng cháy/).selectOption('khong');
     await dossier.locator('[data-item=nghiem-thu-phong-chay]').waitFor({state:'detached'});
+    // Thu hồi đất: chỉ hỏi tái định cư khi có hộ phải chuyển chỗ ở.
+    await dossier.getByLabel(/^Có phải thu hồi đất/).selectOption('co');
+    await dossier.locator('[data-item=quyet-dinh-thu-hoi-dat][data-need=required]').waitFor();
+    await dossier.locator('[data-item=bo-tri-tai-dinh-cu]').waitFor({state:'detached'});
     await dossier.locator('[data-item=khao-sat]').getByRole('button', {name:'Đã có'}).click();
     await dossier.getByRole('button', {name:'Lưu đánh dấu'}).click();
     await dossier.getByText(/1 đã có, 0 chưa có/).waitFor();
