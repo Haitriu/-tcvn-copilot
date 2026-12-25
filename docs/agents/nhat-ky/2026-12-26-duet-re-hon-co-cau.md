@@ -6,3 +6,4 @@
 - Tìm giảm vi phạm (không xét giá) vẫn được phép làm cầu xê dịch, nhưng nay báo rõ lệch bao nhiêu và lý trình mới.
 - 1.539 kiểm thử máy chủ đạt, 15 đột biến đều bị bắt sau khi bổ sung 4 chỗ lọt, bài trình duyệt chạy đạt.
 - Chưa có: giá cầu, đổi chiều dài cầu, đất đắp quanh mố.
+- Trên điện thoại, bảng "Thay đổi" và "Đào đắp" từng khuất cột "Sau". Nay vừa khung 390 px, có kiểm trong bài trình duyệt.

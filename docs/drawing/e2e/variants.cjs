@@ -225,7 +225,12 @@ const out = process.env.E2E_OUT;
     const loose = await find();
     assert.ok(loose.variant_bridge_warnings[0].some(t => t.includes('cầu C1 lệch tới')), JSON.stringify(loose.variant_bridge_warnings));
     await result.getByText(/làm tim cầu C1 lệch tới/).waitFor();
-    if (out) { await page.setViewportSize({width:390, height:760}); await result.getByText(/làm tim cầu C1 lệch tới/).scrollIntoViewIfNeeded(); await page.screenshot({path:path.join(out, 'cau-390.png')}); await page.setViewportSize({width:1180, height:760}); }
+    await page.setViewportSize({width:390, height:760});
+    // Bảng trước và sau phải thấy đủ cột trên điện thoại, không phải vuốt ngang mới biết còn cột "Sau".
+    for (const table of await result.locator('.clearance-table:visible').all())
+      assert.ok(await table.evaluate(e => e.scrollWidth <= e.clientWidth + 1), `Bảng bị khuất cột: ${await table.innerText()}`);
+    if (out) { await result.getByText(/làm tim cầu C1 lệch tới/).scrollIntoViewIfNeeded(); await page.screenshot({path:path.join(out, 'cau-390.png')}); await result.screenshot({path:path.join(out, 'ket-qua-390.png')}); }
+    await page.setViewportSize({width:1180, height:760});
     // Pháp lý: tra hiệu lực các tiêu chuẩn bộ luật đang dựa vào, không bao giờ báo "đạt".
     await page.getByRole('tab', {name:'Pháp lý'}).click();
     const legal = page.getByTestId('legal-panel');
