@@ -7,7 +7,8 @@ from io import BytesIO
 import pytest
 from app.api.main import create_app
 from app.core.config import Settings
-from app.drawing.dossier import Catalog, build, catalog, need
+from app.core.db import utcnow
+from app.drawing.dossier import Catalog, Saved, build, catalog, need
 from app.drawing.samples import DEFAULT_DIR
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
@@ -18,12 +19,15 @@ from tests.conftest import login_headers, make_user
 from tests.test_drawing_legal import PROJECT, ROOT
 
 AT = date(2026, 12, 23)
-PUBLIC = {"invest": "cong", "report": "nckt", "major": "co", "permit": "e", "live_road": "co", "minor_road": "khong"}
-SMALL = {"invest": "kinh_doanh", "report": "ktkt", "major": "khong", "permit": "khong", "live_road": "khong", "minor_road": "co"}
+PUBLIC = {"invest": "cong", "report": "nckt", "major": "co", "permit": "e", "live_road": "co", "minor_road": "khong",
+          "env_impact": "khong", "fire": "khong"}
+SMALL = {"invest": "kinh_doanh", "report": "ktkt", "major": "khong", "permit": "khong", "live_road": "khong", "minor_road": "co",
+         "env_impact": "khong", "fire": "khong"}
 ALWAYS = {"khao-sat", "quy-hoach", "tham-dinh-du-an", "quyet-dinh", "chung-chi", "mat-bang", "ban-ve-thi-cong",
           "hop-dong", "nghiem-thu", "hoan-cong", "ban-giao", "thong-bao", "chi-dan-ky-thuat", "ho-so-hoan-thanh"}
 #: Kho chưa có tiêu chí nên luôn để người dùng tự xác định.
-OPEN = {"moi-truong", "phong-chay"}
+OPEN = {"moi-truong"}
+NO_ENV_OR_FIRE = {"danh-gia-moi-truong", "phong-chay", "nghiem-thu-phong-chay"}
 
 
 @pytest.fixture
@@ -37,7 +41,7 @@ def client(settings: Settings, db: Session) -> Iterator[TestClient]:
 def _needs(answers: dict[str, str]) -> dict[str, set[str]]:
     out: dict[str, set[str]] = {"required": set(), "check": set(), "not_applicable": set()}
     for item in catalog().items:
-        out[need(item, answers)].add(item.id)
+        out[need(item, answers, AT)].add(item.id)
     return out
 
 
@@ -48,13 +52,14 @@ def test_public_project_with_appraised_feasibility_study() -> None:
         "ho-so-kem-thong-bao", "kiem-tra-nghiem-thu", "ho-so-trinh-tham-dinh", "giay-to-dat", "ban-ve-giay-phep"}
     # Điều 32 khoản 3 miễn giấy phép thi công cho nhiều dự án, nên không khẳng định là bắt buộc.
     assert needs["check"] == OPEN | {"giay-phep-thi-cong", "bim"}
-    assert needs["not_applicable"] == {"bcktkt", "giay-phep"}
+    assert needs["not_applicable"] == NO_ENV_OR_FIRE | {"bcktkt", "giay-phep"}
 
 
 def test_small_private_project_needs_a_permit_but_no_agency_appraisal() -> None:
     needs = _needs(SMALL)
     assert needs["required"] == ALWAYS | {"bcktkt", "giay-phep", "giay-to-dat", "ban-ve-giay-phep"}
     assert needs["check"] == OPEN
+    assert needs["not_applicable"] >= NO_ENV_OR_FIRE
 
 
 @pytest.mark.parametrize(("changes", "expected"), [
@@ -68,7 +73,35 @@ def test_small_private_project_needs_a_permit_but_no_agency_appraisal() -> None:
 ])
 def test_agency_appraisal_follows_article_27(changes: dict[str, str], expected: str) -> None:
     item = next(i for i in catalog().items if i.id == "tham-dinh-chuyen-mon")
-    assert need(item, PUBLIC | changes) == expected
+    assert need(item, PUBLIC | changes, AT) == expected
+
+
+@pytest.mark.parametrize(("answer", "now", "after"), [
+    ("dat50", "required", "required"),
+    ("nhay_cam", "required", "required"),
+    # Luật 46/2026/QH16 bỏ hai trường hợp này khỏi khoản 1 Điều 30 từ 01/3/2027.
+    ("tai_dinh_cu", "required", "check"),
+    ("chu_truong", "required", "check"),
+    ("khac", "check", "check"),
+    ("unknown", "check", "check"),
+    ("khong", "not_applicable", "not_applicable"),
+])
+def test_environmental_impact_assessment_follows_the_date(answer: str, now: str, after: str) -> None:
+    def item(at: date):
+        saved = Saved(version="1", answers=PUBLIC | {"env_impact": answer}, marks={}, updated_at=utcnow(), updated_by="a")
+        return next(i for i in build(saved, at).items if i.id == "danh-gia-moi-truong")
+
+    assert (item(date(2027, 2, 28)).need, item(date(2027, 3, 1)).need) == (now, after)
+    old, new = ({c.doc for c in item(at).cites} for at in (date(2027, 2, 28), date(2027, 3, 1)))
+    assert "72/2020/QH14" in old and "181/2026/VBHN-LQ-VPQH" not in old
+    assert "181/2026/VBHN-LQ-VPQH" in new and "72/2020/QH14" not in new
+
+
+@pytest.mark.parametrize(("answer", "expected"), [
+    ("ham", "required"), ("nha", "required"), ("khac", "required"), ("unknown", "check"), ("khong", "not_applicable")])
+def test_fire_safety_items_follow_appendix_three(answer: str, expected: str) -> None:
+    items = [i for i in catalog().items if i.id in {"phong-chay", "nghiem-thu-phong-chay"}]
+    assert [need(i, PUBLIC | {"fire": answer}, AT) for i in items] == [expected, expected]
 
 
 def test_nothing_is_dropped_when_nothing_is_declared() -> None:

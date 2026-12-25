@@ -33,6 +33,7 @@ class _Strict(BaseModel):
 class Condition(_Strict):
     need: list[str] = []
     check: list[str] = []
+    until: date | None = None
 
 
 class Cite(_Strict):
@@ -158,11 +159,13 @@ def catalog() -> Catalog:
     return Catalog.model_validate(yaml.safe_load(_PATH.read_text(encoding="utf-8")))
 
 
-def need(item: Item, answers: dict[str, str]) -> Need:
+def need(item: Item, answers: dict[str, str], at: date) -> Need:
     if not item.when:
         return "required"
     best: Need = "not_applicable"
     for case in item.when:
+        if any(c.until and at > c.until for c in case.values()):
+            continue
         given = {key: answers.get(key, UNKNOWN) for key in case}
         if all(given[k] in c.need for k, c in case.items()):
             return "required"
@@ -202,7 +205,7 @@ def build(saved: Saved | None, at: date, grades: GradeReport | None = None) -> D
     marks = saved.marks if saved else {}
     items = [
         DossierItem(
-            id=i.id, stage=i.stage, title=i.title, note=i.note, need=need(i, answers),
+            id=i.id, stage=i.stage, title=i.title, note=i.note, need=need(i, answers, at),
             cites=[
                 DossierCite(title=c.sources[x.doc].title, url=c.sources[x.doc].url, **x.model_dump(include={"doc", "at", "page", "quote"}))
                 for x in i.cites if (x.since is None or x.since <= at) and (x.until is None or at <= x.until)

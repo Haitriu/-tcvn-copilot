@@ -1,7 +1,7 @@
-# Danh mục giấy tờ và bước pháp lý của dự án đường, cầu. Duet soạn 23/12/2026, bổ sung nghị định hướng dẫn 24/12/2026, chưa có luật sư hay kỹ sư duyệt.
+# Danh mục giấy tờ và bước pháp lý của dự án đường, cầu. Duet soạn 23/12/2026, bổ sung nghị định hướng dẫn 24/12/2026, môi trường và phòng cháy 25/12/2026, chưa có luật sư hay kỹ sư duyệt.
 # `quote` chép theo ảnh trang gốc (chữ OCR có lỗi dấu và số khoản), "…" là phần lược bớt. `page` là trang của tệp PDF.
 # `when`: danh sách trường hợp (chỉ cần đúng một). Trong một trường hợp mọi điều kiện phải đúng.
-#   need: câu trả lời làm mục này cần có; check: câu trả lời chưa đủ để biết.
+#   need: câu trả lời làm mục này cần có; check: câu trả lời chưa đủ để biết; until: ngày cuối còn áp dụng trường hợp đó.
 verified_by: null
 valid_from: 2026-07-01
 sources:
@@ -10,13 +10,20 @@ sources:
   146/2026/VBHN-LQ-VPQH: {title: Luật Xây dựng (văn bản hợp nhất), url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/10/146-vbhn-vpqh.signed.pdf"}
   91/2026/VBHN-NĐ-BXD: {title: Nghị định 217/2026/NĐ-CP (văn bản hợp nhất), url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/9/91-vbhn-bxd.signed.pdf"}
   207/2026/NĐ-CP: {title: Nghị định về chất lượng và thi công xây dựng, url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/6/207-ndcp.signed.pdf"}
+  72/2020/QH14: {title: Luật Bảo vệ môi trường, url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2021/02/72.signed.pdf"}
+  146/2025/QH15: {title: Luật sửa đổi 15 luật về nông nghiệp và môi trường, url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/01/146-qh15-2025.signed.pdf"}
+  181/2026/VBHN-LQ-VPQH: {title: Luật Bảo vệ môi trường (văn bản hợp nhất), url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/12/181-vbhn-vpqh.signed.pdf"}
+  49/VBHN-BNNMT: {title: Nghị định 08/2022/NĐ-CP (văn bản hợp nhất), url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/4/49-vbhn-bnnmt.pdf"}
+  58/VBHN-VPQH: {title: "Luật Phòng cháy, chữa cháy và cứu nạn, cứu hộ (văn bản hợp nhất)", url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/3/58-vbhn-vpqh.pdf"}
+  347/2026/NĐ-CP: {title: Nghị định sửa đổi quy định về phòng cháy, url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/9/347_2026_nd-cp_08092026_7-signed.signed.pdf"}
+  "347/2026/NĐ-CP, Phụ lục III": {title: Danh mục công trình thẩm định thiết kế phòng cháy, url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/9/347_2026_nd-cp_08092026_11-signed.pdf"}
 
 questions:
   - id: invest
     label: Hình thức đầu tư
     basis: Luật Xây dựng, khoản 1 Điều 17
     options:
-      cong: Đầu tư công, hoặc dùng chi thường xuyên từ ngân sách
+      cong: Đầu tư công, hoặc dùng chi thường xuyên, vốn khác của ngân sách nhà nước
       ppp: Đối tác công tư (PPP)
       kinh_doanh: Đầu tư kinh doanh
   - id: report
@@ -46,6 +53,24 @@ questions:
     label: Là đường cấp A, B, C, D, đường phố gom hoặc đường nội bộ đô thị?
     basis: Luật Đường bộ, khoản 1 Điều 29
     options: {co: Phải, khong: Không phải}
+  - id: env_impact
+    label: Dự án thuộc trường hợp nào về môi trường? Chọn trường hợp đầu tiên đúng.
+    basis: "Luật Bảo vệ môi trường, Điều 30; Nghị định 08/2022/NĐ-CP, Điều 25, Phụ lục III và IV"
+    options:
+      dat50: Dùng từ 50 ha đất, đất có mặt nước trở lên
+      nhay_cam: "Dùng đất của khu bảo tồn thiên nhiên, rừng đặc dụng, khu bảo vệ nguồn lợi thủy sản, di tích hay danh thắng cấp quốc gia; hoặc chuyển mục đích từ 0,1 ha rừng phòng hộ, rừng tự nhiên"
+      tai_dinh_cu: Phải di dân, tái định cư từ 2.000 người (miền núi từ 1.000 người)
+      chu_truong: Quốc hội hoặc Thủ tướng quyết định hay chấp thuận chủ trương đầu tư
+      khac: "Trường hợp cần xem kỹ: vùng đệm khu bảo tồn, đất ngập nước quan trọng, khu vực biển, khai thác khoáng sản hay tài nguyên nước, mở rộng công trình đang có, dự án nhóm A có tái định cư hoặc xả thải vào nguồn nước sinh hoạt"
+      khong: Không thuộc trường hợp nào ở trên
+  - id: fire
+    label: Có công trình thuộc diện thẩm định thiết kế phòng cháy?
+    basis: "Nghị định 105/2025/NĐ-CP, Phụ lục III (thay bằng phụ lục của Nghị định 347/2026/NĐ-CP)"
+    options:
+      ham: Hầm đường ô tô dài từ 1.000 m trở lên
+      nha: "Trạm dừng nghỉ, bến xe khách, trung tâm đăng kiểm, nhà sửa chữa xe từ 3.000 m² sàn; hoặc nhà để xe kín từ 2.000 m² sàn"
+      khac: "Công trình khác trong Phụ lục III, ví dụ cửa hàng xăng dầu, trạm biến áp từ 110 kV, hạ tầng kỹ thuật của khu đô thị"
+      khong: "Không có, ví dụ dự án chỉ gồm đường và cầu"
 
 items:
   - id: khao-sat
@@ -119,20 +144,40 @@ items:
     cites:
       - {doc: 91/2026/VBHN-NĐ-BXD, at: điểm a khoản 1 Điều 8, page: 7, quote: "Đối với các công trình xây dựng mới từ cấp II trở lên, áp dụng kể từ giai đoạn lập Báo cáo nghiên cứu khả thi hoặc Báo cáo kinh tế - kỹ thuật. Người quyết định đầu tư quyết định việc không áp dụng BIM đối với dự án đầu tư xây dựng công trình theo tuyến, …"}
       - {doc: 91/2026/VBHN-NĐ-BXD, at: điểm a khoản 3 Điều 8, page: 8, quote: "Dữ liệu BIM được nộp theo các định dạng chuẩn mở IFC hoặc các định dạng mở khác phù hợp với đặc thù, tính chất của công trình;"}
+  - id: danh-gia-moi-truong
+    stage: Chuẩn bị dự án
+    title: Quyết định phê duyệt kết quả thẩm định báo cáo đánh giá tác động môi trường
+    note: "Dự án đầu tư công khẩn cấp được miễn. Từ 01/03/2027 luật đổi các trường hợp phải làm và Chính phủ có thể quy định lại ngưỡng, nên hãy xem lại mục này nếu trình sau ngày đó."
+    when:
+      - {env_impact: {need: [dat50, nhay_cam], check: [tai_dinh_cu, chu_truong, khac, unknown]}}
+      - {env_impact: {need: [tai_dinh_cu, chu_truong], until: 2027-02-28}}
+    cites:
+      - {doc: 72/2020/QH14, at: khoản 1 Điều 30, page: 21, until: 2027-02-28, quote: "Đối tượng phải thực hiện đánh giá tác động môi trường bao gồm: a) Dự án đầu tư nhóm I quy định tại khoản 3 Điều 28 của Luật này; b) Dự án đầu tư nhóm II quy định tại các điểm c, d, đ và e khoản 4 Điều 28 của Luật này."}
+      - {doc: 181/2026/VBHN-LQ-VPQH, at: khoản 1 Điều 30, page: 28, from: 2027-03-01, quote: "Dự án đầu tư phải thực hiện đánh giá tác động môi trường là dự án nhóm I, nhóm II sau đây: … b) Dự án đầu tư xây dựng có chiếm dụng đất, đất có mặt nước, khu vực biển của một trong các khu vực quy định tại điểm b khoản 1 Điều 28 của Luật này; c) Dự án đầu tư xây dựng sử dụng đất, đất có mặt nước, khu vực biển với quy mô từ trung bình trở lên; …"}
+      - {doc: 49/VBHN-BNNMT, at: điểm b khoản 1 Điều 25, page: 36, quote: "Quy mô diện tích sử dụng đất, đất có mặt nước của dự án được phân thành 03 loại: lớn là từ 300 ha trở lên, trung bình là từ 50 ha đến dưới 300 ha và nhỏ là dưới 50 ha;"}
+      - {doc: 49/VBHN-BNNMT, at: Phụ lục III mục 1, page: 258, until: 2027-02-28, quote: "Dự án đầu tư có cấu phần xây dựng đã được Quốc hội, Thủ tướng Chính phủ quyết định hoặc chấp thuận chủ trương đầu tư …"}
+      - {doc: 49/VBHN-BNNMT, at: Phụ lục IV mục 5, page: 265, until: 2027-02-28, quote: "Có tổng diện tích của dự án dưới 50 ha và thuộc một trong các trường hợp sau: a) Có sử dụng đất, đất có mặt nước của khu bảo tồn thiên nhiên, rừng đặc dụng, khu bảo vệ nguồn lợi thủy sản; …"}
+      - {doc: 49/VBHN-BNNMT, at: Phụ lục IV mục 9, page: 267, until: 2027-02-28, quote: "Từ 1.000 người đến dưới 10.000 người ở miền núi; từ 2.000 người đến dưới 20.000 người đối với vùng khác"}
+      - {doc: 146/2025/QH15, at: "khoản 5 Điều 1 (sửa Điều 31 Luật Bảo vệ môi trường)", page: 2, until: 2027-02-28, quote: "Đánh giá tác động môi trường được thực hiện đồng thời với quá trình lập báo cáo nghiên cứu khả thi hoặc tài liệu tương đương với báo cáo nghiên cứu khả thi của dự án đầu tư, dự án thành phần hoặc phân kỳ đầu tư của dự án."}
   - id: moi-truong
     stage: Chuẩn bị dự án
-    title: Kết quả thủ tục môi trường (đánh giá tác động, giấy phép hoặc đăng ký môi trường)
-    note: Hệ thống chưa xác định được dự án của bạn có thuộc diện phải làm hay không. Cần có trước khi xin giấy phép xây dựng và trước khi đưa vào khai thác.
+    title: Giấy phép môi trường hoặc đăng ký môi trường
+    note: Tùy công trình khi vận hành có nước thải, bụi, khí thải hay chất thải nguy hại hay không, ví dụ trạm dừng nghỉ. Hệ thống chưa xác định được phần này.
     when: [{invest: {check: [cong, ppp, kinh_doanh, unknown]}}]
     cites:
       - {doc: 91/2026/VBHN-NĐ-BXD, at: điểm c khoản 1 Điều 57, page: 62, quote: "… kết quả thực hiện thủ tục hành chính về bảo vệ môi trường theo quy định của pháp luật về bảo vệ môi trường (nếu có yêu cầu); …"}
       - {doc: 207/2026/NĐ-CP, at: khoản 4 Điều 29, page: 36, quote: "Được cơ quan có thẩm quyền cấp giấy phép môi trường hoặc đã thực hiện đăng ký môi trường đối với trường hợp thuộc đối tượng phải có giấy phép môi trường hoặc đăng ký môi trường theo quy định của pháp luật về bảo vệ môi trường và thực hiện các quy định của pháp luật chuyên ngành khác có liên quan (nếu có)."}
   - id: phong-chay
     stage: Chuẩn bị dự án
-    title: Kết quả thủ tục phòng cháy, chữa cháy đối với hồ sơ thiết kế
-    note: Hệ thống chưa có danh mục công trình phải thẩm định phòng cháy. Hãy hỏi cơ quan quản lý, nhất là khi dự án có hầm hoặc nhà trạm.
-    when: [{invest: {check: [cong, ppp, kinh_doanh, unknown]}}]
+    title: Văn bản thẩm định thiết kế về phòng cháy và chữa cháy
+    note: "Danh mục ở Phụ lục III áp dụng từ 15/09/2026. Hệ thống chưa đối chiếu danh mục cũ cho hồ sơ nộp trước ngày đó."
+    when: [{fire: {need: [ham, nha, khac], check: [unknown]}}]
     cites:
+      - {doc: 58/VBHN-VPQH, at: khoản 3 Điều 17, page: 15, quote: "Chủ đầu tư, chủ sở hữu công trình, chủ phương tiện giao thông chỉ được tổ chức thi công xây dựng, cải tạo công trình, hạng mục công trình … thuộc diện phải thẩm định thiết kế về phòng cháy và chữa cháy khi có văn bản thẩm định thiết kế về phòng cháy và chữa cháy của cơ quan quản lý chuyên ngành."}
+      - {doc: "347/2026/NĐ-CP, Phụ lục III", at: mục 14, page: 3, from: 2026-09-15, quote: "Hầm đường ô tô, hầm đường sắt, hầm tàu điện ngầm có chiều dài từ 1.000 m trở lên."}
+      - {doc: "347/2026/NĐ-CP, Phụ lục III", at: mục 13, page: 2, from: 2026-09-15, quote: "… bến xe khách, trung tâm đăng kiểm phương tiện giao thông, trạm dừng nghỉ, nhà sửa chữa, bảo dưỡng phương tiện giao thông cơ giới đường bộ, … có tổng diện tích sàn từ 3.000 m2 trở lên; …"}
+      - {doc: "347/2026/NĐ-CP, Phụ lục III", at: mục 12, page: 2, from: 2026-09-15, quote: "Nhà để xe ô tô, xe máy, nhà trưng bày ô tô, xe máy dạng kín có tổng diện tích sàn từ 2.000 m2 trở lên."}
+      - {doc: 347/2026/NĐ-CP, at: "khoản 2 Điều 12 (sửa khoản 1 Điều 6 Nghị định 105/2025/NĐ-CP)", page: 7, from: 2026-09-15, quote: "Công trình thuộc đối tượng phải thẩm định Báo cáo nghiên cứu khả thi tại cơ quan chuyên môn về xây dựng và thuộc Phụ lục III kèm theo Nghị định này phải được cơ quan chuyên môn về xây dựng thẩm định thiết kế về phòng cháy và chữa cháy."}
       - {doc: 91/2026/VBHN-NĐ-BXD, at: điểm c khoản 1 Điều 57, page: 62, quote: "… kết quả thực hiện thủ tục hành chính theo quy định của pháp luật về phòng cháy, chữa cháy và cứu nạn, cứu hộ đối với hồ sơ thiết kế đề nghị cấp giấy phép xây dựng (nếu có yêu cầu); …"}
   - id: tham-dinh-du-an
     stage: Chuẩn bị dự án
@@ -241,6 +286,15 @@ items:
       - {doc: 135/2025/QH15, at: khoản 4 Điều 57, page: 38, quote: "Các công trình xây dựng thuộc dự án quan trọng quốc gia, công trình có quy mô lớn, kỹ thuật phức tạp, công trình ảnh hưởng lớn đến an toàn, lợi ích cộng đồng phải được cơ quan có thẩm quyền kiểm tra công tác nghiệm thu trong quá trình thi công và khi hoàn thành thi công xây dựng trước khi đưa công trình vào khai thác, sử dụng …"}
       - {doc: 207/2026/NĐ-CP, at: điểm a và điểm b khoản 1 Điều 25, page: 31, quote: "a) Công trình thuộc dự án quan trọng quốc gia, công trình có quy mô lớn, kỹ thuật phức tạp theo quy định tại Phụ lục IX Nghị định này; b) Công trình có ảnh hưởng lớn đến an toàn, lợi ích cộng đồng theo quy định của Chính phủ về quản lý hoạt động xây dựng, trừ các công trình đã nêu tại điểm a khoản này;"}
       - {doc: 207/2026/NĐ-CP, at: khoản 2 Điều 29, page: 36, quote: "Các công trình quy định tại khoản 1 Điều 25 Nghị định này phải được cơ quan có thẩm quyền … kiểm tra công tác nghiệm thu và ra văn bản chấp thuận kết quả nghiệm thu của chủ đầu tư trước khi đưa vào khai thác, sử dụng."}
+  - id: nghiem-thu-phong-chay
+    stage: Hoàn thành
+    title: Nghiệm thu về phòng cháy và chữa cháy, khai báo trước khi đưa công trình vào hoạt động
+    note: "Luật còn ghi cơ quan quản lý chuyên ngành phải chấp thuận kết quả nghiệm thu (khoản 4 Điều 18), nhưng Nghị định 347/2026/NĐ-CP đã bãi bỏ điều quy định thủ tục đó. Hãy hỏi cơ quan quản lý cách làm hiện hành."
+    when: [{fire: {need: [ham, nha, khac], check: [unknown]}}]
+    cites:
+      - {doc: 347/2026/NĐ-CP, at: "khoản 1 Điều 16 (sửa điểm đ khoản 1 Điều 12 Nghị định 105/2025/NĐ-CP)", page: 7, from: 2026-09-15, quote: "Tổ chức nghiệm thu về phòng cháy và chữa cháy đối với dự án, công trình và chịu trách nhiệm trước pháp luật về kết quả nghiệm thu; khai báo trên hệ thống Cơ sở dữ liệu về phòng cháy, chữa cháy, cứu nạn, cứu hộ và truyền tin báo cháy trước khi đưa công trình vào hoạt động;"}
+      - {doc: 347/2026/NĐ-CP, at: khoản 1 Điều 30, page: 15, from: 2026-09-15, quote: "Bãi bỏ Điều 10."}
+      - {doc: 58/VBHN-VPQH, at: khoản 4 Điều 18, page: 16, quote: "Công trình, phương tiện giao thông thuộc diện phải thẩm định thiết kế về phòng cháy và chữa cháy sau khi tổ chức nghiệm thu về phòng cháy và chữa cháy phải được cơ quan quản lý chuyên ngành kiểm tra công tác nghiệm thu về phòng cháy và chữa cháy; chỉ được đưa công trình, phần công trình, hạng mục công trình, phương tiện giao thông vào khai thác, sử dụng sau khi được cơ quan quản lý chuyên ngành chấp thuận kết quả nghiệm thu về phòng cháy và chữa cháy."}
   - id: ho-so-hoan-thanh
     stage: Hoàn thành
     title: Hồ sơ hoàn thành công trình theo Phụ lục VII Nghị định 207/2026/NĐ-CP
@@ -259,8 +313,7 @@ items:
       - {doc: 207/2026/NĐ-CP, at: khoản 5 Điều 30, page: 37, quote: "Chủ đầu tư tổ chức lập 01 bộ hồ sơ phục vụ quản lý, sử dụng công trình xây dựng theo quy định tại Phụ lục X Nghị định này, bàn giao cho chủ sở hữu hoặc chủ quản lý, sử dụng công trình khi tổ chức bàn giao hạng mục công trình, công trình xây dựng;"}
 
 no_basis:
-  - "Môi trường: dự án nào phải đánh giá tác động môi trường, xin giấy phép hoặc đăng ký môi trường."
+  - "Môi trường: dự án nào phải xin giấy phép hoặc đăng ký môi trường."
   - "Đất đai: trình tự thu hồi đất, bồi thường, giải phóng mặt bằng."
-  - "Phòng cháy, chữa cháy: công trình nào phải thẩm định thiết kế và nghiệm thu."
   - "Chủ trương đầu tư, đấu thầu và thủ tục riêng của dự án PPP."
   - "Cơ quan giải quyết, thời hạn và mẫu biểu của từng thủ tục."

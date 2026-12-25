@@ -188,6 +188,12 @@ const out = process.env.E2E_OUT;
     const dossier = page.getByTestId('dossier');
     await dossier.getByLabel(/Báo cáo phải lập/).selectOption('ktkt');
     await dossier.locator('[data-item=bcnckt]').waitFor({state:'detached'});
+    // Môi trường và phòng cháy: từ "cần xác định" thành "cần có" hoặc bỏ khỏi danh mục theo khai báo.
+    await dossier.locator('[data-item=danh-gia-moi-truong][data-need=check]').waitFor();
+    await dossier.getByLabel(/trường hợp nào về môi trường/).selectOption('dat50');
+    await dossier.locator('[data-item=danh-gia-moi-truong][data-need=required]').waitFor();
+    await dossier.getByLabel(/thẩm định thiết kế phòng cháy/).selectOption('khong');
+    await dossier.locator('[data-item=nghiem-thu-phong-chay]').waitFor({state:'detached'});
     await dossier.locator('[data-item=khao-sat]').getByRole('button', {name:'Đã có'}).click();
     await dossier.getByRole('button', {name:'Lưu đánh dấu'}).click();
     await dossier.getByText(/1 đã có, 0 chưa có/).waitFor();
