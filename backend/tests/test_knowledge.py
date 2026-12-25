@@ -220,14 +220,14 @@ def test_concurrent_upload_of_same_file_is_conflict(
 ) -> None:
     """Hai yêu cầu cùng qua bước kiểm trùng: ràng buộc duy nhất trong DB chặn yêu cầu sau, tệp của yêu cầu trước còn nguyên."""
     assert upload(client, auth["nap"]).status_code == 201
-    check, calls = service._reject_duplicate, []
+    check, calls = service.reject_duplicate, []
 
     def late_check(session: Session, digest: str) -> None:
         calls.append(digest)
         if len(calls) > 1:
             check(session, digest)
 
-    monkeypatch.setattr(service, "_reject_duplicate", late_check)
+    monkeypatch.setattr(service, "reject_duplicate", late_check)
     assert upload(client, auth["nap2"]).status_code == 409
     assert len(calls) == 2
     assert Path(db.scalars(select(StoredFile)).one().path).read_bytes() == CSV

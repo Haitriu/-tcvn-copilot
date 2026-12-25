@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { download, get, postForm, postJson, request } from "./api";
+import { TechnicalResults, TechnicalStore, type TechnicalSource } from "./Technical";
 
 type Job = { id: number; kind: string; status: string; attempts: number; error: string; result: Record<string, unknown> | null; created_at: string };
 
-const fail = (e: unknown) => (e as Error).message;
+export const fail = (e: unknown) => (e as Error).message;
 export const Badge = ({ v, text }: { v: string; text?: string }) => <span className={`badge ${v}`}>{text ?? v}</span>;
 const SEV: Record<string, string> = { error: "Lỗi", warning: "Cảnh báo", info: "Ghi chú" };
 const CAT: Record<string, string> = { validity: "Hiệu lực", rule: "Thông số", judge: "Định tính", coverage: "Phạm vi rà soát" };
@@ -27,14 +28,14 @@ function AiLine({ refresh }: { refresh?: unknown }) {
   return <p className={data.message ? "msg warning" : "muted"} data-testid="ai-line">{text}</p>;
 }
 
-function Msg({ ok, err }: { ok?: string; err?: string }) {
+export function Msg({ ok, err }: { ok?: string; err?: string }) {
   return <>{ok && <div className="msg good">{ok}</div>}{err && <div className="msg bad">{err}</div>}</>;
 }
 
 // ---- Hỏi đáp ------------------------------------------------------------------------------
-type Answer = { answer: string; model: string | null; grounded: boolean; confidence: number; citations: { chunk_id: number; quote: string }[]; rejected_citations: number; sources: { chunk_id: number; label: string; text: string; doc_number: string | null; note: string | null }[] };
+type Answer = { answer: string; model: string | null; grounded: boolean; confidence: number; citations: { chunk_id: number; quote: string }[]; rejected_citations: number; sources: { chunk_id: number; label: string; text: string; doc_number: string | null; note: string | null }[]; technical_sources: TechnicalSource[]; technical_note: string | null };
 /** Đoạn văn bản; các dòng dạng "| ô | ô |" hiện thành bảng, cuộn ngang được trên điện thoại. */
-function Passage({ text }: { text: string }) {
+export function Passage({ text }: { text: string }) {
   const blocks: { table: boolean; lines: string[] }[] = [];
   for (const line of text.split("\n")) {
     const table = /^\|.*\|$/.test(line);
@@ -54,10 +55,10 @@ function Passage({ text }: { text: string }) {
 
 export function Ask() {
   const [q, setQ] = useState(""); const [at, setAt] = useState(""); const [res, setRes] = useState<Answer | null>(null);
-  const [busy, setBusy] = useState(false); const [err, setErr] = useState(""); const [sent, setSent] = useState<Record<number, string>>({});
+  const [busy, setBusy] = useState(false); const [err, setErr] = useState(""); const [sent, setSent] = useState<Record<number, string>>({}); const [technical, setTechnical] = useState(false);
   async function submit() {
     setBusy(true); setErr(""); setRes(null); setSent({});
-    try { setRes(await postJson<Answer>("/qa/ask", { question: q, at_date: at || null })); } catch (e) { setErr(fail(e)); }
+    try { setRes(await postJson<Answer>("/qa/ask", { question: q, at_date: at || null, include_technical: technical })); } catch (e) { setErr(fail(e)); }
     setBusy(false);
   }
   async function vote(chunk_id: number, label: "positive" | "negative") {
@@ -70,6 +71,7 @@ export function Ask() {
       <textarea value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ví dụ: Bề rộng một làn xe tối thiểu đối với đường cấp III là bao nhiêu?" />
       <div className="row"><div><label>Áp dụng tại ngày (tuỳ chọn)</label><input type="date" value={at} onChange={(e) => setAt(e.target.value)} /></div>
         <button className="p" disabled={busy || q.trim().length < 3} onClick={submit}>{busy ? "Đang tra cứu…" : "Hỏi"}</button></div>
+      <label className="check"><input type="checkbox" checked={technical} onChange={(e) => setTechnical(e.target.checked)} /> Xem thêm tài liệu kỹ thuật tham khảo</label>
       <Msg err={err} />
       {res && (<>
         <h3>Trả lời {res.grounded ? <Badge v="ok" text={`có căn cứ · ${Math.round(res.confidence * 100)}%`} /> : <Badge v="warning" text="chưa có câu trả lời" />}</h3>
@@ -77,10 +79,12 @@ export function Ask() {
         {res.model && <p className="muted">Do {res.model} viết từ các điều khoản bên dưới. Hãy đọc điều khoản gốc trước khi dùng.</p>}
         {res.rejected_citations > 0 && <p className="muted">{res.rejected_citations} trích dẫn không khớp nguyên văn đã bị loại.</p>}
         {res.citations.map((c, i) => <div className="quote" key={i}>“{c.quote}” <span className="muted">— đoạn #{c.chunk_id}</span></div>)}
-        <h3>Nguồn truy xuất</h3>
+        <h3>Căn cứ pháp luật và tiêu chuẩn</h3>
+        {res.sources.length === 0 && <p className="muted">Không có đoạn nào.</p>}
         {res.sources.map((s) => (<div className="card" key={s.chunk_id}><b>{s.doc_number && `${s.doc_number} · `}{s.label}</b> <span className="muted">#{s.chunk_id}</span>{s.note && <p className="msg warning">{s.note}</p>}<Passage text={s.text} />
           <p><button className="s" disabled={!!sent[s.chunk_id]} onClick={() => vote(s.chunk_id, "positive")}>👍 Đúng</button>{" "}
             <button className="s" disabled={!!sent[s.chunk_id]} onClick={() => vote(s.chunk_id, "negative")}>👎 Sai</button> {sent[s.chunk_id] && <span className="muted">đã ghi nhận</span>}</p></div>))}
+        {(res.technical_sources.length > 0 || res.technical_note) && <TechnicalResults sources={res.technical_sources} note={res.technical_note} />}
       </>)}
     </div>
   );
@@ -129,7 +133,7 @@ export function Review({ canWrite }: { canWrite: boolean }) {
 
 // ---- Kho văn bản --------------------------------------------------------------------------
 type Doc = { id: number; doc_number: string | null; doc_type: string; title: string | null; needs_ocr: boolean; page_count: number };
-export function Corpus({ canWrite }: { canWrite: boolean }) {
+export function Corpus({ canWrite, isAdmin }: { canWrite: boolean; isAdmin: boolean }) {
   const docs = usePoll<Doc[]>("/documents", 5000);
   const [file, setFile] = useState<File | null>(null); const [source, setSource] = useState(""); const [number, setNumber] = useState(""); const [lic, setLic] = useState("");
   const [conf, setConf] = useState(false); const [ok, setOk] = useState(""); const [err, setErr] = useState("");
@@ -153,6 +157,7 @@ export function Corpus({ canWrite }: { canWrite: boolean }) {
         {docs.data?.map((d) => <tr key={d.id}><td>{d.doc_number ?? <Badge v="warning" text="chưa rõ, nạp lại và ghi số hiệu" />}</td><td>{d.doc_type}</td><td>{d.title}{d.needs_ocr && <> <Badge v="warning" text="bản quét" /></>}</td><td>{d.page_count}</td>
           <td><button className="s" onClick={async () => setChunks(await get(`/documents/${d.id}/chunks`))}>Xem đoạn</button></td></tr>)}
       </tbody></table></div></div>
+    <TechnicalStore canWrite={canWrite} isAdmin={isAdmin} />
     {chunks && <div className="card"><h2>Các đoạn ({chunks.length})</h2>{chunks.map((c) => <div key={c.id} style={{ marginBottom: 10 }}><b>{c.label}</b> <span className="muted">trang {c.page_from} · #{c.id}</span><Passage text={c.text} /></div>)}</div>}
   </>);
 }

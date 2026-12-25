@@ -1,7 +1,8 @@
-"""Nạp nguồn kỹ thuật và tra số liệu. Kho pháp lý, bộ luật và hỏi đáp không được import module này (CCR-003)."""
+"""Nạp nguồn kỹ thuật và tra số liệu. Kho pháp lý, bộ luật và phần trả lời của hỏi đáp không được import module này (CCR-003)."""
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from hashlib import file_digest, sha256
 from pathlib import Path
@@ -129,7 +130,7 @@ def add_source(db: Session, user: User, fileobj: BinaryIO, name: str, content_ty
     digest = file_digest(fileobj, "sha256").hexdigest()
     if data.sha256 is not None and data.sha256.lower() != digest:
         raise InvalidSource("SHA-256 khai báo không khớp với tệp")
-    _reject_duplicate(db, digest)
+    reject_duplicate(db, digest)
     fileobj.seek(0)
     try:
         table = read_table(fileobj, name)
@@ -139,6 +140,22 @@ def add_source(db: Session, user: User, fileobj: BinaryIO, name: str, content_ty
     if data.group_by and (ungrouped := sum(all(row.values[c] is None for c in data.group_by) for row in table.rows)):
         table.warnings.append(f"{ungrouped} dòng để trống mọi cột group_by, được nhóm theo toàn bộ giá trị của dòng")
 
+    def fill(source: KnowledgeSource) -> None:
+        db.execute(insert(KnowledgeRecord), [
+            {"source_id": source.id, "sheet": row.sheet, "row_no": row.row_no, "record_type": data.record_type,
+             "values": row.values, "units": {column: data.units.get(column) or None for column in row.values},
+             "group_key": _group_key(row.values, data, digest)}
+            for row in table.rows
+        ])
+        audit(db, user.id, "knowledge.upload", "knowledge_source", source.id, rows=len(table.rows),
+              confidential=data.confidential)
+
+    return save_source(db, user, fileobj, name, content_type, data, digest, table.warnings, fill)
+
+
+def save_source(db: Session, user: User, fileobj: BinaryIO, name: str, content_type: str | None, data: SourceInput,
+                digest: str, warnings: list[str], fill: Callable[[KnowledgeSource], None]) -> KnowledgeSource:
+    """Lưu tệp và thông tin nguồn, gọi `fill` để ghi nội dung, tất cả trong một giao dịch."""
     fileobj.seek(0)
     path = None
     try:
@@ -150,18 +167,11 @@ def add_source(db: Session, user: User, fileobj: BinaryIO, name: str, content_ty
         source = KnowledgeSource(
             dataset_version_id=version.id, stored_file_id=stored.id, title=data.title, authors=data.authors,
             year=data.year, doi=data.doi, url=data.url, license=data.license, sha256=digest, origin=data.origin,
-            evidence=data.evidence, confidential=data.confidential, warnings=table.warnings, created_by=user.id,
+            evidence=data.evidence, confidential=data.confidential, warnings=warnings, created_by=user.id,
         )
         db.add(source)
         db.flush()
-        db.execute(insert(KnowledgeRecord), [
-            {"source_id": source.id, "sheet": row.sheet, "row_no": row.row_no, "record_type": data.record_type,
-             "values": row.values, "units": {column: data.units.get(column) or None for column in row.values},
-             "group_key": _group_key(row.values, data, digest)}
-            for row in table.rows
-        ])
-        audit(db, user.id, "knowledge.upload", "knowledge_source", source.id, rows=len(table.rows),
-              confidential=data.confidential)
+        fill(source)
         db.commit()
     except Exception as exc:
         db.rollback()
@@ -169,12 +179,12 @@ def add_source(db: Session, user: User, fileobj: BinaryIO, name: str, content_ty
         if path is not None and db.scalar(select(StoredFile.id).where(StoredFile.sha256 == digest)) is None:
             path.unlink(missing_ok=True)
         if isinstance(exc, IntegrityError):
-            _reject_duplicate(db, digest)  # hai người nạp cùng một tệp cùng lúc
+            reject_duplicate(db, digest)  # hai người nạp cùng một tệp cùng lúc
         raise
     db.refresh(source)  # đọc lại từ DB để phản hồi giống hệt GET
     return source
 
 
-def _reject_duplicate(db: Session, digest: str) -> None:
+def reject_duplicate(db: Session, digest: str) -> None:
     if db.scalar(select(KnowledgeSource.id).where(KnowledgeSource.sha256 == digest)) is not None:
         raise DuplicateSource("Tệp này đã có trong kho kiến thức kỹ thuật")

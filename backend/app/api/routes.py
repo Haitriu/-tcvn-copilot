@@ -24,6 +24,7 @@ from app.ingest.models import Chunk, SourceDocument
 from app.jobs import queue
 from app.jobs.errors import visible_job_error
 from app.jobs.models import Job
+from app.knowledge.passages import search as technical_search
 from app.qa import service as qa_service
 from app.retrieval.index import active_index, promote_index
 from app.retrieval.models import IndexVersion
@@ -181,14 +182,18 @@ class AskIn(BaseModel):
     question: str = Field(min_length=3, max_length=2000)
     at_date: date | None = None
     k: int = Field(5, ge=1, le=10)
+    include_technical: bool = False
 
 
 @router.post("/qa/ask", tags=["qa"])
 def ask(data: AskIn, user: Viewer, db: Db, settings: Cfg) -> dict:
     answer, sources = qa_service.ask(db, settings, data.question, data.at_date, data.k, user.id)
+    # Tìm sau khi đã có câu trả lời, nên tài liệu kỹ thuật không thể thành căn cứ.
+    technical, technical_note = technical_search(db, data.question, data.k) if data.include_technical else ([], None)
     return {"answer": answer.answer, "grounded": answer.grounded, "confidence": answer.confidence, "model": answer.model,
             "citations": [{"chunk_id": c.chunk_id, "quote": c.quote} for c in answer.citations],
-            "rejected_citations": len(answer.rejected), "sources": sources}
+            "rejected_citations": len(answer.rejected), "sources": sources,
+            "technical_sources": technical, "technical_note": technical_note}
 
 
 # --- Rà soát -------------------------------------------------------------------------------------

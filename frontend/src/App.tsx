@@ -34,7 +34,7 @@ export default function App() {
         {tab === "review" && <Review canWrite={canWrite} />}
         {tab === "drawing" && <Suspense fallback="Đang tải…"><DrawingPage userId={me.id} canWrite={canWrite} /></Suspense>}
         {tab === "traffic" && <Suspense fallback="Đang tải…"><TrafficPage userId={me.id} /></Suspense>}
-        {tab === "corpus" && <Corpus canWrite={me.can_curate} />}
+        {tab === "corpus" && <Corpus canWrite={me.can_curate} isAdmin={isAdmin} />}
         {tab === "validity" && <Validity canWrite={me.can_curate} />}
         {tab === "eval" && <Eval canWrite={me.can_curate} isAdmin={isAdmin} />}
         {tab === "jobs" && <Jobs />}
