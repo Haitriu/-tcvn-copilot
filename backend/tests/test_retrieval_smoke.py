@@ -166,3 +166,15 @@ def test_reindex_job(db: Session, corpus, settings) -> None:
     assert run_once(db, "w")
     db.refresh(job)
     assert job.status == "succeeded" and job.result["n_chunks"] == 6
+
+
+def test_naming_the_document_finds_its_clauses(db: Session, corpus, tmp_path) -> None:
+    from sqlalchemy import select
+
+    source = db.scalar(select(SourceDocument).where(SourceDocument.doc_number == "10/2021/NĐ-CP"))
+    query, at = "kiểm lâm", date(2024, 1, 1)
+    assert make_retriever(db, tmp_path / "a").search(query, k=2, at_date=at) == []
+    source.title = "Nghị định về kiểm lâm"
+    db.commit()
+    after = make_retriever(db, tmp_path / "b").search(query, k=2, at_date=at)
+    assert {h.chunk_id for h in after} == set(corpus["10/2021/NĐ-CP"])

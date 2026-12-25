@@ -55,3 +55,38 @@
 {"question": "Cầu thang bộ và cầu vượt cho người đi bộ cần độ rọi bao nhiêu lux?", "expected": [{"doc_number": "QCVN 07-7:2023/BXD", "label": "Bảng 8"}], "at_date": "2026-12-24"}
 {"question": "Hầm đường bộ dài bao nhiêu mét thì phải chiếu sáng nhân tạo ban ngày?", "expected": [{"doc_number": "QCVN 07-7:2023/BXD", "label": "Mục 2.3.1.4"}, {"doc_number": "QCVN 07-7:2023/BXD", "label": "Mục 2.3.1.2 – Mục 2.3.1.3"}], "at_date": "2026-12-24"}
 {"question": "Nút giao thông trong đô thị cần chiếu sáng mạnh hơn các đường dẫn tới bao nhiêu?", "expected": [{"doc_number": "QCVN 07-7:2023/BXD", "label": "Mục 2.6.3"}], "at_date": "2026-12-24"}
+{"question": "Ai quyết định làm trạm dừng đỗ xe trên cao tốc khi thấy cần thiết?", "expected": [{"doc_number": "35/2024/QH15", "label": "Điều 52 Khoản 3"}, {"doc_number": "49/VBHN-VPQH", "label": "Điều 52 Khoản 3"}], "at_date": "2026-12-25"}
+{"question": "Cảnh sát giao thông có phải báo tin tai nạn cho trung tâm điều hành cao tốc không?", "expected": [{"doc_number": "35/2024/QH15", "label": "Điều 54 Khoản 5"}, {"doc_number": "49/VBHN-VPQH", "label": "Điều 54 Khoản 5"}], "at_date": "2026-12-25"}
+{"question": "Dùng đất làm đường thì phải tuân theo luật nào?", "expected": [{"doc_number": "35/2024/QH15", "label": "Điều 13 Khoản 2"}, {"doc_number": "49/VBHN-VPQH", "label": "Điều 13 Khoản 2"}], "at_date": "2026-12-25"}
+{"question": "Tốc độ tối đa cho xe chạy trên đường được xác định dựa vào đâu?", "expected": [{"doc_number": "35/2024/QH15", "label": "Điều 26 Khoản 2"}, {"doc_number": "49/VBHN-VPQH", "label": "Điều 26 Khoản 2"}], "at_date": "2026-12-25"}
+{"question": "Sửa mặt cầu đi chung với đường sắt phải thống nhất với ai?", "expected": [{"doc_number": "35/2024/QH15", "label": "Điều 33 Khoản 2"}, {"doc_number": "49/VBHN-VPQH", "label": "Điều 33 Khoản 2"}], "at_date": "2026-12-25"}
+{"question": "Nhà nước ưu tiên rót ngân sách cho những dự án đường nào?", "expected": [{"doc_number": "35/2024/QH15", "label": "Điều 46 Khoản 2"}, {"doc_number": "49/VBHN-VPQH", "label": "Điều 46 Khoản 2"}], "at_date": "2026-12-25"}
+{"question": "Công trình nào phải giữ bí mật nhà nước?", "expected": [{"doc_number": "135/2025/QH15", "label": "Điều 69 Khoản 1"}], "at_date": "2026-12-25"}
+{"question": "Khi nào được điều chỉnh dự án đầu tư công?", "expected": [{"doc_number": "135/2025/QH15", "label": "Điều 28 Khoản 2"}], "at_date": "2026-12-25"}
+{"question": "Thiết kế bản vẽ thi công là gì?", "expected": [{"doc_number": "135/2025/QH15", "label": "Điều 3 Khoản 14"}], "at_date": "2026-12-25"}
+{"question": "Dự án tu bổ di tích thì lập và thẩm định theo luật nào?", "expected": [{"doc_number": "135/2025/QH15", "label": "Điều 23 Khoản 4"}], "at_date": "2026-12-25"}
+{"question": "Dự án phải chọn nhà đầu tư thì ai là chủ đầu tư?", "expected": [{"doc_number": "135/2025/QH15", "label": "Điều 9 Khoản 3"}], "at_date": "2026-12-25"}
+{"question": "Những chức danh nào phải có chứng chỉ hành nghề xây dựng?", "expected": [{"doc_number": "135/2025/QH15", "label": "Điều 88 Khoản 1"}], "at_date": "2026-12-25"}
+{"question": "Nhà thầu thi công có những trách nhiệm gì?", "expected": [{"doc_number": "135/2025/QH15", "label": "Điều 61 Khoản 2"}], "at_date": "2026-12-25"}
+{"question": "Thiết kế làm theo từng bộ phận công trình thì phê duyệt ra sao?", "expected": [{"doc_number": "91/2026/VBHN-NĐ-BXD", "label": "Điều 42 Khoản 5"}], "at_date": "2026-12-25"}
+{"question": "Ai chọn đơn vị thẩm tra thiết kế xây dựng?", "expected": [{"doc_number": "91/2026/VBHN-NĐ-BXD", "label": "Điều 41 Khoản 4"}], "at_date": "2026-12-25"}
+{"question": "Dự án chỉ lập báo cáo kinh tế - kỹ thuật thì ai đóng dấu phê duyệt bản vẽ thi công?", "expected": [{"doc_number": "91/2026/VBHN-NĐ-BXD", "label": "Điều 39 Khoản 5"}], "at_date": "2026-12-25"}
+{"question": "Hồ sơ điện tử nộp làm thủ tục hành chính phải dùng định dạng gì?", "expected": [{"doc_number": "91/2026/VBHN-NĐ-BXD", "label": "Điều 7 Khoản 2"}], "at_date": "2026-12-25"}
+{"question": "Cao tốc bố trí chống chói thì có phải kiểm tra tầm nhìn trong đường cong không?", "expected": [{"doc_number": "57/2024/TT-BGTVT", "label": "Mục 2.8.4.1 – Mục 2.8.4.2"}], "at_date": "2026-12-25"}
+{"question": "Chi phí bảo trì công trình được tính như thế nào?", "expected": [{"doc_number": "207/2026/NĐ-CP", "label": "Điều 39 Khoản 4"}], "at_date": "2026-12-25"}
+{"question": "Tỉnh có trách nhiệm gì về đánh giá an toàn công trình đang sử dụng?", "expected": [{"doc_number": "207/2026/NĐ-CP", "label": "Điều 41 Khoản 3"}], "at_date": "2026-12-25"}
+{"question": "Khi nào phải quan trắc công trình lúc đang thi công?", "expected": [{"doc_number": "207/2026/NĐ-CP", "label": "Điều 7 Khoản 1"}], "at_date": "2026-12-25"}
+{"question": "Chủ đầu tư vừa tự thi công vừa tự giám sát thì phải làm sao?", "expected": [{"doc_number": "207/2026/NĐ-CP", "label": "Điều 20 Khoản 4"}], "at_date": "2026-12-25"}
+{"question": "Công trình đang dùng mà chưa có quy trình bảo trì thì ai phải lập?", "expected": [{"doc_number": "207/2026/NĐ-CP", "label": "Điều 34 Khoản 3"}], "at_date": "2026-12-25"}
+{"question": "Ai chịu trách nhiệm bảo dưỡng, sửa chữa công trình sau khi đưa vào sử dụng?", "expected": [{"doc_number": "207/2026/NĐ-CP", "label": "Điều 36 Khoản 1"}], "at_date": "2026-12-25"}
+{"question": "Người phụ trách an toàn của nhà thầu phải làm những việc gì?", "expected": [{"doc_number": "207/2026/NĐ-CP", "label": "Điều 15 Khoản 18"}], "at_date": "2026-12-25"}
+{"question": "Dây chuyền gồm nhiều hạng mục thì xác định cấp công trình thế nào?", "expected": [{"doc_number": "34/2026/TT-BXD", "label": "Điều 2 Khoản 3"}], "at_date": "2026-12-25"}
+{"question": "Điều chỉnh thiết kế thì có phải xác định lại cấp công trình không?", "expected": [{"doc_number": "34/2026/TT-BXD", "label": "Điều 5 Khoản 3"}], "at_date": "2026-12-25"}
+{"question": "Đường cong bán kính nhỏ thì phải giảm độ dốc dọc bao nhiêu?", "expected": [{"doc_number": "QCVN 07-4:2023/BXD", "label": "Bảng 2"}], "at_date": "2026-12-25"}
+{"question": "Đắp nền đường trên đất yếu có bắt buộc tính ổn định mái dốc không?", "expected": [{"doc_number": "QCVN 07-4:2023/BXD", "label": "Mục 2.5.7"}], "at_date": "2026-12-25"}
+{"question": "Cầu qua sông phải cao hơn mực nước cao nhất bao nhiêu?", "expected": [{"doc_number": "QCVN 07-4:2023/BXD", "label": "Mục 2.9.4 – Mục 2.9.5"}], "at_date": "2026-12-25"}
+{"question": "Xe rẽ phải trong ngã tư được thiết kế chạy tốc độ bao nhiêu?", "expected": [{"doc_number": "QCVN 07-4:2023/BXD", "label": "Mục 2.3.2.3"}], "at_date": "2026-12-25"}
+{"question": "Nước mưa xả vào hồ điều hòa phải qua công trình gì?", "expected": [{"doc_number": "QCVN 07-2:2023/BXD", "label": "Mục 2.1.3.1 – Mục 2.1.3.2"}], "at_date": "2026-12-25"}
+{"question": "Trạm xử lý nước thải có bắt buộc lắp song chắn rác không?", "expected": [{"doc_number": "QCVN 07-2:2023/BXD", "label": "Mục 2.3.2.1 – Mục 2.3.2.2"}], "at_date": "2026-12-25"}
+{"question": "Hầm cho người đi bộ và xe đạp cần sáng bao nhiêu lux?", "expected": [{"doc_number": "QCVN 07-7:2023/BXD", "label": "Bảng 9"}], "at_date": "2026-12-25"}
+{"question": "Dự án duyệt trước khi quy chuẩn chiếu sáng có hiệu lực thì áp dụng quy định nào?", "expected": [{"doc_number": "QCVN 07-7:2023/BXD", "label": "Mục 3.1.1"}], "at_date": "2026-12-25"}

@@ -3,7 +3,7 @@ from datetime import date
 
 import pytest
 from app.documents.models import StoredFile
-from app.eval.runner import GoldenCase, challenge, evaluate_retriever, load_golden
+from app.eval.runner import GoldenCase, _matches, challenge, evaluate_retriever, load_golden
 from app.feedback.learned import LearnedReranker, training_pairs
 from app.feedback.models import Feedback
 from app.ingest.models import Chunk, SourceDocument
@@ -72,6 +72,13 @@ def test_metrics_hit_and_mrr(db: Session, corpus, tmp_path) -> None:
     m = evaluate_retriever(db, r, cases, k=1)
     assert m["hit@1"] == pytest.approx(0.75) and m["mrr"] == pytest.approx(0.75)  # ca cuối không trùng từ nào
     assert evaluate_retriever(db, r, [], k=1) == {"hit@1": 0.0, "mrr": 0.0}
+
+
+def test_split_or_merged_clauses_count_as_the_same_clause() -> None:
+    case = GoldenCase("?", (("1/2026", "Điều 4 Khoản 2"),))
+    for label in ("Điều 4 Khoản 2", "Điều 4 Khoản 2 (phần 1/2)", "Điều 4 Khoản 1 – Điều 4 Khoản 2"):
+        assert _matches(("1/2026", label), case), label
+    assert not _matches(("1/2026", "Điều 4 Khoản 20"), case) and not _matches(("2/2026", "Điều 4 Khoản 2"), case)
 
 
 class AntiReranker:

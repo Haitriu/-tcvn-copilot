@@ -63,10 +63,12 @@ class Retriever:
         self.matrix = matrix if len(positions) == len(ids) else matrix[positions]
         self.ids = [ids[i] for i in positions]
         self.texts = [rows[i].text for i in self.ids]
-        self.bm25 = _BM25([tokens(t) or ["_"] for t in self.texts]) if self.ids else None
-        self.phrases = None if embedder.semantic or not self.ids else _BM25([_words_and_pairs(t) for t in self.texts])
         self._doc_of = {r.id: r.source_document_id for r in rows.values()}
         self._docs = {d.id: d for d in db.scalars(select(SourceDocument).where(SourceDocument.id.in_(set(self._doc_of.values()))))}
+        # Người hỏi hay gọi tên văn bản ("Luật Xây dựng", "quy chuẩn chiếu sáng") mà từng khoản không nhắc lại.
+        titled = [f"{getattr(self._docs.get(self._doc_of[i]), 'title', None) or ''}\n{t}" for i, t in zip(self.ids, self.texts, strict=True)]
+        self.bm25 = _BM25([tokens(t) or ["_"] for t in titled]) if self.ids else None
+        self.phrases = None if embedder.semantic or not self.ids else _BM25([_words_and_pairs(t) for t in titled])
 
     def coverage(self, query: str, hits: list[Hit]) -> float:
         """Phần từ và cặp từ của câu hỏi (càng hiếm càng nặng) có trong đoạn khớp nhất, 0 đến 1. Từ kho không có thì nặng nhất."""

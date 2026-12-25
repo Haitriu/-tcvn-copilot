@@ -102,6 +102,26 @@ def test_regulation_attached_to_circular_gets_its_own_sections() -> None:
     assert "Mục 3" not in by_label
 
 
+def test_clauses_carry_the_names_of_their_article_and_parent_sections() -> None:
+    law = parse(_raw(
+        "Chương IV", "Điều 44. Điều kiện cấp giấy phép xây dựng", "1. Phù hợp với quy hoạch.", "2. Bảo đảm an toàn.",
+        "Điều 45. Thông tư này thay thế Thông tư số 06/2021/TT-BXD.", "1. Bộ trưởng tổ chức thực hiện.",
+    ), {"doc_number": "135/2025/QH15"}, min_chars=0)
+    text = {c.label: c.text for c in law.chunks}
+    assert text["Điều 44 Khoản 2"] == (
+        "135/2025/QH15 › Chương IV › Điều 44 › Khoản 2\nĐiều kiện cấp giấy phép xây dựng\n2. Bảo đảm an toàn.")
+    # Điều không có tên thì không lấy câu nội dung làm tên, cũng không mang tên của điều trước.
+    assert text["Điều 45 Khoản 1"].split("\n")[1:] == ["1. Bộ trưởng tổ chức thực hiện."]
+
+    code = parse(_raw(
+        "2. QUY ĐỊNH KỸ THUẬT", "2.1. Đường phố", "2.1.1. Mặt đường phải bảo đảm độ nhám.", "2.2. Cầu đô thị",
+        "2.2.1. Lan can", "Lan can phải đủ chiều cao.",
+    ), {"doc_number": "QCVN 07-4:2023/BXD"}, min_chars=0)
+    text = {c.label: c.text.split("\n") for c in code.chunks}
+    assert text["Mục 2.1.1"][1] == "QUY ĐỊNH KỸ THUẬT › Đường phố"
+    assert text["Mục 2.2.1"][1] == "QUY ĐỊNH KỸ THUẬT › Cầu đô thị" and text["Mục 2.2.1"][0].endswith("Mục 2.2.1 Lan can")
+
+
 def test_consolidated_number_without_year() -> None:
     assert [(r.key, r.doc_type) for r in extract_refs("Theo 49/VBHN-VPQH và 146/2026/VBHN-LQ-VPQH")] == [
         ("49/VBHN-VPQH", "KHAC"), ("146/2026/VBHN-LQ-VPQH", "KHAC")]
@@ -114,7 +134,7 @@ def test_shipped_files_agree(db: Session) -> None:
             assert load(db, stream).errors == []
     sources = json.loads((official.DATA / "nguon.json").read_text(encoding="utf-8"))
     cases = load_golden((official.DATA / "cau-hoi.jsonl").read_text(encoding="utf-8"))
-    assert len(cases) == 57 and {d for c in cases for d, _ in c.expected} == {s["doc_number"] for s in sources}
+    assert len(cases) == 92 and {d for c in cases for d, _ in c.expected} == {s["doc_number"] for s in sources}
     assert all(resolve(db, s["doc_number"], date(2026, 12, 22)).found for s in sources)
 
     def status(ref: str, at: date) -> str:

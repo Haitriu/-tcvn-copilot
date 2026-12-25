@@ -18,8 +18,8 @@ from app.validity.service import resolve
 
 NO_MODEL = "Chưa nối mô hình ngôn ngữ nên hệ thống không tự viết câu trả lời. Các điều khoản gần nhất với câu hỏi ở bên dưới."
 
-# Đo ngày 24/12/2026: 49 câu mẫu trong phạm vi kho đều từ 0,26; 10 trong 14 câu ngoài phạm vi không quá 0,22.
-# Ngưỡng chọn trên chính 63 câu này nên chỉ dùng để nhắc, không dùng để giấu nguồn.
+# Đo ngày 25/12/2026: 92 câu mẫu trong phạm vi kho đều từ 0,25; 14 trong 20 câu ngoài phạm vi dưới 0,24.
+# Ngưỡng chọn ngày 24/12 trên 63 câu, 49 câu trong đó nằm trong 92 câu này. Vẫn còn câu lọt nên chỉ dùng để nhắc, không dùng để giấu nguồn.
 MIN_COVERAGE = 0.24
 OFF_TOPIC = "Kho văn bản có thể không có quy định về câu hỏi này. Các đoạn bên dưới chỉ trùng vài từ, hãy đọc kỹ trước khi dùng."
 
