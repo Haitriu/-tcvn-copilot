@@ -20,7 +20,7 @@ export function price(text = "") {
   const clean = text.replace(/[\s.]/g, "").replace(",", ".");
   return clean === "" ? undefined : /^\d+(\.\d+)?$/.test(clean) ? Number(clean) : NaN;
 }
-function money(v: number) {
+export function money(v: number) {
   const size = Math.abs(v), [unit, name] = size >= 1e9 ? [1e9, "tỷ"] : [1e6, "triệu"];
   return `${new Intl.NumberFormat("vi-VN", { maximumSignificantDigits: 4 }).format(v / unit)} ${name} đồng`;
 }
