@@ -25,7 +25,7 @@
 - **Bộ đọc PDF** chỉ thử trên PDF tự sinh. Không đoán tỉ lệ: thiếu thì người dùng phải nhập. PDF quá nặng (quá 10 giây hoặc 450 MB) bị từ chối.
 - **Ước tính giao thông** chưa hiệu chỉnh. Ví dụ có sẵn là số giả, không phải số liệu Ngã Tư Sở.
 - **IFC** đúng lược đồ IFC4X3_ADD2 theo IfcOpenShell, chưa kiểm bằng dịch vụ của buildingSMART, và tim tuyến chưa có hình học đường cong.
-- **Mặt cắt ngang** (2D CAD, CCR-004) tính từ mô hình và tải được DXF 1:1. Có khoang rỗng, bệ và cọc khi đã khai; chưa có cốt thép. Các hướng cắt khác vẫn là sơ đồ.
+- **Mặt cắt ngang** (2D CAD, CCR-004) tính từ mô hình và tải được DXF 1:1. Có khoang rỗng, bệ và cọc khi đã khai; chưa có cốt thép. **Mặt cắt dọc cầu** (CCR-016) cũng tính từ mô hình và tải được DXF 1:1. Các hướng cắt khác vẫn là sơ đồ.
 - **Chạy trên GitHub Codespaces** (`DIEN_THOAI.md`) để mở bằng điện thoại. Mới thử bằng máy mô phỏng, chưa thử trên Codespaces và điện thoại thật.
 - **AI giải thích lỗi** (mục Kiểm tiêu chuẩn, chỉ khi đã nối AI): diễn giải và gợi ý hướng sửa, không đổi kết quả kiểm. Câu trả lời có số không nằm trong dữ liệu của lỗi thì bị loại; nội dung kỹ thuật bằng chữ vẫn có thể sai.
 - **Danh mục hồ sơ pháp lý** (`data/phap-ly/ho-so.yaml`) do Duet soạn, chưa có luật sư duyệt. Đã có Nghị định 217/2026/NĐ-CP và 207/2026/NĐ-CP. Chưa có tiêu chí dự án nào phải làm thủ tục môi trường, phòng cháy; chưa có đất đai, đầu tư công, đấu thầu và PPP; màn hình ghi rõ các phần này chưa có căn cứ.

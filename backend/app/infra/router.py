@@ -31,6 +31,7 @@ from app.infra import placement as pl
 from app.infra.bridge import BridgeBuildError, bridge_meshes, build_bridge
 from app.infra.declare import BridgeForm, BridgeRecord, centerline, declare, road_glb
 from app.infra.ifc import MEDIA_TYPE, IfcExportError, build_ifc
+from app.infra.long_section import LongSection, long_section, long_section_dxf
 from app.infra.models import Bridge, InfraModel
 from app.infra.section import CrossSection, cross_section, section_dxf
 from app.infra.sight import SightRecord, SightReport, SightRequest, check_sight, inputs_sha256
@@ -548,6 +549,14 @@ def get_infra_ifc(id: str, settings: _SETTINGS, placed: bool = False, ground_m: 
     )
 
 
+def _placed_bridge(local: pipeline.LocalStorage, key: str, structure: str) -> tuple[RoadModel, Bridge, list[str]]:
+    infra = _infra(local, key, placed=store.has_placement(local, key))
+    bridge = next((s for s in infra.structures if isinstance(s, Bridge) and s.id == structure), None)
+    if bridge is None:
+        raise HTTPException(404, "Không tìm thấy kết cấu cầu.")
+    return infra.road_view(bridge.alignment_id), bridge, _stale(local, key)
+
+
 def _cross_section(settings: Settings, key: str, sta: float, structure: str | None, ground_m: float | None) -> CrossSection:
     local = _store(settings, key)
     notes: list[str] = []
@@ -558,11 +567,7 @@ def _cross_section(settings: Settings, key: str, sta: float, structure: str | No
         except FileNotFoundError:
             raise HTTPException(409, "Chưa có kết quả xử lý bản vẽ. Hãy chạy kiểm tra tuyến trước.") from None
     else:
-        infra = _infra(local, key, placed=store.has_placement(local, key))
-        bridge = next((s for s in infra.structures if isinstance(s, Bridge) and s.id == structure), None)
-        if bridge is None:
-            raise HTTPException(404, "Không tìm thấy kết cấu cầu.")
-        road, notes = infra.road_view(bridge.alignment_id), _stale(local, key)
+        road, bridge, notes = _placed_bridge(local, key, structure)
     try:
         section = cross_section(road, sta, bridge, ground_m)
     except (ValueError, ProjError) as exc:
@@ -587,6 +592,33 @@ def get_cross_section_dxf(
     data = section_dxf(_cross_section(settings, id, sta, structure, ground_m))
     return Response(data, media_type="image/vnd.dxf",
                     headers={"Content-Disposition": f'attachment; filename="mat-cat-{sta:.2f}.dxf"'})
+
+
+def _long_section(settings: Settings, key: str, structure: str, offset: float, ground_m: float | None) -> LongSection:
+    road, bridge, notes = _placed_bridge(_store(settings, key), key, structure)
+    try:
+        section = long_section(road, bridge, ground_m, offset)
+    except (ValueError, ProjError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return section.model_copy(update={"warnings": notes + section.warnings})
+
+
+@router.get("/projects/{id}/bridge-section", dependencies=_VIEW)
+def get_bridge_section(
+    id: str, structure: str, settings: _SETTINGS, offset: FiniteFloat = 0, ground_m: _GROUND = None
+) -> LongSection:
+    """Mặt cắt dọc cầu trải phẳng theo lý trình, cách tim `offset` mét (dương bên phải)."""
+    return _long_section(settings, id, structure, offset, ground_m)
+
+
+@router.get("/projects/{id}/bridge-section.dxf", dependencies=_VIEW, response_class=Response,
+            responses={200: {"content": {"image/vnd.dxf": {"schema": {"type": "string", "format": "binary"}}}}})
+def get_bridge_section_dxf(
+    id: str, structure: str, settings: _SETTINGS, offset: FiniteFloat = 0, ground_m: _GROUND = None
+) -> Response:
+    """Như trên, dạng DXF tỉ lệ 1:1 (mét)."""
+    data = long_section_dxf(_long_section(settings, id, structure, offset, ground_m))
+    return Response(data, media_type="image/vnd.dxf", headers={"Content-Disposition": 'attachment; filename="cat-doc-cau.dxf"'})
 
 
 type _SightInputs = tuple[RoadModel, list[SightLimit], Bridge | None, list[str]]
