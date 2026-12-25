@@ -129,12 +129,21 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     await length.getByText('Dốc lên cầu').waitFor();
     assert.equal(await confirm.isChecked(), false);
     await confirm.check();
+    // Cong nhỏ thì nhắc nhập siêu cao, thiếu đoạn nối thì nói rõ; nhập đủ mới dựng được.
+    await brief.getByLabel('Bán kính cong (m)').fill('150');
+    await length.getByText('nên cần siêu cao. Hãy nhập siêu cao', { exact: false }).waitFor();
+    await brief.getByLabel('Siêu cao (%)', { exact: false }).fill('4');
+    await length.getByText('Hãy nhập chiều dài đoạn nối siêu cao', { exact: false }).waitFor();
+    await brief.getByLabel('Đoạn nối siêu cao (m)').fill('30');
+    await length.getByText('Bán kính cong: 150 m, siêu cao 4 %.').waitFor();
+    await fits();
+    await confirm.check();
     await shot('2-vi-tri');
     await build.click();
 
     await page.getByTestId('review-summary').waitFor({ timeout: 90000 });
     await page.getByText('Đã hiển thị cầu 3D.', { exact: true }).waitFor({ timeout: 60000 });
-    assert.equal(await page.getByTestId('violation-row').filter({ hasText: /V-|X-LANE/ }).count(), 0, 'Nháp không tự gây lỗi trắc dọc');
+    assert.equal(await page.getByTestId('violation-row').filter({ hasText: /V-|X-LANE|H-SE/ }).count(), 0, 'Nháp không tự gây lỗi trắc dọc hay siêu cao');
     await fits();
     await shot('3-ket-qua');
     await page.getByTestId('open-studio').click();
