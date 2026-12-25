@@ -99,3 +99,30 @@ def test_missing_terrain_is_reported_not_counted_as_zero() -> None:
     plan_only = _road(12, 12)
     plan_only.alignment.vertical = []
     assert earthwork(plan_only, _flat(10)) is None
+
+
+def test_bridge_stretch_has_no_earthwork_but_counts_as_known() -> None:
+    road = _road(12, 12)
+    per_metre = _WIDTH * 2 + 1.5 * 2**2
+    held = earthwork(road, _flat(10), skip=[(103, 217)])  # không trùng bước lấy mẫu
+    assert held.fill_m3 == pytest.approx(per_metre * (_LENGTH - 114), rel=1e-6)
+    assert held.covered_m == pytest.approx(_LENGTH)
+    # Hai cầu liền nhau và cầu ở ngay đầu, cuối tuyến.
+    parts = earthwork(road, _flat(10), skip=[(0, 50), (100, 150), (150, 170), (390, 400)])
+    assert parts.fill_m3 == pytest.approx(per_metre * (_LENGTH - 130), rel=1e-6)
+    assert parts.covered_m == pytest.approx(_LENGTH)
+    whole = earthwork(road, _flat(10), skip=[(0, 400)])
+    assert (whole.fill_m3, whole.covered_m) == (0, pytest.approx(_LENGTH))
+
+
+def test_missing_terrain_under_the_bridge_does_not_matter() -> None:
+    road = _road(12, 12)
+    x0, y0 = road.alignment.horizontal[0].start
+
+    def river(lon: float, lat: float) -> float | None:
+        x, y = from_wgs84(_CRS, (lon, lat))
+        along = (x - x0) * sin(radians(30)) + (y - y0) * cos(radians(30))
+        return None if 120 < along < 180 else 10
+
+    assert earthwork(road, river).covered_m < _LENGTH - 50
+    assert earthwork(road, river, skip=[(100, 200)]).covered_m == pytest.approx(_LENGTH)

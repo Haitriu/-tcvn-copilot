@@ -74,8 +74,8 @@ main:has(.drawing-results) { max-width: 1760px; }
 .clearance-table tr[data-result=insufficient_data] { background: #fff8e0; }
 
 .variants-panel .row label { color: inherit; }
-.variants-panel :is(.route-houses, .cost-compare) table { min-width: 0; width: 100%; }
-.variants-panel :is(.route-houses, .cost-compare) :is(th,td) { white-space: normal; }
+.variants-panel table { min-width: 0; width: 100%; }
+.variants-panel :is(th,td) { white-space: normal; }
 .variants-panel .route-houses button, .variants-panel :is(.route-houses, .cost-compare) summary { min-height: 44px; }
 .variants-panel :is(.route-houses, .cost-compare) summary { padding: 12px 0; box-sizing: border-box; }
 .cost-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; margin: 12px 0; }

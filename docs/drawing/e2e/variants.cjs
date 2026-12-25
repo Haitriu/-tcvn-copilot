@@ -210,6 +210,27 @@ const out = process.env.E2E_OUT;
     await list.locator('li', {hasText:'tuyen_mau.xml'}).getByText('đang dùng').waitFor();
     await page.getByRole('tab', {name:'Kiểm tiêu chuẩn'}).click();
     assert.deepEqual(await ids(), original);
+    // Có cầu trên tuyến: ưu tiên rẻ hơn thì cầu đứng yên; không ưu tiên thì báo rõ phương án làm cầu xê dịch.
+    const declared = await page.request.post(reply.url().replace(/variants$/, 'infra/bridge'), {
+      headers:{authorization:reply.request().headers().authorization},
+      data:{id:'C1', sta_from:1500, spans:[{length:40, girder_type:'I', deck_depth:2}, {length:40, girder_type:'I', deck_depth:2}]}});
+    assert.equal(declared.status(), 200, await declared.text());
+    await page.getByRole('tab', {name:'Phương án'}).click();
+    const find = async () => (await Promise.all([page.waitForResponse(r => r.url().endsWith('/variants') && r.request().method() === 'POST', {timeout:90000}),
+      page.getByTestId('variants-search').click()]))[0].json();
+    const heldBridge = await find();
+    assert.ok(heldBridge.notes.some(n => n.startsWith('Giữ nguyên vị trí và cao độ của cầu C1')), heldBridge.message);
+    assert.ok(heldBridge.variant_bridge_warnings.every(w => !w.some(t => t.includes('lệch tới'))));
+    await cheap.uncheck();
+    const loose = await find();
+    assert.ok(loose.variant_bridge_warnings[0].some(t => t.includes('cầu C1 lệch tới')), JSON.stringify(loose.variant_bridge_warnings));
+    await result.getByText(/làm tim cầu C1 lệch tới/).waitFor();
+    await page.setViewportSize({width:390, height:760});
+    // Bảng trước và sau phải thấy đủ cột trên điện thoại, không phải vuốt ngang mới biết còn cột "Sau".
+    for (const table of await result.locator('.clearance-table:visible').all())
+      assert.ok(await table.evaluate(e => e.scrollWidth <= e.clientWidth + 1), `Bảng bị khuất cột: ${await table.innerText()}`);
+    if (out) { await result.getByText(/làm tim cầu C1 lệch tới/).scrollIntoViewIfNeeded(); await page.screenshot({path:path.join(out, 'cau-390.png')}); await result.screenshot({path:path.join(out, 'ket-qua-390.png')}); }
+    await page.setViewportSize({width:1180, height:760});
     // Pháp lý: tra hiệu lực các tiêu chuẩn bộ luật đang dựa vào, không bao giờ báo "đạt".
     await page.getByRole('tab', {name:'Pháp lý'}).click();
     const legal = page.getByTestId('legal-panel');

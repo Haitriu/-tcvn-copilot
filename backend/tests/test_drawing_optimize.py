@@ -1,12 +1,14 @@
 """Kiểm thử G5: hình học giữ tiếp tuyến và bộ tìm biến thể tuyến."""
 
 from cmath import exp
+from datetime import UTC, datetime
 from math import cos, log, pi, radians, sin, sqrt, tan
+from pathlib import Path
 
 import pytest
 from app.api.main import create_app
 from app.core.config import Settings
-from app.drawing import optimize
+from app.drawing import optimize, pipeline
 from app.drawing.geometry import elev_at, point_at
 from app.drawing.geometry.tangents import (
     CurveSpec,
@@ -20,14 +22,18 @@ from app.drawing.geometry.tangents import (
     tangent_lengths,
     with_horizontal,
 )
-from app.drawing.models import Arc, Line, RoadModel, Spiral
+from app.drawing.models import Arc, Line, RoadModel, Spiral, VerticalPoint
 from app.drawing.optimize import LABEL, Bounds, propose_variants, search
 from app.drawing.parsers.landxml import parse_landxml
 from app.drawing.pipeline import LocalStorage
 from app.drawing.rules import load_rules
 from app.drawing.samples import DEFAULT_DIR
+from app.drawing.variants_router import Prices, _bridge_warnings, _cost
 from app.infra import store as infra_store
+from app.infra.declare import BridgeForm, BridgeRecord, declare
+from app.infra.hold import HeldBridge, held_bridges
 from app.infra.models import InfraModel
+from app.infra.placement import Placement, apply_placement
 from fastapi.testclient import TestClient
 from scipy.integrate import quad
 from scipy.special import fresnel
@@ -540,9 +546,138 @@ def test_prices_endpoint(settings: Settings, db: Session) -> None:
         store = LocalStorage(settings.data_dir / "drawing")
         infra_store.save_design(store, key, InfraModel.model_validate_json(BRIDGE.read_bytes()))
         refused = client.post(f"{root}/variants", headers=headers, json=request)
-        assert refused.status_code == 422 and "có cầu" in refused.json()["detail"]
+        assert refused.status_code == 422 and "không khớp với tuyến" in refused.json()["detail"]
         request.pop("prices")
-        assert client.post(f"{root}/variants", headers=headers, json=request).status_code == 200
+        plain = client.post(f"{root}/variants", headers=headers, json=request)
+        assert plain.status_code == 200 and any("chưa kiểm được phương án" in n for n in plain.json()["notes"])
+
+
+WAVES = [(0, 12, None), (700, 19, 200), (1300, 15, 200), (1800, 20, 250), (2600, 13, 200), (3800, 11, 200), (5000, 2, None)]
+
+
+def _wavy() -> RoadModel:
+    """Tuyến sạch với trắc dọc nhiều đỉnh, để còn chỗ hạ đường ngoài phạm vi cầu."""
+    model = _sample("tuyen_sach.xml")
+    model.alignment.vertical = [VerticalPoint(sta=s, elev=z, curve_length=c) for s, z, c in WAVES]
+    return model
+
+
+def _wavy_xml() -> bytes:
+    text = (DEFAULT_DIR / "tuyen_sach.xml").read_text(encoding="utf-8")
+    first, last = text.index("<PVI>"), text.index("</ProfAlign>")
+    rows = [f'<ParaCurve length="{c}">{s} {z}</ParaCurve>' if c else f"<PVI>{s} {z}</PVI>" for s, z, c in WAVES]
+    return (text[:first] + "".join(rows) + text[last:]).encode()
+
+
+FORM = {
+    "id": "C1", "sta_from": 1740, "spans": [{"length": 40, "girder_type": "I", "deck_depth": 2}] * 3,
+    "approach_start": {"type": "tuong_chan", "length": 20},
+}
+
+
+def _bridge_on(model: RoadModel) -> HeldBridge:
+    return HeldBridge("C1", model, 1740, 1720, 1860)
+
+
+def test_held_bridge_reports_where_it_ends_up() -> None:
+    model = _wavy()
+    bridge = _bridge_on(model)
+    assert bridge.stations()[0] == 1720 and max(bridge.stations()) == 1860 and 1740 in bridge.stations()
+    assert bridge.drift(model) == pytest.approx((0, 0), abs=1e-6)
+    lower = model.model_copy(deep=True)
+    lower.alignment.vertical[3].elev -= 3
+    plan, height = bridge.drift(lower)
+    assert plan == pytest.approx(0, abs=1e-6)
+    assert height == pytest.approx(max(abs(elev_at(model, s) - elev_at(lower, s)) for s in bridge.stations()), abs=1e-6)
+    # Bán kính đổi ở phía trước làm lý trình đầu cầu dịch, còn cầu vẫn nằm yên trên mặt bằng.
+    frame = decompose(model)
+    curves = [CurveSpec(1200, 220, 220, frame.curves[0].direction), *frame.curves[1:]]
+    moved = with_horizontal(model, rebuild(model, frame, curves))
+    mapping = station_map(model, frame, frame.curves, curves)
+    assert abs(mapping(1740) - 1740) > 1
+    assert bridge.station_on(moved, 1740) == pytest.approx(mapping(1740), abs=1e-3)
+    assert bridge.stretch_on(moved) == pytest.approx((mapping(1720), mapping(1860)), abs=1e-3)
+    plan, height = bridge.drift(moved)
+    assert plan < 1e-3
+    # Cao độ so tại cùng một chỗ trên mặt đất, không phải tại cùng con số lý trình.
+    assert height == pytest.approx(max(abs(elev_at(moved, mapping(s)) - elev_at(model, s)) for s in bridge.stations()), abs=1e-3)
+    assert height > 1e-3
+    assert any(f"từ 1740,00 thành {mapping(1740):.2f} m".replace(".", ",", 1) in t for t in _bridge_warnings([bridge], moved))
+
+
+def test_cheaper_variant_keeps_the_bridge_in_place(settings: Settings, db: Session) -> None:
+    make_user(db, "designer-cau", "contributor")
+    prices = {"cut": 80_000, "fill": 120_000}
+    model = _wavy()
+    with TestClient(create_app(settings)) as client:
+        headers = login_headers(client, "designer-cau")
+        key = client.post("/drawing/projects", headers=headers, json=model.project.model_dump()).json()["id"]
+        root = f"/drawing/projects/{key}"
+        client.post(f"{root}/files", headers=headers, files={"file": ("tuyen.xml", _wavy_xml())})
+        store = LocalStorage(settings.data_dir / "drawing")
+        pipeline.process_project(store, key, pipeline.current(store, key))
+        free = {"budget": 200, "prices": prices, "bounds": {"pvi_elev_delta_max_m": 5}}
+        without = client.post(f"{root}/variants", headers=headers, json=free).json()
+        assert without["bridge_revision"] is None and without["variant_bridge_warnings"][0] == []
+        declared = client.post(f"{root}/infra/bridge", headers=headers, json=FORM)
+        assert declared.status_code == 200, declared.text
+
+        found = client.post(f"{root}/variants", headers=headers, json=free).json()
+        assert found["variants"], found["message"]
+        assert found["bridge_revision"] == declared.json()["revision"]
+        bridge = _bridge_on(model)
+        for v in found["variants"]:
+            assert max(bridge.drift(RoadModel.model_validate(v["model"]))) < 0.02
+        assert all(w == [] for w in found["variant_bridge_warnings"])
+        assert any("Giữ nguyên vị trí và cao độ của cầu C1" in n for n in found["notes"])
+        # Không có cầu thì bộ tìm hạ luôn đoạn đó, nên phép giữ ở trên thật sự có tác dụng.
+        assert bridge.drift(RoadModel.model_validate(without["variants"][0]["model"]))[1] > 1
+        # Đất dưới cầu không được tính, nhưng khối lượng vẫn coi là đủ toàn tuyến.
+        assert found["earthwork"]["fill_m3"] < without["earthwork"]["fill_m3"]
+        assert found["earthwork"]["covered_m"] == pytest.approx(found["earthwork"]["length_m"])
+
+        # Cầu dựng lại sau khi tìm thì thứ hạng cũ không còn dùng được.
+        body = {"revision": found["revision"], "rank": 1, "request": free}
+        assert client.post(f"{root}/variants/apply", headers=headers, json=body).status_code == 409
+        body["bridge_revision"] = found["bridge_revision"]
+        applied = client.post(f"{root}/variants/apply", headers=headers, json=body)
+        assert applied.status_code == 201, applied.text
+        # Tuyến đã thành bản mới: chưa dựng lại cầu thì không tìm tiếp theo chi phí.
+        again = client.post(f"{root}/variants", headers=headers, json=free)
+        assert again.status_code == 422 and "Hãy dựng lại cầu" in again.json()["detail"]
+
+
+def test_cost_leaves_out_the_ground_under_the_bridge(settings: Settings) -> None:
+    model = _wavy()
+    prices = Prices(cut=1, fill=1)
+    whole, held = (_cost(settings, model, prices, bridges)(model) for bridges in ([], [_bridge_on(model)]))
+    assert 0 < held < whole
+
+
+def test_bridge_placed_elsewhere_is_not_held(tmp_path: Path) -> None:
+    model = _wavy()
+    store = LocalStorage(tmp_path)
+    form = BridgeForm.model_validate(FORM)
+    infra, _ = declare(model, form, note="thử")
+    record = BridgeRecord(form=form, declared_by="a", declared_at=datetime.now(UTC), road_revision="r1", road_file="t.xml")
+    same = apply_placement(infra, Placement(infra.project.crs, 0.0, (0.0, 0.0)))
+    revision = infra_store.save_design(store, "k", infra, record=record, placement=(b"{}", same))
+    assert held_bridges(store, "k", "r1", model) == (revision, [_bridge_on(model)])
+    assert held_bridges(store, "k", "r2", model) == (revision, [])
+    moved = apply_placement(infra, Placement(infra.project.crs, 0.0, (30.0, 0.0)))
+    infra_store.save_placement(store, "k", revision, b"{}", moved)
+    assert held_bridges(store, "k", "r1", model) == (revision, [])
+    assert held_bridges(store, "khac", "r1", model) == (None, [])
+
+
+def test_variant_that_moves_the_bridge_is_reported() -> None:
+    model = _wavy()
+    lower = model.model_copy(deep=True)
+    lower.alignment.vertical[3].elev -= 3
+    bridge = _bridge_on(model)
+    assert _bridge_warnings([bridge], model) == []
+    (text,) = _bridge_warnings([bridge], lower)
+    assert "cầu C1 lệch tới 0,00 m trên mặt bằng" in text and "dựng lại cầu" in text
 
 
 def test_variants_endpoint(settings: Settings, db: Session) -> None:

@@ -86,7 +86,7 @@ def _ribbons(columns: list[tuple[float, list[Pair]]]) -> list[list[Pair]]:
     return rings
 
 
-def _station_of(road: RoadModel, xy: tuple[float, float], guess: float) -> float:
+def station_of(road: RoadModel, xy: tuple[float, float], guess: float) -> float:
     """Lý trình có pháp tuyến đi qua một điểm gần tuyến."""
     sta = guess
     for _ in range(60):
@@ -95,7 +95,7 @@ def _station_of(road: RoadModel, xy: tuple[float, float], guess: float) -> float
         sta += step
         if abs(step) < 1e-7:
             break
-    return sta
+    return float(sta)
 
 
 def _crossing(road: RoadModel, solid: Solid, sta: float, offset: float, limits: Pair) -> tuple[bool, float, float] | None:
@@ -113,7 +113,7 @@ def _crossing(road: RoadModel, solid: Solid, sta: float, offset: float, limits: 
         return True, float(np.interp(hit.bounds[0], along, stations)), float(np.interp(hit.bounds[2], along, stations))
     if min(w for _, w in solid.outline) < offset:
         return None
-    ends = [_station_of(road, tuple((center + forward * a + side * w)[:2]), sta + a) for a, w in solid.outline]
+    ends = [station_of(road, tuple((center + forward * a + side * w)[:2]), sta + a) for a, w in solid.outline]
     return False, min(ends), max(ends)
 
 

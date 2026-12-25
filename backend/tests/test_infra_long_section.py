@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from app.drawing.geometry import elev_at
 from app.infra.bridge import BridgeBuildError, _frame
-from app.infra.long_section import LongSection, _station_of, long_section
+from app.infra.long_section import LongSection, long_section, station_of
 from app.infra.models import BoxShape, Foundation, PierCap, Piles
 from app.infra.section import cross_section
 from shapely.geometry import LineString, Polygon
@@ -68,12 +68,12 @@ def test_surface_follows_the_tilted_road(offset: float) -> None:
         assert np.interp(sta, [p[0] for p in section.surface], [p[1] for p in section.surface]) == pytest.approx(expected, abs=1e-3)
 
 
-def test_station_of_a_point_beside_a_curve() -> None:
+def teststation_of_a_point_beside_a_curve() -> None:
     road, bridge = _detailed()
     sta = bridge.sta_from + 60
     center, _, right = _frame(road, sta)
     point = center + right * 9
-    assert _station_of(road, (point[0], point[1]), sta + 2.5) == pytest.approx(sta, abs=1e-5)
+    assert station_of(road, (point[0], point[1]), sta + 2.5) == pytest.approx(sta, abs=1e-5)
 
 
 def test_columns_beside_the_cut_are_shown_behind_it() -> None:
