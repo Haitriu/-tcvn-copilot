@@ -8,7 +8,7 @@ from app.core.config import Settings
 from app.drawing.dossier import Saved, build
 from app.drawing.grade import Table, road_grade, table
 from app.drawing.samples import DEFAULT_DIR, build_model
-from app.drawing.sketch import flat_section
+from app.drawing.section_input import SectionInput, section_of
 from app.infra.declare import BridgeForm, declare
 from app.infra.grade import bridge_grade, grade_report
 from fastapi.testclient import TestClient
@@ -43,7 +43,7 @@ def _road(road_class: str, speed: float, lanes: int | None = 2, length: float | 
     road = build_model(clean=True).model_copy(deep=True)
     road.project.road_class, road.project.design_speed_kmh = road_class, speed
     total = sum(e.length for e in road.alignment.horizontal)
-    road.typical_sections = [flat_section(total, lanes or 1, 3.5)]
+    road.typical_sections = [section_of(SectionInput(lanes=lanes or 1, lane_width=3.5), 0, total)]
     if lanes is None:
         road.typical_sections[0].elements[0].count = None
     if length is not None:

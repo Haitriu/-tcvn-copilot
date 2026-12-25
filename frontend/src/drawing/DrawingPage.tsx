@@ -42,6 +42,12 @@ const roadClasses = {
   do_thi: { label: "Đường đô thị", speeds: [60, 100, 80, 50, 40, 30, 20] },
 };
 
+const dimFields=[["lanes","Số làn mỗi chiều",1],["lane_width","Bề rộng làn (m)",0.01],["shoulder_width","Lề mỗi bên (m)",0.01],
+  ["median_width","Dải phân cách (m)",0.01],["crown_pct","Dốc ngang ra hai mép (%)",0.1],["z_start","Cao độ đầu (m)",0.01],["z_end","Cao độ cuối (m)",0.01]] as const;
+type Dims=Record<(typeof dimFields)[number][0],string>;
+const optionalDims=new Set<keyof Dims>(["shoulder_width","median_width","crown_pct"]);
+const emptyDims:Dims={lanes:"2",lane_width:"3.5",shoulder_width:"",median_width:"",crown_pct:"",z_start:"",z_end:""};
+
 export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;userId:number }) {
   const [restored, setRestored] = useState(false);
   const [name, setName] = useState("");
@@ -78,7 +84,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
   const [anchors,setAnchors]=useState<XY[]>([]);
   const [trace,setTrace]=useState<XY[]>([]);
   const [tool,setTool]=useState<"pan"|"boundary"|"route">("pan");
-  const [dims,setDims]=useState({lanes:"2",lane_width:"3.5",z_start:"",z_end:""});
+  const [dims,setDims]=useState(emptyDims);
   const [profile,setProfile]=useState<ProfileRow[]>([]);
   const [curves,setCurves]=useState<CurveRow[]>([]);
   const [confirmed,setConfirmed]=useState(false);
@@ -152,6 +158,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
         setFilename(info.filename);
       }else if(prepare && mode!=="file"){
         const info=await sendSketch(id,{source:mode,points:route,lanes:Number(dims.lanes),lane_width:Number(dims.lane_width),
+          shoulder_width:Number(dims.shoulder_width),median_width:Number(dims.median_width),crown_pct:Number(dims.crown_pct),
           z_start:Number(dims.z_start),z_end:Number(dims.z_end),profile:parseProfile(profile),curves:parseCurves(route,curves),confirmed});
         setFilename(info.filename);
       }
@@ -210,7 +217,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
     setRestored(false);
     setRuleMode("demo");
     setId("");
-    setArea([]);switchMode("file");setDims({lanes:"2",lane_width:"3.5",z_start:"",z_end:""});
+    setArea([]);switchMode("file");setDims(emptyDims);
     setName("");
     setFilename("");
     setWarnings([]);
@@ -304,20 +311,20 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
         </>:<>
         {mode==="image"?<ImageTrace onTrace={p=>{setTrace(p);setConfirmed(false);}}/>:<p>Bấm các điểm theo thứ tự từ đầu đến cuối tuyến. Tối đa 120 điểm, chiều dài 50 km.</p>}
         <div className="site-dims">
-          {(["lanes","lane_width","z_start","z_end"] as const).map((key,i)=>
-            <label key={key}>{["Số làn mỗi chiều","Bề rộng làn (m)","Cao độ đầu (m)","Cao độ cuối (m)"][i]}
-              <input type="number" step={i===0?1:0.01} value={dims[key]} onChange={e=>{setDims({...dims,[key]:e.target.value});setConfirmed(false);}}/>
+          {dimFields.map(([key,label,step])=>
+            <label key={key}>{label}
+              <input type="number" step={step} min={key.startsWith("z_")?undefined:0} placeholder={optionalDims.has(key)?"Chưa khai":undefined} value={dims[key]} onChange={e=>{setDims({...dims,[key]:e.target.value});setConfirmed(false);}}/>
             </label>)}
         </div>
         {mode==="map"&&<CurveTable points={route} rows={curves} onChange={rows=>{setCurves(rows);setConfirmed(false);}}/>}
         <ProfileTable length={routeLength(route,curves)} zStart={dims.z_start} zEnd={dims.z_end} rows={profile} onChange={rows=>{setProfile(rows);setConfirmed(false);}}/>
-        <p className="msg warning">Mô hình sơ bộ, trắc dọc {profile.length?"theo các đỉnh bạn nhập":"nối thẳng hai cao độ"}, mặt đường phẳng{curves.some(c=>c.radius.trim()&&c.tilt.trim())?" ngoài đoạn có siêu cao. Chưa có lề":". Chưa có siêu cao và lề"}. Cầu khai báo sau khi dựng tuyến, ở thẻ “Đặt cầu”.</p>
+        <p className="msg warning">Mô hình sơ bộ, trắc dọc {profile.length?"theo các đỉnh bạn nhập":"nối thẳng hai cao độ"}, {Number(dims.crown_pct)>0?`dốc ngang ${dims.crown_pct.replace(".",",")}% ra hai mép`:"mặt đường phẳng"}{curves.some(c=>c.radius.trim()&&c.tilt.trim())?" ngoài đoạn có siêu cao":""}. Lề, dải phân cách để trống thì luật tương ứng báo thiếu dữ liệu. Cầu khai báo sau khi dựng tuyến, ở thẻ “Đặt cầu”.</p>
         <label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Tôi đã kiểm tra vị trí, nét tuyến và thông số.</label>
         </>}
         {area.length>0&&area.length<3&&<p>Chọn thêm điểm để khép vùng hoặc xóa vùng.</p>}
         <RuleModeSelect value={ruleMode} onChange={setRuleMode}/>
         <button className="p" data-testid="drawing-process" disabled={!!busy||(area.length>0&&area.length<3)||
-          (mode==="file"?!filename:mode==="pdf"?!pdf?.body||!confirmed:(!confirmed||route.length<2||Object.values(dims).some(v=>!v.trim())||(profile.length>0&&!!profileError(profile,routeLength(route,curves)))||!!curveError(route,curves)||
+          (mode==="file"?!filename:mode==="pdf"?!pdf?.body||!confirmed:(!confirmed||route.length<2||dimFields.some(([key])=>!optionalDims.has(key)&&!dims[key].trim())||(profile.length>0&&!!profileError(profile,routeLength(route,curves)))||!!curveError(route,curves)||
           (mode==="image"&&(trace.length<2||anchors.length!==2))))} onClick={()=>void process()}>{mode==="file"?"Xử lý bản vẽ":"Dựng 2D, 3D và rà soát"}</button>
       </fieldset>}
     </div>}

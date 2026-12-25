@@ -26,7 +26,8 @@ from app.drawing.parsers.pdf import (
     heading,
     read_pdf_plan,
 )
-from app.drawing.sketch import flat_section, require_metric_crs
+from app.drawing.section_input import SectionInput, section_of
+from app.drawing.sketch import require_metric_crs
 from app.infra.models import Provenance
 from app.infra.placement import Placement, apply_placement
 
@@ -179,7 +180,7 @@ def build_confirmed(
             vertical=_profile(request.profile, length),
             superelevation=[],
         ),
-        typical_sections=[flat_section(length, request.lanes, request.lane_width)],
+        typical_sections=[section_of(SectionInput(lanes=request.lanes, lane_width=request.lane_width), 0, length)],
         source=Source(file=filename, format="pdf", warnings=[]),
     )
 

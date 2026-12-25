@@ -95,7 +95,8 @@ def _superelevation(model: RoadModel, limits: dict[str, float]) -> Iterator[_Fin
             continue
         end = arc.sta_start + arc.length
         rows = [r for r in table if arc.sta_start <= r.sta <= end]
-        if not rows or any(r.left_pct == r.right_pct == 0 for r in rows):
+        # Hai bên dốc bằng nhau là mặt phẳng hoặc hai mái, không phải nghiêng về phía bụng đường cong.
+        if not rows or any(r.left_pct == r.right_pct for r in rows):
             yield _Finding(arc.sta_start, end, 0, 0, ">")
 
 

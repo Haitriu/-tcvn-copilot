@@ -109,6 +109,7 @@ const metres = (a, b) => Math.hypot((a[0] - b[0]) * M_LON, (a[1] - b[1]) * M_LAT
     // Trắc dọc: bằng, lên dốc, qua nút, xuống dốc. Đỉnh sai thứ tự phải bị chặn ngay trên biểu mẫu.
     await page.getByLabel('Cao độ đầu (m)').fill('6.5');
     await page.getByLabel('Cao độ cuối (m)').fill('6.5');
+    await page.getByLabel('Dốc ngang ra hai mép (%)').fill('2');
     const top = Math.round(length / 2);
     const vertices = [[top - 150, 6.5, 50], [top, 14, 110], [top + 150, 6.5, 50]];
     for (const [i, row] of vertices.entries()) {
@@ -132,6 +133,7 @@ const metres = (a, b) => Math.hypot((a[0] - b[0]) * M_LON, (a[1] - b[1]) * M_LAT
     const sketch = sent.postDataJSON();
     assert.ok(metres(sketch.points[1], junction) < 60, 'Đỉnh giữa nằm tại nút Ngã Tư Sở');
     assert.deepEqual(sketch.curves, [{ point: 1, radius: 600, spiral: 20, superelevation: 4 }]);
+    assert.deepEqual([sketch.crown_pct, sketch.shoulder_width, sketch.median_width], [2, 0, 0]); // lề, phân cách để trống
     assert.deepEqual(sketch.profile[1], { sta: top, elev: 14, curve_length: 110 });
     await page.getByTestId('drawing-viewer').waitFor({ timeout: 30000 });
 
