@@ -43,7 +43,7 @@ def _road(z0: float, z1: float, *, sta_to: float = _LENGTH) -> RoadModel:
                 fill_slope="1:1.5",
             )
         ],
-        source=Source(file="t.xml", format="landxml", warnings=[]),
+        source=Source(file="t.xml", format="continuous", warnings=[]),
     )
 
 

@@ -33,7 +33,7 @@ def _road(horizontal: list[dict], vertical: list[dict], length: float, lanes: in
         "project": {"name": "t", "crs": "EPSG:5897", "design_speed_kmh": 60, "road_class": "do_thi", "terrain": "dong_bang"},
         "alignment": {"start_station": 0, "horizontal": horizontal, "vertical": vertical, "superelevation": []},
         "typical_sections": [{"sta_from": 0, "sta_to": length, "elements": elements, "cut_slope": "1:1", "fill_slope": "1:1.5"}],
-        "source": {"file": "t", "format": "landxml", "warnings": []},
+        "source": {"file": "t", "format": "continuous", "warnings": []},
     })
 
 

@@ -1,7 +1,7 @@
 """Tọa độ Đông + i Bắc, góc toán học tăng ngược chiều kim đồng hồ."""
 
 from cmath import rect
-from math import degrees, isfinite, radians, sin
+from math import degrees, isclose, isfinite, radians, sin
 
 import numpy as np
 
@@ -25,8 +25,14 @@ def _curvature(elements: list[Horizontal], index: int) -> tuple[float, float]:
         return _sign(element) / element.radius, 0
     before = elements[index - 1] if index else None
     after = elements[index + 1] if index + 1 < len(elements) else None
-    if element.A <= 0 or isinstance(before, Arc) == isinstance(after, Arc):
-        raise ValueError("Clothoid cần A dương và đúng một cung tròn liền kề")
+    if element.A <= 0 or not (isinstance(before, Arc) or isinstance(after, Arc)):
+        raise ValueError("Clothoid cần A dương và có cung tròn liền kề")
+    if isinstance(before, Arc) and isinstance(after, Arc):
+        # Clothoid nối thẳng hai cung cùng chiều: độ cong đi đều từ cung trước sang cung sau.
+        first, last = _sign(before) / before.radius, _sign(after) / after.radius
+        if before.dir != after.dir or not isclose(abs(last - first) * element.A**2, element.length, rel_tol=1e-3):
+            raise ValueError("Clothoid giữa hai cung không khớp bán kính hoặc chiều rẽ")
+        return first, (last - first) / element.length
     if isinstance(before, Arc):
         rate = _sign(before) / element.A**2
         return rate * element.length, -rate
@@ -43,9 +49,9 @@ def _state(model: RoadModel, sta: float) -> tuple[complex, float, float]:
         end = e.sta_start + e.length
         if sta < e.sta_start:
             break
-        # Polyline DXF và tuyến IFC có thể gãy hướng tại đỉnh, lấy lại phương vị từng đoạn thẳng. Tuyến khớp từ nét PDF
-        # cũng vậy, để sai số khớp không cộng dồn dọc tuyến.
-        if i and isinstance(e, Line) and model.source.format in {"dxf", "sketch", "pdf", "ifc"}:
+        # Polyline DXF, tuyến IFC và LandXML có thể gãy hướng tại đỉnh, lấy lại phương vị từng đoạn thẳng. Tuyến khớp
+        # từ nét PDF cũng vậy, để sai số khớp không cộng dồn dọc tuyến.
+        if i and isinstance(e, Line) and model.source.format in {"dxf", "sketch", "pdf", "ifc", "landxml"}:
             position = complex(*e.start)
             angle = radians(90 - e.bearing_deg)
         # Tại điểm nối, dùng độ cong của yếu tố sau.

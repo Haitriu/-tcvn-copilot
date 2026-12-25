@@ -18,6 +18,8 @@ import numpy as np
 from app.drawing.geometry import point_at, tangent_at
 from app.drawing.models import Arc, Horizontal, Line, RoadModel, Spiral
 
+# Dấu nội bộ trong `Source.format`: tích phân liên tục, không lấy lại tọa độ đầu đoạn thẳng.
+CONTINUOUS = "continuous"
 POSITION_TOLERANCE_M = 1e-3
 ANGLE_TOLERANCE_RAD = 1e-6
 
@@ -83,7 +85,7 @@ def _state(model: RoadModel, sta: float) -> tuple[complex, float]:
 
 def _continuous(model: RoadModel) -> RoadModel:
     """Bản sao tích phân liên tục qua mọi đoạn thẳng, không lấy lại tọa độ lưu trong Line."""
-    return model.model_copy(update={"source": model.source.model_copy(update={"format": "landxml"})})
+    return model.model_copy(update={"source": model.source.model_copy(update={"format": CONTINUOUS})})
 
 
 def arc_angle(curve: CurveSpec, deflection: float) -> float:
@@ -115,7 +117,7 @@ def _group(curve: CurveSpec, deflection: float, sta: float) -> list[Horizontal]:
 
 def _template(model: RoadModel, horizontal: list[Horizontal]) -> RoadModel:
     alignment = model.alignment.model_copy(update={"horizontal": horizontal, "start_station": 0.0})
-    source = model.source.model_copy(update={"format": "landxml"})
+    source = model.source.model_copy(update={"format": CONTINUOUS})
     return model.model_copy(update={"alignment": alignment, "source": source})
 
 
