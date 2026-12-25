@@ -1,0 +1,105 @@
+// Dựng cầu vượt từ một câu: đọc câu, chọn tĩnh không, chọn hai điểm trên bản đồ, dựng 3D và có kết quả kiểm.
+const { chromium, devices } = require(process.env.PLAYWRIGHT || 'playwright');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const origin = process.env.E2E_BASE_URL || 'http://127.0.0.1:5173';
+const out = process.env.E2E_OUT, phone = !!process.env.E2E_PHONE;
+const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGO4dOc6AAUJAoY3hQNyAAAAAElFTkSuQmCC', 'base64');
+
+(async () => {
+  const browser = await chromium.launch({ executablePath: process.env.E2E_CHROMIUM,
+    args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  const page = await browser.newPage({ ...(phone ? devices['iPhone 13'] : { viewport: { width: 1180, height: 800 } }), serviceWorkers: 'block' });
+  page.setDefaultTimeout(30000);
+  const unexpected = [], errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route(/^https?:/, route => {
+    const host = new URL(route.request().url()).origin;
+    if (host === origin) return route.continue();
+    if (host === 'https://tile.openstreetmap.org')
+      return route.fulfill({ contentType: 'image/png', body: tile, headers: { 'Access-Control-Allow-Origin': '*' } });
+    unexpected.push(host);
+    return route.abort();
+  });
+  const shot = async name => {
+    if (!out) return;
+    fs.mkdirSync(out, { recursive: true });
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: path.join(out, (phone ? 'dt-' : '') + name + '.png') });
+  };
+  const fits = async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Trang bị tràn ngang');
+  try {
+    await page.goto(origin);
+    await page.locator('input').first().fill('admin');
+    await page.locator('input[type=password]').fill(process.env.E2E_PASSWORD);
+    await page.getByRole('button', { name: 'Đăng nhập' }).click();
+    await page.getByRole('button', { name: 'Duyệt bản vẽ' }).click();
+
+    const brief = page.getByTestId('brief'), sentence = page.getByLabel('Mô tả cầu vượt');
+    await sentence.fill('vẽ nhà phố 2 tầng');
+    await page.getByRole('button', { name: 'Đọc câu' }).click();
+    await brief.getByRole('alert').getByText('mới dựng được cầu vượt').waitFor();
+    await sentence.fill('Cầu vượt 3 nhịp 30 m, 4 làn xe, sơn màu xanh, bắc qua 1 đoạn đường từ Láng qua Nguyễn Trãi, Hà Nội');
+    await page.getByRole('button', { name: 'Đọc câu' }).click();
+    await page.getByTestId('brief-unread').getByText('sơn màu xanh').waitFor();
+    assert.equal(await brief.getByRole('alert').count(), 0);
+    assert.equal(await brief.getByLabel('Các nhịp (m)').inputValue(), '30 + 30 + 30');
+    assert.equal(await brief.getByLabel('Số làn mỗi chiều').inputValue(), '2');
+    const sources = await brief.locator('small').allTextContents();
+    assert.deepEqual([sources[0], sources[1], sources[2], sources[3]], ['Cần chọn', 'Trong câu', 'Trong câu', 'Giả định']);
+    await page.getByText('bắc qua 1 đoạn đường từ Láng qua Nguyễn Trãi', { exact: true }).waitFor();
+    assert.equal(await page.getByTestId('sample-flyover').count(), 0, 'Đang làm nháp thì ẩn các phần khác');
+    await fits();
+    await shot('1-cau');
+
+    await page.getByTestId('brief-clearance').getByRole('button', { name: /đường cấp đô thị/ }).click();
+    assert.equal(await brief.getByLabel('Khu vực').inputValue(), 'Hà Nội');
+    const length = page.getByTestId('brief-length'), build = page.getByTestId('brief-build'), confirm = page.getByLabel('Tôi đã xem lại số liệu và vị trí.');
+    await length.getByText('Hai điểm cần cách nhau ít nhất').waitFor();
+    const canvas = page.locator('.site-map canvas');
+    await canvas.scrollIntoViewIfNeeded();
+    const tap = async (dx, dy) => {
+      const box = await canvas.boundingBox(), x = box.x + box.width / 2 + dx, y = box.y + box.height / 2 + dy;
+      await (phone ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+    };
+    await page.waitForTimeout(1000);
+    await tap(0, 0);
+    await page.getByRole('button', { name: 'Chọn lại hai điểm' }).waitFor();
+    await page.waitForTimeout(400);
+    await canvas.scrollIntoViewIfNeeded();
+    await tap(4, 0);
+    await length.getByText('Hãy chọn lại xa hơn', { exact: false }).waitFor();
+    assert.equal(await confirm.isDisabled(), true, 'Đoạn quá ngắn thì chưa dựng được');
+    await page.getByRole('button', { name: 'Chọn lại hai điểm' }).click();
+    await canvas.scrollIntoViewIfNeeded();
+    await tap(-40, 20);
+    await page.waitForTimeout(400);
+    await canvas.scrollIntoViewIfNeeded();
+    await tap(50, -20);
+    await length.getByText('Dốc lên cầu').waitFor();
+    assert.equal(await build.isDisabled(), true);
+    await confirm.check();
+    // Đổi số liệu thì phải xem lại và xác nhận lại.
+    await brief.getByLabel('Bề rộng làn (m)').fill('3,75');
+    await length.getByText('Dốc lên cầu').waitFor();
+    assert.equal(await confirm.isChecked(), false);
+    await confirm.check();
+    await shot('2-vi-tri');
+    await build.click();
+
+    await page.getByTestId('review-summary').waitFor({ timeout: 90000 });
+    await page.getByText('Đã hiển thị cầu 3D.', { exact: true }).waitFor({ timeout: 60000 });
+    assert.equal(await page.getByTestId('violation-row').filter({ hasText: /V-|X-LANE/ }).count(), 0, 'Nháp không tự gây lỗi trắc dọc');
+    await fits();
+    await shot('3-ket-qua');
+    await page.getByTestId('open-studio').click();
+    await page.locator('[data-testid=studio][data-ready=true]').waitFor({ timeout: 60000 });
+    await page.getByText('Cầu này còn dùng số giả định, không phải thiết kế.').waitFor();
+    await shot('4-xuong');
+    assert.deepEqual(unexpected, []);
+    assert.deepEqual(errors, []);
+    console.log(`PASS câu lệnh${phone ? ' trên điện thoại' : ''}: đọc câu, chọn tĩnh không và hai điểm, dựng cầu 3D, mở được Xưởng.`);
+  } catch (error) { await shot('loi'); throw error; }
+  finally { await browser.close(); }
+})().catch(e => { console.error(e); process.exitCode = 1; });

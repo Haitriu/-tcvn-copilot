@@ -1,0 +1,170 @@
+"""Dựng nháp cầu vượt từ một câu: đọc câu, tính trắc dọc và nối với tuyến, luật, cầu thật của hệ thống."""
+
+from itertools import accumulate
+
+import pytest
+from app.drawing.checks import run_checks
+from app.drawing.geo import from_wgs84, to_wgs84
+from app.drawing.geometry import elev_at
+from app.drawing.models import Project
+from app.drawing.rules import PACKS, load_rules
+from app.drawing.sketch import build_sketch
+from app.infra import router as infra_router
+from app.infra.brief import SPEEDS, Brief, BriefFields, BriefRequest, ask_ai, make_plan, read_brief
+from app.infra.declare import declare
+from app.infra.words import CommandError
+from app.llm.base import FakeLLM, LLMError, LLMUnavailable
+from fastapi.testclient import TestClient
+
+from tests.conftest import login_headers
+from tests.test_infra_declare import client  # noqa: F401 — fixture dùng chung
+
+CRS = "EPSG:5897"
+START = (105.8186, 21.0047)
+FULL = "Vẽ cầu vượt 5 nhịp, nhịp giữa 50 m, nhịp biên 30 m, 4 làn xe, tĩnh không 4,75 m tại Ngã Tư Sở"
+
+
+def _said(brief: Brief) -> dict:
+    return {k: getattr(brief.fields, k) for k in brief.said}
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        (FULL, {"spans": [30, 30, 50, 30, 30], "lanes": 2, "clearance": 4.75}),
+        ("cầu vượt 3 nhịp 30m, 2 làn mỗi chiều, tốc độ 60 km/h", {"spans": [30] * 3, "lanes": 2, "speed": 60}),
+        ("cau vuot nhip 30+40+40+30, le 2 m, dai phan cach 1 m, do doc 5%",
+         {"spans": [30, 40, 40, 30], "shoulder_width": 2, "median_width": 1, "grade_pct": 5}),
+        ("cầu dài 170 m, dầm cao 1,8 m, cao độ nền 5 m, làn rộng 3,5 m",
+         {"spans": [34] * 5, "deck_depth": 1.8, "ground_m": 5, "lane_width": 3.5}),
+        ("Tôi muốn xây một cầu vượt năm nhịp, mỗi nhịp dài 35 mét và tĩnh không 475 cm", {"spans": [35] * 5, "clearance": 4.75}),
+    ],
+)
+def test_sentence_gives_only_what_was_said(text: str, said: dict) -> None:
+    brief = read_brief(text)
+    assert _said(brief) == said
+    assert brief.unread == [] and brief.by == "rules"
+
+
+def test_place_is_kept_for_the_user_and_clearance_is_never_guessed() -> None:
+    brief = read_brief("xây cầu vượt bắc qua 1 đoạn đường từ Láng qua Nguyễn Trãi")
+    assert brief.place == "bắc qua 1 đoạn đường từ Láng qua Nguyễn Trãi"
+    assert brief.said == [] and brief.unread == [] and brief.fields.clearance is None
+    assert read_brief(FULL).place == "tại Ngã Tư Sở"
+
+
+@pytest.mark.parametrize("text", ["cầu vượt đẹp như cầu Rồng", "3 nhịp 30 m sơn màu 5", "cầu vượt có 7 trụ"])
+def test_unknown_parts_are_listed(text: str) -> None:
+    assert read_brief(text).unread == [text]
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("cầu vượt 3 làn", "2 làn mỗi chiều"),
+        ("vẽ nhà phố 2 tầng", "mới dựng được cầu vượt"),
+        ("cầu vượt 4 nhịp, nhịp giữa 50 m", "không có nhịp giữa"),
+        ("cầu vượt 3 nhịp 30 m, cầu dài 100 m", "khác chiều dài cầu 100 m"),
+        ("cầu vượt 2 nhịp 30+30+30", "liệt kê 3 chiều dài"),
+        ("cầu vượt tốc độ 45", "20, 30, 40"),
+        ("cầu vượt 2 nhịp 300 m", "từ 5 đến 200 m"),
+        ("cầu vượt tĩnh không 90 m", "Tĩnh không không được quá 30"),
+        ("tĩnh không 4,5 m, tĩnh không 5 m", "hai giá trị khác nhau"),
+    ],
+)
+def test_contradictions_are_explained(text: str, message: str) -> None:
+    with pytest.raises(CommandError) as error:
+        read_brief(text)
+    assert message in str(error.value)
+
+
+def _request(length: float | None = None, **fields: object) -> BriefRequest:
+    base = read_brief(FULL).fields.model_dump() | fields
+    points = []
+    if length:
+        x, y = from_wgs84(CRS, START)
+        points = [START, to_wgs84(CRS, (x + length * 0.6, y - length * 0.8))]
+    return BriefRequest(fields=BriefFields.model_validate(base), crs=CRS, points=points)
+
+
+CASES = [
+    *({"speed": v, "lane_width": 3.75, "grade_pct": 4} for v in SPEEDS),
+    {"spans": [40] * 10},  # cầu dài: mặt cầu phải có đoạn bằng, nếu không hai mố chìm xuống đất
+    {"spans": [10], "clearance": 2, "deck_depth": 0.5},  # cầu thấp: chiều dài đoạn dốc tối thiểu quyết định
+    {"spans": [30] * 5, "clearance": 2.5},  # mố còn nằm trên dốc nhưng quá sát đất
+    {"spans": [60, 30, 30]},  # nhịp chính ở đầu cầu
+    {"spans": [90], "clearance": 5, "deck_depth": 4.2, "grade_pct": 6},
+    {"spans": [20], "clearance": 2.5, "ground_m": -3, "shoulder_width": 2, "median_width": 1},
+]
+
+
+@pytest.mark.parametrize("fields", CASES, ids=str)
+def test_draft_keeps_clearance_and_vertical_rules(fields: dict) -> None:
+    needed = make_plan(_request(**fields)).needed_m
+    request = _request(needed + 0.5, **fields)
+    plan, f = make_plan(request), request.fields
+    assert plan.needed_m == needed and plan.sketch and plan.bridge
+    road = build_sketch(plan.sketch, Project(name="t", crs=CRS, design_speed_kmh=f.speed, road_class="do_thi", terrain="dong_bang"))
+    rules = load_rules(PACKS["do_thi"], allow_unverified=True)
+    assert [v.rule_id for v in run_checks(road, rules, allow_unverified=True) if v.rule_id[0] in "VHX"] == []
+
+    infra, build = declare(road, plan.bridge, note="t")
+    ends = list(accumulate(f.spans, initial=plan.bridge.sta_from))
+    main = max(range(len(f.spans)), key=lambda i: f.spans[i] - abs(i - (len(f.spans) - 1) / 2) / 1000)
+    under = [elev_at(road, ends[main] + f.spans[main] * i / 40) - f.deck_depth - f.ground_m for i in range(41)]
+    assert min(under) >= f.clearance - 1e-6
+    assert min(under) < f.clearance + 0.05, "không nâng cầu cao hơn cần thiết"
+    assert max(elev_at(road, s) for s in ends) <= plan.crest_m + 0.02
+    for end in (ends[0], ends[-1]):
+        assert elev_at(road, end) - f.deck_depth >= f.ground_m + 1 - 1e-6
+    assert plan.grade_pct <= f.grade_pct
+    assert infra.structures and build
+
+
+def test_short_route_only_reports_the_length() -> None:
+    plan = make_plan(_request(200))
+    assert plan.length_m == pytest.approx(200, abs=0.1) and plan.needed_m > 400
+    assert plan.sketch is None and plan.bridge is None
+
+
+def test_ai_adds_only_numbers_written_in_the_sentence() -> None:
+    text = "cầu vượt 3 nhịp 30 m, xe chạy vù vù cỡ 60"
+    first = read_brief(text)
+    assert first.unread == ["xe chạy vù vù cỡ 60"]
+    llm = FakeLLM(responses=['{"speed": 60, "spans": [99], "clearance": 4.75}'])
+    brief = ask_ai(llm, text, first, model="m")
+    assert brief.by == "ai" and brief.fields.speed == 60
+    assert brief.fields.spans == [30, 30, 30], "số người dùng đã nói rõ không bị AI thay"
+    assert brief.fields.clearance is None, "số không có trong câu bị bỏ"
+    assert ask_ai(FakeLLM(responses=["{}"]), text, first, model="m") == first
+    with pytest.raises(LLMError):
+        ask_ai(FakeLLM(responses=["x", '{"id": 1}']), text, first, model="m")
+
+
+def test_brief_api(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    client.headers.update(login_headers(client, "ky-su"))
+    brief = client.post("/drawing/brief", json={"text": FULL}).json()
+    body = {"fields": brief["fields"], "crs": CRS}
+    needed = client.post("/drawing/brief/plan", json=body).json()["needed_m"]
+    points = _request(needed + 20).model_dump()["points"]
+    plan = client.post("/drawing/brief/plan", json={**body, "points": points}).json()
+    project = client.post("/drawing/projects", json={
+        "name": "Câu", "crs": CRS, "design_speed_kmh": 40, "terrain": "dong_bang", "road_class": "do_thi"}).json()["id"]
+    path = f"/drawing/projects/{project}"
+    assert client.post(path + "/sketch", json=plan["sketch"]).status_code == 200
+    client.post(path + "/process")
+    saved = client.post(path + "/infra/bridge", json=plan["bridge"])
+    assert saved.status_code == 200, saved.text
+
+    assert client.post("/drawing/brief", json={"text": "cầu vượt 3 làn"}).status_code == 422
+    for change in ({"fields": {**brief["fields"], "clearance": None}}, {"crs": "EPSG:4326", "points": points},
+                   {"points": [[2.3, 48.8], [2.4, 48.8]]}):
+        assert client.post("/drawing/brief/plan", json={**body, **change}).status_code == 422
+
+    class Broken:
+        def generate(self, *args: object, **kwargs: object) -> object:
+            raise LLMUnavailable("hết hạn mức")
+
+    monkeypatch.setattr(infra_router, "provider_for", lambda *a: Broken())
+    reply = client.post("/drawing/brief", json={"text": "cầu vượt đẹp như cầu Rồng"})
+    assert reply.status_code == 200 and reply.json()["unread"]

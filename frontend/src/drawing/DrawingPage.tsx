@@ -5,6 +5,9 @@ import { RecentProjects } from "./RecentProjects";
 import { MapViewer } from "./MapViewer";
 import { PlacementPanel, type Pair, type Picker } from "./PlacementPanel";
 import { BridgeForm } from "./BridgeForm";
+import { BriefBuild, BriefForm, useBrief, type BriefPlan } from "./Brief";
+import { deckWidth, detail } from "./studio/suggest";
+import { postJson } from "../api";
 import type { BridgeFile } from "./bridge";
 import { CurveTable, curvedLine, curveError, parseCurves, routeLength, type CurveRow } from "./CurveTable";
 import { parseProfile, ProfileTable, profileError, type ProfileRow } from "./ProfileTable";
@@ -88,8 +91,17 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
   const [profile,setProfile]=useState<ProfileRow[]>([]);
   const [curves,setCurves]=useState<CurveRow[]>([]);
   const [confirmed,setConfirmed]=useState(false);
+  const [ends,setEnds]=useState<XY[]>([]);
+  const brief=useBrief(provinces[province],ends);
+  const drafting=!id&&brief.open;
+  // Câu có tên tỉnh thì chuyển bản đồ tới đó, người dùng vẫn đổi được.
+  useEffect(()=>{
+    const named=brief.reply&&Object.keys(provinces).find(p=>brief.text.toLowerCase().includes(p.toLowerCase()));
+    if(named){setProvince(named);setEnds([]);}
+  },[brief.reply]);
   const route=mode==="image"&&trace.length>=2&&anchors.length===2?locate(trace,anchors[0],anchors[1]):anchors;
   function pick(point:XY){
+    if(drafting){if(!busy)setEnds(a=>a.length>=2?[point]:[...a,point]);return;}
     if(busy||tool==="pan")return;
     setConfirmed(false);
     if(tool==="boundary")setArea(a=>[...a,point]);
@@ -192,6 +204,27 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
     });
   }
 
+  /** Dựng từ câu mô tả bằng đúng các API của phần Tự vẽ và Đặt cầu. */
+  function buildBrief(plan: BriefPlan) {
+    return run("Đang tạo dự án…", async () => {
+      controller.current = new AbortController();
+      const { signal } = controller.current, sketch = plan.sketch as { points: XY[] };
+      const title = ("Cầu vượt " + (brief.reply?.place ?? "")).trim().slice(0, 120);
+      const speedNow = Number(brief.values!.speed);
+      const { id: made } = await createProject(title, provinces[province], speedNow, "dong_bang", "do_thi");
+      setBusy("Đang dựng đường…");
+      await sendSketch(made, sketch);
+      const data = await processProject(made, signal, setBusy, ruleMode);
+      let failed: unknown;
+      setBusy("Đang dựng cầu…");
+      try { await postJson(`/drawing/projects/${encodeURIComponent(made)}/infra/bridge`, detail(plan.bridge!, deckWidth(data.drawing))); }
+      catch (e) { failed = e; }
+      brief.close(); setEnds([]);
+      await show({ id: made, name: title }, signal);
+      if (failed) throw new Error("Đã dựng đường nhưng chưa dựng được cầu: " + (failed instanceof Error ? failed.message : "lỗi kết nối") + " Hãy khai báo cầu ở thẻ “Đặt cầu”.");
+    });
+  }
+
   function openSaved(r: RecentProject){
     return run("Đang mở kết quả…",async()=>{
       controller.current=new AbortController();
@@ -230,15 +263,16 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
 
   return <section className="drawing">
     <Library/>
-    {!id && <section className="card" aria-labelledby="samples-title">
+    {!id && <BriefForm brief={brief} busy={!!busy} provinces={Object.keys(provinces)} province={province} onProvince={p=>{setProvince(p);setEnds([]);}}/>}
+    {!id && !drafting && <section className="card" aria-labelledby="samples-title">
       <h2 id="samples-title">Xem thử bằng dự án mẫu</h2>
       <ul className="recent-projects samples">{samples.map(s => <li key={s.key}>
         <div><strong>{s.title}</strong><div className="muted">{s.note}</div></div>
         <button className="s" type="button" disabled={!!busy} data-testid={"sample-" + s.key} onClick={() => void openSample(s)}>Mở mẫu</button>
       </li>)}</ul>
     </section>}
-    {!id && <RecentProjects key={userId} userId={userId} disabled={!!busy} onOpen={openSaved} />}
-    {!id ? <form className="card" onSubmit={e => { e.preventDefault(); void create(); }}>
+    {!id && !drafting && <RecentProjects key={userId} userId={userId} disabled={!!busy} onOpen={openSaved} />}
+    {drafting ? null : !id ? <form className="card" onSubmit={e => { e.preventDefault(); void create(); }}>
       <h2>1. Dự án mới</h2>
       <fieldset className="row" disabled={!!busy}>
         <label className="grow">Tên dự án
@@ -289,9 +323,10 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
           {tool!=="pan"&&<><button className="s" onClick={()=>{setConfirmed(false);if(tool==="route")setCurves(c=>c.slice(0,Math.max(0,anchors.length-3)));(tool==="route"?setAnchors:setArea)(a=>a.slice(0,-1));}}>Hoàn tác</button>
           <button className="s" onClick={()=>{setConfirmed(false);if(tool==="route")setCurves([]);(tool==="route"?setAnchors:setArea)([]);}}>Xóa {tool==="boundary"?"vùng":mode==="map"?"tuyến":"mốc"}</button></>}
         </div>}
-        <SiteMap province={province} area={area} points={route} line={mode==="pdf"?pdf?.line??[]:mode==="file"&&dxf?dxf.chosen?.line??[]:mode==="map"&&curves.some(c=>c.radius.trim())?curvedLine(route,curves):undefined} onPoint={pick}/>
-        <p className="muted">{id?"Kéo để di chuyển, cuộn để phóng to. Vùng cam tự khép từ 3 điểm. Tim tuyến màu xanh.":"Chọn khu vực để xem bản đồ. Kiểm tra lại mã EPSG của hồ sơ trước khi tạo dự án."}</p>
+        <SiteMap province={province} area={area} points={drafting?ends:route} line={drafting?undefined:mode==="pdf"?pdf?.line??[]:mode==="file"&&dxf?dxf.chosen?.line??[]:mode==="map"&&curves.some(c=>c.radius.trim())?curvedLine(route,curves):undefined} onPoint={pick}/>
+        <p className="muted">{drafting?"Kéo để di chuyển, chụm hai ngón hoặc cuộn để phóng to.":id?"Kéo để di chuyển, cuộn để phóng to. Vùng cam tự khép từ 3 điểm. Tim tuyến màu xanh.":"Chọn khu vực để xem bản đồ. Kiểm tra lại mã EPSG của hồ sơ trước khi tạo dự án."}</p>
       </div>
+      {drafting&&<BriefBuild brief={brief} busy={!!busy} points={ends} onClear={()=>setEnds([])} onBuild={plan=>void buildBrief(plan)}/>}
       {id&&<fieldset disabled={!!busy} className="site-form"><h2>2. Phương án tuyến</h2>
         <div className="row tools">{(["file","pdf","map","image"] as const).map((k,i)=><button key={k} className={mode===k?"p":"s"} onClick={()=>switchMode(k)}>{["Tệp CAD","Bình đồ PDF","Tự vẽ","Dò ảnh"][i]}</button>)}</div>
         {mode==="file"?<>
