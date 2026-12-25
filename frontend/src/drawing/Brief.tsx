@@ -1,6 +1,7 @@
 // Dựng cầu vượt mới từ một câu: đọc câu, xem lại từng số, chọn hai điểm trên bản đồ rồi dựng. Máy chủ đọc câu và tính.
 import { useEffect, useRef, useState } from "react";
 import { postJson, request } from "../api";
+import type { BridgeHandoff } from "../traffic/handoff";
 import type { BridgeDeclaration } from "./bridge";
 import { curvedLine } from "./CurveTable";
 import type { XY } from "./trace";
@@ -83,8 +84,22 @@ export function useBrief(crs: string, points: XY[]) {
 }
 export type BriefState = ReturnType<typeof useBrief>;
 
+/** Nhắc số đã dùng ở trang Giao thông và báo khi chiều dài cầu thật khác số đó. */
+function FromTraffic({ from, plan, busy }: { from: BridgeHandoff; plan?: BriefPlan; busy: boolean }) {
+  const [sent, setSent] = useState<number>();
+  const needed = plan && Math.ceil(plan.needed_m), used = num(from.length);
+  const send = async (metres: number) => { (await import("../traffic/TrafficPage")).keepBridgeLength(from.userId, metres); setSent(metres); };
+  return <div className="msg info" data-testid="from-traffic">
+    <p>Từ trang Giao thông: <strong>{from.name}</strong>. Ở đó đang tính với cầu dài {vn(used)} m, tốc độ {vn(num(from.speed))} km/h, {vn(num(from.capacity), 0)} xe/giờ mỗi chiều.
+      Hãy tự chọn số làn và tốc độ thiết kế, rồi chọn đúng hai đầu đường này trên bản đồ.</p>
+    {needed !== undefined && (sent === needed ? <p>Đã ghi {vn(needed, 0)} m vào trang Giao thông. Dựng xong, hãy mở trang đó và tìm lại hướng làm cầu.</p>
+      : Math.abs(needed - used) > used * 0.05 && <><p>Với số liệu này, cầu và hai dốc cần khoảng <strong>{vn(needed, 0)} m</strong>, khác số bên Giao thông.</p>
+        <button type="button" className="s" disabled={busy} onClick={() => void send(needed)}>Dùng {vn(needed, 0)} m để tính lại giao thông</button></>)}
+  </div>;
+}
+
 /** Câu lệnh và bảng số liệu đã hiểu. */
-export function BriefForm({ brief, busy, provinces, province, onProvince }: { brief: BriefState; busy: boolean; provinces: string[]; province: string; onProvince: (p: string) => void }) {
+export function BriefForm({ brief, busy, from, provinces, province, onProvince }: { from: BridgeHandoff | null; brief: BriefState; busy: boolean; provinces: string[]; province: string; onProvince: (p: string) => void }) {
   const [presets, setPresets] = useState<Preset[]>([]);
   // Không tải được danh sách thì vẫn tự nhập được tĩnh không.
   useEffect(() => { request<Preset[]>("/drawing/clearance-presets").then(setPresets).catch(() => undefined); }, []);
@@ -102,6 +117,7 @@ export function BriefForm({ brief, busy, provinces, province, onProvince }: { br
     {reply && values && <>
       {reply.unread.length > 0 && <p className="msg warning" data-testid="brief-unread">Chưa hiểu: “{reply.unread.join("”, “")}”. Phần này không được đưa vào bản nháp.</p>}
       {reply.by === "ai" && <p className="msg info">AI đã đọc một phần câu này. Hãy kiểm lại từng số.</p>}
+      {from && <FromTraffic from={from} plan={brief.plan} busy={busy}/>}
       <p>Xem lại từng số. Số ghi <strong>Giả định</strong> do hệ thống tạm chọn, không phải thiết kế.</p>
       <div className="brief-fields">{labels.map(([key, label]) => {
         const from = edited.has(key) ? "Bạn sửa" : reply.said.includes(key) ? "Trong câu" : key === "clearance" ? "Cần chọn" : optional[key]?.[0] ?? "Giả định";

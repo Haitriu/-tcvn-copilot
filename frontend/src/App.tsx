@@ -4,6 +4,7 @@ import { Account } from "./Account";
 import { AiPlan } from "./AiPlan";
 import { Login } from "./Login";
 import { Corpus, Eval, Jobs, Ask, Review, Validity } from "./pages";
+import type { BridgeHandoff } from "./traffic/handoff";
 
 const DrawingPage = lazy(() => import("./drawing/DrawingPage"));
 const TrafficPage = lazy(() => import("./traffic/TrafficPage"));
@@ -18,6 +19,7 @@ const ROLE: Record<Me["role"], string> = { admin: "quản trị", contributor: "
 export default function App() {
   const [me, setMe] = useState<Me | null>(null); const [checking, setChecking] = useState(loggedIn);
   const [tab, setTab] = useState<Tab>("ask");
+  const [handoff, setHandoff] = useState<BridgeHandoff | null>(null);
   const load = useCallback(async () => { try { setMe(loggedIn() ? await get<Me>("/auth/me") : null); } catch { setMe(null); } setChecking(false); }, []);
   useEffect(() => { void load(); window.addEventListener("session-expired", load); return () => window.removeEventListener("session-expired", load); }, [load]);
   if (!me) return checking ? <p className="login muted">Đang mở…</p> : <Login onDone={load} />;
@@ -32,8 +34,8 @@ export default function App() {
       <main>
         {tab === "ask" && <Ask />}
         {tab === "review" && <Review canWrite={canWrite} />}
-        {tab === "drawing" && <Suspense fallback="Đang tải…"><DrawingPage userId={me.id} canWrite={canWrite} /></Suspense>}
-        {tab === "traffic" && <Suspense fallback="Đang tải…"><TrafficPage userId={me.id} /></Suspense>}
+        {tab === "drawing" && <Suspense fallback="Đang tải…"><DrawingPage userId={me.id} canWrite={canWrite} handoff={handoff?.userId === me.id ? handoff : null} onHandoffDone={() => setHandoff(null)} /></Suspense>}
+        {tab === "traffic" && <Suspense fallback="Đang tải…"><TrafficPage userId={me.id} onBuild={canWrite ? (next) => { setHandoff(next); setTab("drawing"); } : undefined} /></Suspense>}
         {tab === "corpus" && <Corpus canWrite={me.can_curate} isAdmin={isAdmin} />}
         {tab === "validity" && <Validity canWrite={me.can_curate} />}
         {tab === "eval" && <Eval canWrite={me.can_curate} isAdmin={isAdmin} />}

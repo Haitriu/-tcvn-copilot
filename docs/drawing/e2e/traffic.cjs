@@ -7,6 +7,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const origin = new URL(process.env.E2E_BASE_URL || 'http://127.0.0.1:5173').origin;
 const sample = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../samples/traffic/g4-03-estimate/request.json'), 'utf8'));
+const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGO4dOc6AAUJAoY3hQNyAAAAAElFTkSuQmCC', 'base64');
 const vi = (v, d) => v.toLocaleString('vi-VN', { minimumFractionDigits: d, maximumFractionDigits: d });
 
 (async () => {
@@ -21,6 +22,7 @@ const vi = (v, d) => v.toLocaleString('vi-VN', { minimumFractionDigits: d, maxim
     await page.route(/^https?:/, route => {
       const host = new URL(route.request().url()).origin;
       if (host === origin) return route.continue();
+      if (host === 'https://tile.openstreetmap.org') return route.fulfill({ contentType: 'image/png', body: tile, headers: { 'Access-Control-Allow-Origin': '*' } });
       unexpected.push(host);
       return route.abort();
     });
@@ -194,6 +196,54 @@ const vi = (v, d) => v.toLocaleString('vi-VN', { minimumFractionDigits: d, maxim
     await runEstimate(page);
     assert.deepEqual(await items.allInnerTexts(), ['Nhánh B → Nhánh A: dòng bão hòa: chưa nhập']);
 
+    // Dựng 3D hướng đã chọn: mở bản nháp với tên hướng, không tự điền tĩnh không, trả chiều dài thật về trang này.
+    await page.getByRole('button', { name: 'Nạp ví dụ giả' }).click();
+    assert.equal((await findOptions()).status(), 200);
+    assert.equal(await options.getByRole('button', { name: /^Dựng 3D .*một chiều/ }).count(), 0, 'Phần dựng cầu chưa có cầu một chiều');
+    await page.setViewportSize({ width: 390, height: 800 });
+    const build3d = options.getByRole('button', { name: 'Dựng 3D Nhánh A ↔ Nhánh C, hai chiều' });
+    if (process.env.E2E_OUT) await options.screenshot({ path: path.join(process.env.E2E_OUT, 'dung-3d-390.png') });
+    await build3d.click();
+    const from = page.getByTestId('from-traffic'), brief = page.getByTestId('brief');
+    await from.getByText('Cầu vượt Nhánh A ↔ Nhánh C', { exact: true }).waitFor();
+    assert.match(await from.innerText(), /cầu dài 300 m, tốc độ 39,6 km\/h, 1800 xe\/giờ mỗi chiều/);
+    assert.equal(await brief.getByLabel('Tĩnh không dưới cầu (m)').inputValue(), '');
+    assert.equal(await brief.locator('small[data-from="Trong câu"]').count(), 0, 'Không số nào được coi là người dùng đã nói');
+    await page.getByTestId('brief-clearance').getByRole('button', { name: /đường cấp đô thị/ }).click();
+    const send = from.getByRole('button', { name: /^Dùng \d+ m để tính lại giao thông$/ });
+    const metres = (await send.innerText()).match(/\d+/)[0];
+    await page.getByTestId('brief-length').getByText(`Tuyến cần dài ít nhất ${metres} m`).waitFor();
+    assert.ok(+metres > 315 && (await send.boundingBox()).height >= 42);
+    await send.click();
+    await from.getByText(`Đã ghi ${metres} m vào trang Giao thông.`, { exact: false }).waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Trang tràn ngang trên điện thoại');
+    if (process.env.E2E_OUT) await brief.screenshot({ path: path.join(process.env.E2E_OUT, 'ban-nhap-390.png') });
+    // Dự án mang tên hướng đã chọn. Phần dựng 3D sau đó đã có bài brief.cjs.
+    const canvas = page.locator('.site-map canvas');
+    for (const dx of [-120, 120]) {
+      await canvas.scrollIntoViewIfNeeded();
+      const box = await canvas.boundingBox();
+      await page.mouse.click(box.x + box.width / 2 + dx, box.y + box.height / 2);
+      await page.waitForTimeout(400);
+    }
+    await page.getByLabel('Tôi đã xem lại số liệu và vị trí.').check();
+    await page.route('**/api/drawing/projects', route => route.abort());
+    const [made] = await Promise.all([page.waitForRequest(q => q.url().endsWith('/drawing/projects') && q.method() === 'POST'), page.getByTestId('brief-build').click()]);
+    assert.equal(made.postDataJSON().name, 'Cầu vượt Nhánh A ↔ Nhánh C');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole('button', { name: 'Giao thông', exact: true }).click();
+    assert.equal(await options.getByLabel('Cầu để thử: chiều dài').inputValue(), metres);
+    assert.equal(await page.getByLabel('Cầu vượt Nhánh A → Nhánh C: chiều dài').inputValue(), metres);
+    await options.getByText('Số liệu đã đổi sau khi tìm.', { exact: false }).waitFor();
+    // Bỏ bản nháp thì lần mở sau không còn nhắc chuyện giao thông.
+    await page.getByRole('button', { name: 'Duyệt bản vẽ' }).click();
+    await from.waitFor();
+    await page.getByRole('button', { name: 'Bỏ bản nháp này' }).click();
+    await page.getByRole('button', { name: 'Giao thông', exact: true }).click();
+    await page.getByRole('button', { name: 'Duyệt bản vẽ' }).click();
+    await page.getByTestId('sample-flyover').waitFor();
+    assert.equal(await from.count(), 0);
+
     // Vai viewer dùng được trọn vẹn.
     const viewer = { username: `xem_${Date.now()}`, password: crypto.randomBytes(18).toString('base64url') };
     const status = await page.evaluate(async body => (await fetch('/api/admin/users', {
@@ -205,6 +255,9 @@ const vi = (v, d) => v.toLocaleString('vi-VN', { minimumFractionDigits: d, maxim
     result = await runEstimate(other);
     assert.equal(result.status, 200);
     await checkNumbers(other, result.data);
+    await other.getByRole('button', { name: 'Tìm hướng làm cầu' }).click();
+    await other.getByRole('button', { name: 'Dùng Nhánh A ↔ Nhánh C, hai chiều' }).waitFor();
+    assert.equal(await other.getByRole('button', { name: /^Dựng 3D/ }).count(), 0, 'Viewer không tạo được dự án');
 
     assert.deepEqual(errors, []);
     assert.deepEqual(unexpected, []);
