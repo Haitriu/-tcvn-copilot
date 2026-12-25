@@ -4,3 +4,4 @@
 - Thử 9 tệp LandXML do phần mềm khác xuất (lấy từ GitHub, không đưa vào kho): trình đọc từ chối 7 tệp. Lý do: bản 1.1, đơn vị feet, hai đường cong nối nhau, chuyển tiếp bậc ba.
 - CCR-010: đọc siêu cao từ LandXML. Mọi mốc của đoạn nối đi theo đường cong khi tìm phương án.
 - Tiếp theo: đọc được các tệp bị từ chối.
+- CCR-011: đọc LandXML 1.1, đơn vị feet, clothoid nối hai cung, và so vị trí dựng lại với tọa độ trong tệp. Đọc được 8 trên 9 tệp đã thử.

@@ -1,13 +1,14 @@
 import re
 from dataclasses import replace
-from math import dist
+from math import degrees, dist
 from pathlib import Path
 
 import pytest
 from app.drawing.checks import evaluate
 from app.drawing.corridor import _crossfall
-from app.drawing.geometry import point_at
+from app.drawing.geometry import point_at, tangent_at
 from app.drawing.geometry.tangents import decompose, rebuild, station_map, with_horizontal
+from app.drawing.models import RoadModel
 from app.drawing.optimize import _move_superelevation
 from app.drawing.parsers.landxml import LandXMLError, parse_landxml
 from app.drawing.rules import load_rules, rules_path
@@ -57,7 +58,7 @@ def test_missing_data() -> None:
         b"",
         b"<LandXML>",
         b"<LandXML/>",
-        SAMPLE.read_bytes().replace(b"meter", b"foot"),
+        SAMPLE.read_bytes().replace(b"meter", b"inch"),
         SAMPLE.read_bytes().replace(b"Alignments", b"Missing"),
         SAMPLE.read_bytes().replace(b'radius="180.0"', b'radius="nan"'),
         SAMPLE.read_bytes().replace(b'radiusEnd="2000.0"', b'radiusEnd="100"'),
@@ -188,7 +189,9 @@ def test_superelevation_spanning_two_directions_is_dropped() -> None:
 
 
 def test_joined_curves_may_omit_runout_between_them() -> None:
-    text = SUPER.replace("<EndofRunoutSta>1660</EndofRunoutSta>", "").replace("<BeginRunoutSta>2580</BeginRunoutSta>", "")
+    text = SUPER.replace("<EndofRunoutSta>1660</EndofRunoutSta>", "").replace(
+        "<BeginRunoutSta>2580</BeginRunoutSta>", ""
+    )
     rows = _rows(_with_super(text))
     assert (1640, -2, 0) in rows and rows[rows.index((1640, -2, 0)) + 1] == (2600, 0, -2)
 
@@ -209,7 +212,22 @@ def test_variant_moves_whole_transition_with_the_curve(lead: float) -> None:
     a, d = b - 220, c + 220
     e, f, g = second.sta_start - 220, second.sta_start, second.sta_start + second.length
     end = new.alignment.horizontal[-1]
-    expected = [0, a - lead - 20, a - lead, b, c, d + lead, d + lead + 20, e - 20, e, f, g, g + 220, g + 240, end.sta_start + end.length]
+    expected = [
+        0,
+        a - lead - 20,
+        a - lead,
+        b,
+        c,
+        d + lead,
+        d + lead + 20,
+        e - 20,
+        e,
+        f,
+        g,
+        g + 220,
+        g + 240,
+        end.sta_start + end.length,
+    ]
     assert abs(a - 800) > 1  # đường cong đã thật sự dời
     assert [r.sta for r in rows] == pytest.approx(expected, abs=1e-6)
 
@@ -217,3 +235,168 @@ def test_variant_moves_whole_transition_with_the_curve(lead: float) -> None:
 def test_station_equation_is_reported() -> None:
     model = parse_landxml(_with_super('<StaEquation staAhead="600" staInternal="500" staBack="500"/>'))
     assert any("StaEquation" in w for w in model.source.warnings)
+
+
+def _file(geom: str, *, profile: str = "", version: str = "1.2", units: str = '<Metric linearUnit="meter"/>') -> bytes:
+    return f"""<LandXML xmlns="http://www.landxml.org/schema/LandXML-{version}" version="{version}"><Units>{units}</Units>
+    <Alignments><Alignment staStart="0"><CoordGeom>{geom}</CoordGeom>
+    <Profile><ProfAlign>{profile}</ProfAlign></Profile></Alignment></Alignments></LandXML>""".encode()
+
+
+def _geom(model: RoadModel, *, scale: float = 1, inf: str = "INF", swap: bool = False) -> str:
+    """Ghi bình đồ ra LandXML như phần mềm khác: đổi đơn vị, cách ghi vô cùng, thứ tự tọa độ."""
+    elements, parts = model.alignment.horizontal, []
+    for i, e in enumerate(elements):
+        pts = [point_at(model, s) for s in (e.sta_start, e.sta_start + e.length)]
+        a, b = (" ".join(repr(v / scale) for v in (p if swap else p[::-1])) for p in pts)
+        ends = f"<Start>{a}</Start><End>{b}</End>"
+        size = f'length="{e.length / scale!r}"'
+        if e.type == "line":
+            parts.append(f"<Line {size}>{ends}</Line>")
+            continue
+        near = [x if x is not None and x.type == "arc" else None for x in (elements[i - 1], elements[i + 1])]
+        rot = "ccw" if (e if e.type == "arc" else near[0] or near[1]).dir == "left" else "cw"
+        if e.type == "arc":
+            parts.append(f'<Curve rot="{rot}" radius="{e.radius / scale!r}" {size}>{ends}</Curve>')
+        else:
+            r0, r1 = (repr(x.radius / scale) if x else inf for x in near)
+            parts.append(
+                f'<Spiral rot="{rot}" spiType="clothoid" radiusStart="{r0}" radiusEnd="{r1}" {size}>{ends}</Spiral>'
+            )
+    return "".join(parts)
+
+
+@pytest.mark.parametrize(("unit", "metres"), [("foot", 0.3048), ("USSurveyFoot", 1200 / 3937)])
+def test_feet_version_11_and_huge_radius_match_metric_model(unit: str, metres: float) -> None:
+    expected = build_model(True)
+    profile = "".join(
+        f'<ParaCurve length="{p.curve_length / metres!r}">{p.sta / metres!r} {p.elev / metres!r}</ParaCurve>'
+        if p.curve_length
+        else f"<PVI>{p.sta / metres!r} {p.elev / metres!r}</PVI>"
+        for p in expected.alignment.vertical
+    )
+    data = _file(
+        _geom(expected, scale=metres, inf="5.8979433558474924E+300"),
+        profile=profile,
+        version="1.1",
+        units=f'<Imperial linearUnit="{unit}"/>',
+    )
+    model = parse_landxml(data, crs="EPSG:5897")
+    for a, b in zip(model.alignment.horizontal, expected.alignment.horizontal, strict=True):
+        assert (a.type, a.sta_start, a.length) == (b.type, pytest.approx(b.sta_start), pytest.approx(b.length))
+        assert point_at(model, a.sta_start) == pytest.approx(point_at(expected, b.sta_start), abs=1e-3)
+        if a.type == "spiral":
+            assert a.A == pytest.approx(b.A)
+    for a, b in zip(model.alignment.vertical, expected.alignment.vertical, strict=True):
+        assert (a.sta, a.elev, a.curve_length) == pytest.approx((b.sta, b.elev, b.curve_length)) or not b.curve_length
+        assert (a.sta, a.elev) == pytest.approx((b.sta, b.elev))
+    assert any(unit in w for w in model.source.warnings)
+
+
+def test_own_section_and_superelevation_are_scaled_with_the_file() -> None:
+    data = _with_super().replace(b'<Metric linearUnit="meter"', b'<Imperial linearUnit="foot"')
+    data = re.sub(rb"<Units>.*?</Units>", b'<Units><Imperial linearUnit="foot"/></Units>', data, flags=re.DOTALL)
+    model = parse_landxml(data)
+    section = model.typical_sections[0]
+    assert section.sta_to == pytest.approx(5000 * 0.3048) and section.elements[0].width == pytest.approx(3.75 * 0.3048)
+    assert section.elements[0].slope_pct == -2 and section.elements[0].count == 2
+    row = model.alignment.superelevation[3]
+    assert (row.sta, row.left_pct, row.right_pct) == (pytest.approx(1020 * 0.3048), -5, 5)
+
+
+def _compound() -> RoadModel:
+    """Thẳng, clothoid, cung R300, clothoid nối thẳng sang cung R200, clothoid, thẳng."""
+    base = build_model(True)
+    sta, elements = 0.0, []
+    for item in (
+        {"type": "line", "length": 100, "start": (500000, 2300000), "bearing_deg": 40},
+        {"type": "spiral", "length": 60, "A": (300 * 60) ** 0.5},
+        {"type": "arc", "length": 90, "radius": 300, "dir": "left"},
+        {"type": "spiral", "length": 30, "A": (30 / (1 / 200 - 1 / 300)) ** 0.5},
+        {"type": "arc", "length": 70, "radius": 200, "dir": "left"},
+        {"type": "spiral", "length": 50, "A": (200 * 50) ** 0.5},
+        {"type": "line", "length": 100, "start": (0, 0), "bearing_deg": 0},
+    ):
+        elements.append({**item, "sta_start": sta})
+        sta += item["length"]
+    model = base.model_dump()
+    model["alignment"] = {"start_station": 0, "horizontal": elements, "vertical": [], "superelevation": []}
+    model["source"]["format"] = "continuous"
+    return RoadModel.model_validate(model)
+
+
+def test_spiral_between_two_arcs_is_read_and_turns_continuously() -> None:
+    drawn = _compound()
+    # Góc quay của clothoid bằng độ cong trung bình nhân chiều dài.
+    turn = 60 / 600 + 90 / 300 + 30 * (1 / 300 + 1 / 200) / 2 + 70 / 200 + 50 / 400
+    assert tangent_at(drawn, 499) == pytest.approx((40 - degrees(turn)) % 360)
+    last = drawn.alignment.horizontal[-1]
+    last.start, last.bearing_deg = point_at(drawn, last.sta_start), tangent_at(drawn, 499)
+    model = parse_landxml(_file(_geom(drawn)), crs="EPSG:5897")
+    assert model.alignment.horizontal[3].A == pytest.approx(drawn.alignment.horizontal[3].A)
+    assert not any("lệch" in w for w in model.source.warnings)
+    for sta in (170, 255, 265, 279, 300, 390, 499):
+        assert point_at(model, sta) == pytest.approx(point_at(drawn, sta), abs=1e-3)
+
+
+def test_east_north_order_is_detected_from_the_curves() -> None:
+    expected = build_model(True)
+    model = parse_landxml(_file(_geom(expected, swap=True)), crs="EPSG:5897")
+    assert point_at(model, 1200) == pytest.approx(point_at(expected, 1200), abs=1e-3)
+    assert any("Đông, Bắc" in w for w in model.source.warnings)
+
+
+def test_geometry_that_contradicts_coordinates_is_rejected_or_reported() -> None:
+    good = _geom(build_model(True))
+    with pytest.raises(LandXMLError, match=r"không khớp chiều dài và bán kính, lệch \d"):
+        parse_landxml(_file(good.replace('="2000.0"', '="2100.0"')))
+    x, y = point_at(build_model(True), 1420)
+    off = good.replace(f"<End>{y!r} {x!r}</End>", f"<End>{y + 0.3!r} {x!r}</End>", 1)
+    assert off != good
+    assert any("lệch tới 0.30 m" in w for w in parse_landxml(_file(off)).source.warnings)
+
+
+def test_kink_between_lines_keeps_file_coordinates() -> None:
+    geom = "".join(
+        f"<Line><Start>{a}</Start><End>{b}</End></Line>"
+        for a, b in (("0 0", "100 0"), ("100 0", "100 80"), ("100 80", "100.00005 80"), ("100.00005 80", "200 80"))
+    )
+    model = parse_landxml(_file(geom), crs="EPSG:5897")
+    assert point_at(model, 279) == pytest.approx((80, 199), abs=1e-3)
+    assert model.alignment.horizontal[2].length == 0
+
+
+@pytest.mark.parametrize(
+    ("curve", "length"),
+    [
+        ('<CircCurve length="80" radius="2000">200 14</CircCurve>', 80),
+        ('<UnsymParaCurve lengthIn="40" lengthOut="40">200 14</UnsymParaCurve>', 80),
+        ('<UnsymParaCurve lengthIn="40" lengthOut="60">200 14</UnsymParaCurve>', None),
+        ("<Other>200 14</Other>", None),
+    ],
+)
+def test_other_vertical_curves(curve: str, length: float | None) -> None:
+    line = "<Line><Start>0 0</Start><End>400 0</End></Line>"
+    data = _file(line, profile=f"<PVI>0 10</PVI>{curve}<PVI>400 10</PVI><Feature/>")
+    if length is None:
+        with pytest.raises(LandXMLError, match="Trắc dọc có"):
+            parse_landxml(data)
+        return
+    model = parse_landxml(data)
+    assert [p.curve_length for p in model.alignment.vertical] == [None, length, None]
+    assert any("cung tròn" in w for w in model.source.warnings) is ("Circ" in curve)
+
+
+def test_unsupported_spiral_names_its_kind() -> None:
+    data = _file(_geom(build_model(True)).replace('spiType="clothoid"', 'spiType="japaneseCubic"', 1))
+    with pytest.raises(LandXMLError, match="japaneseCubic"):
+        parse_landxml(data)
+
+
+def test_spiral_turning_against_its_arc_is_rejected() -> None:
+    geom = _geom(build_model(True))
+    at = geom.index("<Spiral")
+    flipped = geom[:at] + geom[at:].replace('rot="ccw"', 'rot="cw"', 1)
+    assert flipped != geom
+    with pytest.raises(LandXMLError, match="Clothoid không khớp cung tròn liền kề"):
+        parse_landxml(_file(flipped))

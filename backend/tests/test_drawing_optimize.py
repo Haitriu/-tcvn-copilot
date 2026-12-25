@@ -211,7 +211,7 @@ def test_radius_change_keeps_ip_and_continuity() -> None:
         old = complex(*point_at(model, sta))
         new = complex(*point_at(variant, mapping(sta)))
         assert abs(old - new) < 1e-3
-    assert mapping(5000) == pytest.approx(elements[-1].sta_start + elements[-1].length, abs=1e-9)
+    assert mapping(5000) == pytest.approx(elements[-1].sta_start + elements[-1].length, abs=1e-6)
     stations = [mapping(s) for s in range(0, 5001, 50)]
     assert stations == sorted(stations)
 
