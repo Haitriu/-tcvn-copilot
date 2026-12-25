@@ -572,6 +572,14 @@ def _sight_inputs(local: pipeline.LocalStorage, id: str) -> _SightInputs:
     return road, load_sight(), bridge, notes
 
 
+def _datum(local: pipeline.LocalStorage, id: str) -> str | None:
+    """Mốc cao độ của thiết kế. Chỉ mô hình hạ tầng mới ghi; không có thì không so được với DEM."""
+    try:
+        return store.load(local, id, placed=store.has_placement(local, id)).project.vertical_datum
+    except FileNotFoundError:
+        return None
+
+
 def last_sight(local: pipeline.LocalStorage, id: str) -> tuple[SightRecord, bool] | None:
     """Lần đo tầm nhìn gần nhất và việc nó còn khớp tuyến, cầu, trị số hiện tại hay không."""
     record = store.last_sight(local, id)
@@ -582,7 +590,7 @@ def last_sight(local: pipeline.LocalStorage, id: str) -> tuple[SightRecord, bool
 def measure_sight(
     id: str, request: SightRequest, settings: _SETTINGS, user: Annotated[User, Depends(require_role("viewer"))]
 ) -> SightReport:
-    """Đo tầm nhìn dừng xe trên trắc dọc và bình đồ. Có cầu thì xét cả lan can cầu.
+    """Đo tầm nhìn dừng xe trên trắc dọc và bình đồ. Có cầu thì xét cả lan can cầu, có gói hiện trạng thì xét cả nhà.
 
     Lần đo của người có quyền sửa dự án được ghi lại để đưa vào báo cáo; người chỉ xem thì không ghi gì.
     """
@@ -590,8 +598,9 @@ def measure_sight(
     inputs = _sight_inputs(local, id)
     road, limits, bridge, notes = inputs
     try:
-        report = check_sight(road, limits, request, bridge)
-    except ValueError as exc:
+        manifest = settings.drawing_site_manifest
+        report = check_sight(road, limits, request, bridge, LocalSiteProvider(manifest) if manifest else None, _datum(local, id))
+    except (ValueError, ProjError) as exc:
         raise HTTPException(422, str(exc)) from exc
     report = report.model_copy(update={"notes": notes + report.notes, "saved": has_role(user, "contributor")})
     if report.saved:

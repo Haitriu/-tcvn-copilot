@@ -353,7 +353,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
         <div role="tabpanel" id="panel-rules" aria-labelledby="tab-rules" hidden={tab!=="rules"}>
           <ViolationPanel id={id} violations={result.violations} evaluated={!!result.coverage && result.coverage.conclusion !== "no_basis"} selected={selection.id} onSelect={id => setSelection({ id })} />
           <RuleCoverage coverage={result.coverage}/>
-          <SightPanel key={"sight-"+id} id={id} version={result} bridge={bridge} onFocus={at=>setSelection({at})}/>
+          <SightPanel key={"sight-"+id} id={id} version={result} bridge={bridge} obstacles={obstacles} onFocus={at=>setSelection({at})}/>
         </div>
         <div role="tabpanel" id="panel-legal" aria-labelledby="tab-legal" hidden={tab!=="legal"}>
           <LegalPanel key={id} id={id} active={tab==="legal"} version={result}/>

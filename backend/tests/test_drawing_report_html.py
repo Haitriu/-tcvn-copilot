@@ -349,6 +349,21 @@ def test_sight_result_is_printed_until_the_road_or_bridge_changes(client: TestCl
     assert old in _report(client, path).text
 
 
+def test_obstruction_in_the_sight_zone_is_printed(client: TestClient) -> None:
+    path = _project(client, road_class="do_thi", design_speed_kmh=80)
+    (x0, y0), (x1, y1) = ends = [SKETCH["points"][0], SKETCH["points"][-1]]
+    assert client.post(path + "/sketch", json={**SKETCH, "points": ends}).status_code == 200
+    assert client.post(path + "/process").status_code == 200
+    x, y, d = (x0 + x1) / 2, (y0 + y1) / 2, 2e-5
+    ring = [[x - d, y - d], [x + d, y - d], [x + d, y + d], [x - d, y + d]]
+    hiding = client.post(path + "/sight", json={"obstructions": [{"id": EVIL, "footprint": ring}]}).json()["plan"]["hiding"]
+    assert hiding
+    page = _report(client, path)
+    _assert_inert(page)
+    assert "Bình đồ Có thể bị che." in page.text
+    assert page.text.count(f"{EVIL} (bên ") == len(hiding) and "có thể bị che)" in page.text
+
+
 def test_signature_cells_are_blank(client: TestClient) -> None:
     path = _project(client)
     _upload(client, path)
