@@ -2,19 +2,21 @@
 import { useEffect, useRef, useState } from "react";
 import { postJson, request } from "../api";
 import type { BridgeDeclaration } from "./bridge";
+import { curvedLine } from "./CurveTable";
 import type { XY } from "./trace";
 
-type Fields = { spans: number[]; lanes: number; lane_width: number; shoulder_width: number; median_width: number; speed: number;
+type Fields = { spans: number[]; lanes: number; lane_width: number; shoulder_width: number; median_width: number; speed: number; radius: number | null;
   clearance: number | null; deck_depth: number; grade_pct: number; ground_m: number };
 type Reply = { fields: Fields; said: string[]; place: string; unread: string[]; by: "rules" | "ai" };
-export type BriefPlan = { needed_m: number; length_m: number | null; grade_pct: number; crest_m: number; sketch: unknown; bridge: BridgeDeclaration | null };
+export type BriefPlan = { needed_m: number; length_m: number | null; grade_pct: number; crest_m: number; sketch: unknown; notes: string[];
+  curves: { point: number; radius: number; spiral: number }[]; bridge: BridgeDeclaration | null };
 type Preset = { id: string; label: string; value_m: number; source: string; verified_by: string | null };
 type Key = keyof Fields;
 
 const labels: [Key, string][] = [
   ["clearance", "Tĩnh không dưới cầu (m)"], ["spans", "Các nhịp (m)"], ["lanes", "Số làn mỗi chiều"], ["lane_width", "Bề rộng làn (m)"],
   ["shoulder_width", "Lề mỗi bên (m)"], ["median_width", "Dải phân cách (m)"], ["speed", "Tốc độ thiết kế (km/h)"],
-  ["deck_depth", "Chiều cao dầm (m)"], ["grade_pct", "Dốc dọc lớn nhất (%)"], ["ground_m", "Cao độ mặt đất (m)"],
+  ["deck_depth", "Chiều cao dầm (m)"], ["grade_pct", "Dốc dọc lớn nhất (%)"], ["ground_m", "Cao độ mặt đất (m)"], ["radius", "Bán kính cong (m)"],
 ];
 const vn = (v: number, digits = 2) => v.toLocaleString("vi-VN", { maximumFractionDigits: digits, useGrouping: false });
 const num = (v: string) => v.trim() ? Number(v.trim().replace(",", ".")) : NaN;
@@ -57,7 +59,8 @@ export function useBrief(crs: string, points: XY[]) {
     const spans = values.spans.split(/[+;\s]+/).filter(Boolean).map(num);
     const fields = Object.fromEntries(labels.map(([k]) => [k, k === "spans" ? spans : num(values[k])])) as unknown as Fields;
     if (!values.clearance.trim()) { setError(""); return; }
-    const bad = labels.find(([k]) => k === "spans" ? !spans.length || spans.some(Number.isNaN) : Number.isNaN(fields[k]));
+    if (!values.radius.trim()) fields.radius = null; // để máy chủ chọn theo chỗ ngoặt
+    const bad = labels.find(([k]) => k === "radius" ? Number.isNaN(fields.radius) : k === "spans" ? !spans.length || spans.some(Number.isNaN) : Number.isNaN(fields[k]));
     if (bad) { setError(`${bad[1]}: hãy nhập số.`); return; }
     const abort = new AbortController(), timer = setTimeout(() => {
       request<BriefPlan>("/drawing/brief/plan", { method: "POST", headers: { "Content-Type": "application/json" }, signal: abort.signal,
@@ -67,7 +70,12 @@ export function useBrief(crs: string, points: XY[]) {
     return () => { clearTimeout(timer); abort.abort(); };
   }, [key]);
 
-  return { text, setText, reply, values, edited, plan, error, reading, confirmed, setConfirmed, read, set, close, open: !!values };
+  // Tim tuyến đã bo cong để vẽ trên bản đồ.
+  const line = plan?.curves.length ? curvedLine(points, points.slice(1, -1).map((_, i) => {
+    const c = plan.curves.find(x => x.point === i + 1);
+    return { radius: c ? String(c.radius) : "", spiral: c ? String(c.spiral) : "", tilt: "", runoff: "" };
+  })) : undefined;
+  return { line, text, setText, reply, values, edited, plan, error, reading, confirmed, setConfirmed, read, set, close, open: !!values };
 }
 export type BriefState = ReturnType<typeof useBrief>;
 
@@ -92,9 +100,9 @@ export function BriefForm({ brief, busy, provinces, province, onProvince }: { br
       {reply.by === "ai" && <p className="msg info">AI đã đọc một phần câu này. Hãy kiểm lại từng số.</p>}
       <p>Xem lại từng số. Số ghi <strong>Giả định</strong> do hệ thống tạm chọn, không phải thiết kế.</p>
       <div className="brief-fields">{labels.map(([key, label]) => {
-        const from = edited.has(key) ? "Bạn sửa" : reply.said.includes(key) ? "Trong câu" : key === "clearance" ? "Cần chọn" : "Giả định";
+        const from = edited.has(key) ? "Bạn sửa" : reply.said.includes(key) ? "Trong câu" : key === "clearance" ? "Cần chọn" : key === "radius" ? "Tự chọn" : "Giả định";
         return <label key={key}>{label} <small data-from={from}>{from}</small>
-          <input inputMode={key === "spans" ? "text" : "decimal"} value={values[key]} disabled={busy} onChange={e => brief.set(key, e.target.value)}/></label>;
+          <input inputMode={key === "spans" ? "text" : "decimal"} value={values[key]} placeholder={key === "radius" ? "Theo chỗ ngoặt" : undefined} disabled={busy} onChange={e => brief.set(key, e.target.value)}/></label>;
       })}
         <label>Khu vực<select value={province} disabled={busy} onChange={e => onProvince(e.target.value)}>{provinces.map(p => <option key={p}>{p}</option>)}</select></label>
       </div>
@@ -108,17 +116,22 @@ export function BriefForm({ brief, busy, provinces, province, onProvince }: { br
 }
 
 /** Cột cạnh bản đồ: khoảng cách hai điểm, xác nhận và nút dựng. */
-export function BriefBuild({ brief, busy, points, onClear, onBuild }: { brief: BriefState; busy: boolean; points: XY[]; onClear: () => void; onBuild: (plan: BriefPlan) => void }) {
+export function BriefBuild({ brief, busy, points, onClear, onUndo, onBuild }: { brief: BriefState; busy: boolean; points: XY[]; onClear: () => void; onUndo: () => void; onBuild: (plan: BriefPlan) => void }) {
   const { plan, reply } = brief, ready = !!plan?.sketch && !!plan.bridge;
   return <fieldset disabled={busy} className="site-form"><h2>Chọn vị trí</h2>
     {reply?.place && <p>Bạn muốn đặt cầu <strong>{reply.place}</strong>. Hệ thống chưa tự tìm được địa điểm theo tên, nên hãy kéo bản đồ tới đó.</p>}
-    <p>Chạm điểm đầu, rồi chạm điểm cuối của đoạn đường có cầu. Đỉnh cầu nằm giữa hai điểm. Bản nháp này là đường thẳng.</p>
+    <p>Chạm điểm đầu, từng chỗ đường ngoặt (nếu có), rồi điểm cuối. Cầu nằm giữa tuyến. Hệ thống tự bo cong ở chỗ ngoặt.</p>
     <div data-testid="brief-length">
       {!plan ? <p className="muted">{brief.values?.clearance.trim() ? "Đang chờ số liệu hợp lệ." : "Chọn tĩnh không trước để biết đoạn đường cần dài bao nhiêu."}</p> :
-        <p className={plan.length_m !== null && !ready ? "msg warning" : ""}>Hai điểm cần cách nhau ít nhất <strong>{vn(Math.ceil(plan.needed_m), 0)} m</strong>
-          {plan.length_m !== null && <>, đang cách nhau <strong>{vn(plan.length_m, 0)} m</strong></>}.{plan.length_m !== null && !ready && " Hãy chọn lại xa hơn, giảm số nhịp hoặc tăng dốc."}</p>}
-      {ready && <p>Dốc lên cầu {vn(plan.grade_pct)} %, mặt cầu cao nhất ở cao độ {vn(plan.crest_m)} m.</p>}</div>
-    {points.length > 0 && <button type="button" className="s" onClick={onClear}>Chọn lại hai điểm</button>}
+        <p className={plan.length_m !== null && !ready ? "msg warning" : ""}>Tuyến cần dài ít nhất <strong>{vn(Math.ceil(plan.needed_m), 0)} m</strong>
+          {plan.length_m !== null && <>, đang dài <strong>{vn(plan.length_m, 0)} m</strong></>}.{plan.length_m !== null && !ready && " Hãy chọn tuyến dài hơn, giảm số nhịp hoặc tăng dốc."}</p>}
+      {ready && <p>Dốc lên cầu {vn(plan.grade_pct)} %, mặt cầu cao nhất ở cao độ {vn(plan.crest_m)} m.</p>}
+      {!!plan?.curves.length && <p>Bán kính cong: {plan.curves.map(c => `${vn(c.radius)} m${c.spiral ? ` (chuyển tiếp ${vn(c.spiral)} m)` : ""}`).join(", ")}.</p>}
+      {plan?.notes.map(n => <p key={n} className="msg warning">{n}</p>)}
+      {/* Lỗi vị trí hiện ngay cạnh bản đồ, vì ô nhập câu ở xa phía trên. */}
+      {points.length > 1 && brief.error && <p className="msg bad">{brief.error}</p>}</div>
+    {points.length > 0 && <div className="brief-examples"><button type="button" className="s" onClick={onUndo}>Bỏ điểm cuối</button>
+      <button type="button" className="s" onClick={onClear}>Chọn lại từ đầu</button></div>}
     <label><input type="checkbox" checked={brief.confirmed} disabled={!ready} onChange={e => brief.setConfirmed(e.target.checked)}/> Tôi đã xem lại số liệu và vị trí.</label>
     <button type="button" className="p" data-testid="brief-build" disabled={!ready || !brief.confirmed} onClick={() => onBuild(plan!)}>Dựng 3D và kiểm tra</button>
   </fieldset>;

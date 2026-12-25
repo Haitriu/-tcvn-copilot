@@ -37,6 +37,7 @@ def _said(brief: Brief) -> dict:
          {"spans": [30, 40, 40, 30], "shoulder_width": 2, "median_width": 1, "grade_pct": 5}),
         ("cầu dài 170 m, dầm cao 1,8 m, cao độ nền 5 m, làn rộng 3,5 m",
          {"spans": [34] * 5, "deck_depth": 1.8, "ground_m": 5, "lane_width": 3.5}),
+        ("cầu vượt 3 nhịp 30 m, bán kính cong 250 m", {"spans": [30] * 3, "radius": 250}),
         ("Tôi muốn xây một cầu vượt năm nhịp, mỗi nhịp dài 35 mét và tĩnh không 475 cm", {"spans": [35] * 5, "clearance": 4.75}),
     ],
 )
@@ -119,6 +120,55 @@ def test_draft_keeps_clearance_and_vertical_rules(fields: dict) -> None:
         assert elev_at(road, end) - f.deck_depth >= f.ground_m + 1 - 1e-6
     assert plan.grade_pct <= f.grade_pct
     assert infra.structures and build
+
+
+def _bent(*moves: tuple[float, float], **fields: object) -> BriefRequest:
+    """Tuyến qua các điểm cách nhau (Đông, Bắc) mét."""
+    x, y = from_wgs84(CRS, START)
+    points = [START]
+    for dx, dy in moves:
+        x, y = x + dx, y + dy
+        points.append(to_wgs84(CRS, (x, y)))
+    return _request(**fields).model_copy(update={"points": points})
+
+
+@pytest.mark.parametrize("speed", SPEEDS)
+@pytest.mark.parametrize("moves", [((700, 0), (650, 250)), ((600, 0), (500, 200), (700, -100)), ((900, 0), (900, 40))], ids=["ngoặt", "chữ S", "hơi lệch"])
+def test_bends_get_curves_that_pass_the_rules(speed: int, moves: tuple) -> None:
+    request = _bent(*moves, speed=speed, lane_width=3.75, grade_pct=4)
+    plan = make_plan(request)
+    assert plan.sketch and plan.bridge and len(plan.curves) == len(moves) - 1
+    road = build_sketch(plan.sketch, Project(name="t", crs=CRS, design_speed_kmh=speed, road_class="do_thi", terrain="dong_bang"))
+    rules = load_rules(PACKS["do_thi"], allow_unverified=True)
+    assert [v.rule_id for v in run_checks(road, rules, allow_unverified=True) if v.rule_id[0] in "VHX"] == []
+    assert not any("gãy góc" in w for w in road.source.warnings)
+    last = road.alignment.horizontal[-1]
+    assert plan.length_m == pytest.approx(last.sta_start + last.length, abs=0.1)
+    needs_tilt = min(c.radius for c in plan.curves) < {r.check: r for r in rules}["superelevation"].thresholds[str(speed)]["for_radius"]
+    assert bool(plan.notes) == needs_tilt
+    declare(road, plan.bridge, note="t")
+
+
+def test_radius_is_as_large_as_the_bend_allows() -> None:
+    wide = make_plan(_bent((700, 0), (650, 250))).curves[0]
+    assert wide.radius == 600 and wide.spiral == 0, "đủ chỗ thì dùng mức không cần siêu cao"
+    tight = make_plan(_bent((300, 0), (0, 400))).curves[0]  # góc vuông: tiếp tuyến dài bằng bán kính, chừa 5 m
+    assert tight.radius == 295
+    said = make_plan(_bent((300, 0), (0, 400), radius=120))
+    assert said.curves[0].radius == 120 and "siêu cao" in said.notes[0]
+
+
+@pytest.mark.parametrize(
+    ("moves", "fields", "message"),
+    [
+        (((300, 0), (0, 40)), {}, "Chỗ ngoặt thứ 1 không đủ chỗ cho bán kính tối thiểu 60 m"),
+        (((300, 0), (0, 400)), {"radius": 500}, "bán kính 500 m đã nói, chỉ vừa khoảng 295 m"),
+        (((300, 0), (-290, 20)), {}, "quay đầu"),
+    ],
+)
+def test_impossible_bends_are_explained(moves: tuple, fields: dict, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        make_plan(_bent(*moves, **fields))
 
 
 def test_short_route_only_reports_the_length() -> None:

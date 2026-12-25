@@ -101,7 +101,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
   },[brief.reply]);
   const route=mode==="image"&&trace.length>=2&&anchors.length===2?locate(trace,anchors[0],anchors[1]):anchors;
   function pick(point:XY){
-    if(drafting){if(!busy)setEnds(a=>a.length>=2?[point]:[...a,point]);return;}
+    if(drafting){if(!busy)setEnds(a=>a.length>=10?a:[...a,point]);return;}
     if(busy||tool==="pan")return;
     setConfirmed(false);
     if(tool==="boundary")setArea(a=>[...a,point]);
@@ -323,10 +323,10 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
           {tool!=="pan"&&<><button className="s" onClick={()=>{setConfirmed(false);if(tool==="route")setCurves(c=>c.slice(0,Math.max(0,anchors.length-3)));(tool==="route"?setAnchors:setArea)(a=>a.slice(0,-1));}}>Hoàn tác</button>
           <button className="s" onClick={()=>{setConfirmed(false);if(tool==="route")setCurves([]);(tool==="route"?setAnchors:setArea)([]);}}>Xóa {tool==="boundary"?"vùng":mode==="map"?"tuyến":"mốc"}</button></>}
         </div>}
-        <SiteMap province={province} area={area} points={drafting?ends:route} line={drafting?undefined:mode==="pdf"?pdf?.line??[]:mode==="file"&&dxf?dxf.chosen?.line??[]:mode==="map"&&curves.some(c=>c.radius.trim())?curvedLine(route,curves):undefined} onPoint={pick}/>
+        <SiteMap province={province} area={area} points={drafting?ends:route} line={drafting?brief.line:mode==="pdf"?pdf?.line??[]:mode==="file"&&dxf?dxf.chosen?.line??[]:mode==="map"&&curves.some(c=>c.radius.trim())?curvedLine(route,curves):undefined} onPoint={pick}/>
         <p className="muted">{drafting?"Kéo để di chuyển, chụm hai ngón hoặc cuộn để phóng to.":id?"Kéo để di chuyển, cuộn để phóng to. Vùng cam tự khép từ 3 điểm. Tim tuyến màu xanh.":"Chọn khu vực để xem bản đồ. Kiểm tra lại mã EPSG của hồ sơ trước khi tạo dự án."}</p>
       </div>
-      {drafting&&<BriefBuild brief={brief} busy={!!busy} points={ends} onClear={()=>setEnds([])} onBuild={plan=>void buildBrief(plan)}/>}
+      {drafting&&<BriefBuild brief={brief} busy={!!busy} points={ends} onClear={()=>setEnds([])} onUndo={()=>setEnds(a=>a.slice(0,-1))} onBuild={plan=>void buildBrief(plan)}/>}
       {id&&<fieldset disabled={!!busy} className="site-form"><h2>2. Phương án tuyến</h2>
         <div className="row tools">{(["file","pdf","map","image"] as const).map((k,i)=><button key={k} className={mode===k?"p":"s"} onClick={()=>switchMode(k)}>{["Tệp CAD","Bình đồ PDF","Tự vẽ","Dò ảnh"][i]}</button>)}</div>
         {mode==="file"?<>
