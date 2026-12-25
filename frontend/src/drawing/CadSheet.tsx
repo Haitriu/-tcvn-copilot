@@ -6,7 +6,7 @@ import { metres, profileAt } from "./ProfileChart";
 import { CrossSectionDrawing, downloadSection, useCrossSection } from "./CrossSection";
 import { LongSectionDrawing, downloadLongSection, useLongSection } from "./LongSection";
 
-type Element = { name: string; side: string; width: number; count?: number | null };
+type Element = { name: string; side: string; width: number; width_end?: number | null; count?: number | null };
 type Section = { sta_from: number; sta_to: number; elements: Element[] };
 export type Line = { sta_start: number; length: number; type?: string; start?: number[]; bearing_deg?: number; radius?: number; dir?: string; A?: number };
 type Props = {
@@ -76,11 +76,17 @@ export function tiltAt(drawing: Drawing, sta: number) {
   return { left: a.left_pct+(b.left_pct-a.left_pct)*t, right: a.right_pct+(b.right_pct-a.right_pct)*t };
 }
 
-export function widthsAt(drawing: Drawing, sta: number) {
+const bandNames: Record<string,string> = {lan_xe:"Làn xe",lan_dung_khan_cap:"Làn dừng",dai_phan_cach:"Phân cách",
+  vuot_noi_lan:"Vuốt nối",vuot_noi_le:"Vuốt nối",vuot_noi_phan_cach:"Vuốt nối"};
+
+export function widthsAt(drawing: Drawing, sta: number, from?: Section) {
   const list = drawing.model.typical_sections as Section[];
-  const sec = list.find(s => s.sta_from <= sta && sta <= s.sta_to);
+  const sec = from ?? list.find(s => s.sta_from <= sta && sta <= s.sta_to);
   if (!sec?.elements.length) return;
-  const parts = sec.elements.filter(e => ["lan_xe","lan_dung_khan_cap","dai_phan_cach"].includes(e.name));
+  const t = sec.sta_to > sec.sta_from ? (sta-sec.sta_from)/(sec.sta_to-sec.sta_from) : 0;
+  // Trong đoạn vuốt nối bề rộng đổi đều; dải đang bằng 0 thì chưa có gì để vẽ.
+  const parts = sec.elements.filter(e => e.name in bandNames).map(e => ({ ...e, width: e.width+((e.width_end ?? e.width)-e.width)*t }))
+    .filter(e => e.width > 0 || !e.name.startsWith("vuot_noi"));
   if (!parts.length || parts.some(e => e.width <= 0 || e.count === 0)) return;
   const half = (side: string) => parts.reduce((w,e) => w + (e.side === "center" ? .5 :
     e.side === "both" || e.side === side ? 1 : 0) * e.width * (e.count ?? 1), 0);
@@ -178,16 +184,22 @@ export function CadSheet({ id, drawing, bridge, station, cuts, violations, selec
       <g transform={`translate(812 107) rotate(${90-theta*180/Math.PI})`}><path className="bold" d="M0 24V-20L-6 -8H6L0 -20"/><text x="-5" y="-28">B</text></g>
       {typical.map((sec,i)=>{
         const a=Math.max(start,sec.sta_from), b=Math.min(end,sec.sta_to), w=widthsAt(drawing,(a+b)/2);
-        return w && a<b && <g key={i}>
-          <polyline className="bold" points={trace(a,b,-w.left)}/>
-          <polyline className="bold" points={trace(a,b,w.right)}/>
+        if (!w || a>=b) return null;
+        const taper = sec.elements.some(e=>e.width_end!=null);
+        const edge = (side:"left"|"right", sign:number) => taper
+          ? [a,...steps.filter(s=>s>a && s<b),b].map(s=>pt(s,sign*(widthsAt(drawing,s,sec)?.[side]??w[side])).join(",")).join(" ")
+          : trace(a,b,sign*w[side]);
+        return <g key={i}>
+          <polyline className="bold" points={edge("left",-1)}/>
+          <polyline className="bold" points={edge("right",1)}/>
         </g>;
       })}
       {showBridge && spans.map((s,i)=>{
         const w=widthsAt(drawing,(s.from+s.to)/2);
         if (!w || s.from<start || s.to>end) return null;
         const marks = [s.from,...steps.filter(v=>v>s.from&&v<s.to),s.to];
-        const border = [...marks.map(v=>pt(v,-w.left)),...marks.reverse().map(v=>pt(v,w.right))];
+        const at = (v:number) => widthsAt(drawing,v) ?? w;
+        const border = [...marks.map(v=>pt(v,-at(v).left)),...marks.reverse().map(v=>pt(v,at(v).right))];
         const pier=bridge?.declaration?.pier;
         return <g key={i} onClick={()=>{onPick(bridge!.id);onSpan(i);}}>
           <polygon points={border.map(p=>p.join(",")).join(" ")} className={s===span?"span active":"span"}/>
@@ -273,7 +285,6 @@ export function CadSheet({ id, drawing, bridge, station, cuts, violations, selec
     const k=700/total, c=100+k*width.left;
     const depth=span?.deck_depth;
     const height=depth ? k*depth : 0;
-    const names:Record<string,string> = {lan_xe:"Làn xe",lan_dung_khan_cap:"Làn dừng",dai_phan_cach:"Phân cách"};
     const pieces = (side: string) => width.parts.filter(e=>e.side===side || (side!=="center" && e.side==="both"))
       .flatMap(e=>Array.from({length:e.count??1},()=>e));
     const bands = [...pieces("left").reverse(),...pieces("center"),...pieces("right")];
@@ -291,7 +302,7 @@ export function CadSheet({ id, drawing, bridge, station, cuts, violations, selec
         return <g key={i}>
           <Dimension a={a} b={b} y={221} value={band.width}/>
           <path className="witness" d={`M${a} 218V274`}/>
-          {b-a>90 && <text x={(a+b)/2} y="251" textAnchor="middle">{names[band.name]}</text>}
+          {b-a>90 && <text x={(a+b)/2} y="251" textAnchor="middle">{bandNames[band.name]}</text>}
         </g>;
       })}
       {depth && height<=110 && <g>

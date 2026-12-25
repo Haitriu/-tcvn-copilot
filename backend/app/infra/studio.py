@@ -11,6 +11,7 @@ from typing import Literal
 import numpy as np
 from pydantic import BaseModel
 
+from app.drawing.corridor import _GROUPS
 from app.drawing.geo import grid_convergence
 from app.drawing.geometry import elev_at, point_at, tangent_at
 from app.drawing.models import RoadModel
@@ -105,6 +106,18 @@ def _layers(road: RoadModel, stations: list[float], offset: np.ndarray) -> list[
     """Dải mặt đường và vạch kẻ. Vạch chỉ để dễ nhìn, không phải thiết kế báo hiệu."""
     quads: dict[str, _Quads] = {}
 
+    def bands(strips: list) -> list[tuple[str, tuple[float, float], tuple[float, float]]]:
+        """Mỗi phía đủ ba dải theo thứ tự từ tim ra; dải không có thì rộng 0, để chỗ đổi mặt cắt không bị hở."""
+        found = []
+        for side in ("left", "right"):
+            mine = [s for s in strips if s.side == side]
+            at = mine[0].start if mine else (0.0, 0.0)
+            for name in ("dai_phan_cach", "mat_duong", "le"):
+                same = [s for s in mine if _GROUPS[s.name] == name]
+                found.append((name, same[0].start, same[-1].end) if same else (name, at, at))
+                at = found[-1][2]
+        return found
+
     def cut(sta: float) -> tuple[list, list[tuple[float, float, bool]], object]:
         strips = _surface(road, sta)
         x, y = point_at(road, sta)
@@ -122,15 +135,15 @@ def _layers(road: RoadModel, stations: list[float], offset: np.ndarray) -> list[
                 marks.append((left, 0.15, False))
             joined = i + 1 < len(lanes) and lanes[i + 1][0] - high <= 1e-6
             marks.append((right, 0.0 if joined else -0.15, joined))
-        return strips, marks, at
+        return bands(strips) if strips else [], marks, at
 
     before = None
     for i, sta in enumerate(stations):
         now = cut(sta)
         if before and len(before[0]) == len(now[0]):
-            for p, q in zip(before[0], now[0], strict=True):
-                name = {"lan_xe": "mat_duong", "dai_phan_cach": "dai_phan_cach"}.get(p.name, "le")
-                quads.setdefault(name, _Quads()).add(before[2](p.start), before[2](p.end), now[2](q.end), now[2](q.start))
+            for (name, a, b), (_, c, d) in zip(before[0], now[0], strict=True):
+                if a != b or c != d:
+                    quads.setdefault(name, _Quads()).add(before[2](a), before[2](b), now[2](d), now[2](c))
             if len(before[1]) == len(now[1]):
                 for (p, inset, dashed), (q, _, _) in zip(before[1], now[1], strict=True):
                     if dashed and i % 3 == 0:

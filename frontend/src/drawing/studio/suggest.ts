@@ -42,9 +42,11 @@ export function detail(form: BridgeDeclaration, width: number): BridgeDeclaratio
 
 /** Bề rộng mặt cầu hẹp nhất dọc tuyến, cộng như máy chủ. */
 export function deckWidth(drawing: Drawing): number {
-  type Section = { elements: { name: string; side: string; width: number; count?: number | null }[] };
+  type Section = { elements: { name: string; side: string; width: number; width_end?: number | null; count?: number | null }[] };
   const used = ["lan_xe", "lan_dung_khan_cap", "dai_phan_cach"];
-  return Math.min(...(drawing.model.typical_sections as Section[]).map(s => s.elements.filter(e => used.includes(e.name))
+  return Math.min(...(drawing.model.typical_sections as Section[])
+    .filter(s => s.elements.every(e => e.width_end == null)) // vuốt nối không hẹp hơn hai mặt cắt ở hai đầu
+    .map(s => s.elements.filter(e => used.includes(e.name))
     .reduce((t, e) => t + e.width * (e.count || 1) * (e.side === "both" ? 2 : 1), 0)));
 }
 

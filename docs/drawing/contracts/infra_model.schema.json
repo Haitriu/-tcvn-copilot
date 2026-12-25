@@ -1050,6 +1050,18 @@
         "width": {
           "title": "Width",
           "type": "number"
+        },
+        "width_end": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Width End"
         }
       },
       "required": [

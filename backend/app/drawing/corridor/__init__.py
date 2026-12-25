@@ -18,7 +18,11 @@ _COLORS = {
     "dai_phan_cach": (104, 156, 82, 255),
     "taluy": (174, 122, 81, 255),
 }
-_GROUPS = {"lan_xe": "mat_duong", "lan_dung_khan_cap": "le", "dai_phan_cach": "dai_phan_cach"}
+_GROUPS = {
+    "lan_xe": "mat_duong", "lan_dung_khan_cap": "le", "dai_phan_cach": "dai_phan_cach",
+    # Phần đang mở ra hoặc thu lại trong đoạn vuốt nối, chưa phải làn, lề hay dải phân cách đủ rộng.
+    "vuot_noi_lan": "mat_duong", "vuot_noi_le": "le", "vuot_noi_phan_cach": "dai_phan_cach",
+}
 _NO_DEM = "Thiếu DEM tại mái taluy, dùng mái đắp cố định rộng 3 m."
 _NO_HIT = "Có mái taluy chưa gặp mặt đất trong phạm vi 50 m."
 DEM_WARNING = "DEM mẫu là DSM ~30 m (EGM2008), có thể khác hệ cao độ thiết kế, chỉ dùng cảnh báo sơ bộ."
@@ -58,8 +62,26 @@ class _Strip:
         n = len(self.vertices)
         self.vertices.extend((inner, outer))
         if index == self.previous + 1:
-            self.faces.extend(((n - 2, n, n - 1), (n - 1, n, n + 1)))
+            # Dải hẹp về 0 ở một đầu thì chỉ còn một tam giác.
+            if self.vertices[n - 2] != self.vertices[n - 1]:
+                self.faces.append((n - 2, n, n - 1))
+            if inner != outer:
+                self.faces.append((n - 1, n, n + 1))
         self.previous = index
+
+
+def _bands(section: TypicalSection, side: str) -> list[tuple[str, float, float | None]]:
+    """Các dải của một phía từ tim ra: nhóm, bề rộng, độ dốc riêng. Dải liền nhau cùng nhóm, cùng dốc được gộp."""
+    bands: list[tuple[str, float, float | None]] = []
+    for e in sorted(section.elements, key=lambda e: e.side != "center"):
+        if e.side not in ("center", "both", side) or e.name not in _GROUPS:
+            continue
+        group, width = _GROUPS[e.name], e.width * (e.count or 1) / (2 if e.side == "center" else 1)
+        if bands and (bands[-1][0], bands[-1][2]) == (group, e.slope_pct):
+            bands[-1] = (group, bands[-1][1] + width, e.slope_pct)
+        else:
+            bands.append((group, width, e.slope_pct))
+    return bands
 
 
 def _taluy(
@@ -144,7 +166,8 @@ def corridor_meshes(
     origin = corridor_origin(model)
     offset = np.array((*point_at(model, start), origin[2]))
     warnings = {DEM_WARNING} if dem else set()
-    strips: dict[tuple[str, str], _Strip] = {}
+    strips: dict[tuple[str, str, int], _Strip] = {}
+    used = {_GROUPS[e.name] for section in model.typical_sections for e in section.elements if e.name in _GROUPS}
     cut_fill: list[CutFill] = []
 
     for index, sta in enumerate(sorted(stations)):
@@ -172,30 +195,34 @@ def corridor_meshes(
         if section is None:
             warnings.add("Thiếu mặt cắt tại một số lý trình, bỏ qua phần lưới tương ứng.")
             continue
-        elements = sorted(section.elements, key=lambda e: e.side != "center")
+        section = section.at(sta)
         for side, sign in (("left", -1), ("right", 1)):
             normal = sign * cos(bearing), -sign * sin(bearing)
             super_pct = _crossfall(model, sta, side)
             inner = (x, y, z)
-            for element in elements:
-                if element.side not in ("center", "both", side) or element.name not in _GROUPS:
-                    continue
-                width = element.width * (element.count or 1)
-                if element.side == "center":
-                    width /= 2
-                slope = super_pct if super_pct is not None else element.slope_pct or 0
+            bands = _bands(section, side)
+            here = {group for group, _, _ in bands}
+            # Mặt cắt này không có dải mà nơi khác có: đặt dải rộng 0 để mặt đường không hở ở chỗ đổi mặt cắt.
+            if "dai_phan_cach" in used - here:
+                bands.insert(0, ("dai_phan_cach", 0.0, None))
+            if "le" in used - here:
+                bands.append(("le", 0.0, None))
+            seen: dict[str, int] = {}
+            for group, width, own_slope in bands:
+                slope = super_pct if super_pct is not None else own_slope or 0
                 outer = (
                     inner[0] + width * normal[0],
                     inner[1] + width * normal[1],
                     inner[2] + width * slope / 100,
                 )
-                strip = strips.setdefault((side, _GROUPS[element.name]), _Strip())
+                seen[group] = seen.get(group, -1) + 1
+                strip = strips.setdefault((side, group, seen[group]), _Strip())
                 strip.append(index, inner, outer)
                 inner = outer
             if no_taluy and no_taluy[0] < sta < no_taluy[1]:
                 continue
             toe, lonlat = _taluy(inner, normal, section, crs, dem, warnings)
-            strips.setdefault((side, "taluy"), _Strip()).append(index, inner, toe)
+            strips.setdefault((side, "taluy", 0), _Strip()).append(index, inner, toe)
             if side == "left":
                 row["left_toe"] = lonlat
             else:
@@ -204,7 +231,7 @@ def corridor_meshes(
     meshes: dict[str, trimesh.Trimesh] = {}
     for name in _COLORS:
         parts = []
-        for (side, group), strip in strips.items():
+        for (side, group, _), strip in strips.items():
             if group != name or not strip.faces:
                 continue
             faces = np.asarray(strip.faces)

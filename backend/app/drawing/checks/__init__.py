@@ -160,7 +160,7 @@ def _curve_length(model: RoadModel, limit: float) -> Iterator[_Finding]:
 def _section(model: RoadModel, limit: float, name: str, count: bool = False) -> Iterator[_Finding]:
     for section in model.typical_sections:
         for e in section.elements:
-            value = e.count if count else e.width
+            value = e.count if count else e.narrowest()
             if e.name == name and value is not None and value < limit:
                 yield _Finding(section.sta_from, section.sta_to, value, limit)
 

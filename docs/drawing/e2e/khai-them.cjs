@@ -54,6 +54,7 @@ const bare = full.replace(/<Profile[\s\S]*?<\/Profile>/, '').replace(/<Feature c
     await panel.getByText('nằm ngoài tuyến dài').waitFor();
     await fill('Từ lý trình (m), chỗ đổi 1', '600');
     await fill('Số làn mỗi chiều, chỗ đổi 1', '3');
+    await fill('Dài vuốt nối (m), chỗ đổi 1', '60');
     await fill('Cao độ đầu (m)', '5');
     await panel.getByText('Nhập cao độ đầu và cuối tuyến.').waitFor();
     await fill('Cao độ cuối (m)', '9');
@@ -73,7 +74,8 @@ const bare = full.replace(/<Profile[\s\S]*?<\/Profile>/, '').replace(/<Feature c
     await page.getByText(/Mặt cắt do người dùng khai/).first().waitFor({ state: 'attached' });
     await panel.locator('summary').click();
     assert.equal(await panel.getByLabel('Bề rộng làn (m)', { exact: true }).inputValue(), '3.75');
-    assert.deepEqual([await panel.getByLabel('Từ lý trình (m), chỗ đổi 1').inputValue(), await panel.getByLabel('Số làn mỗi chiều, chỗ đổi 1').inputValue()], ['600', '3']);
+    assert.deepEqual([await panel.getByLabel('Từ lý trình (m), chỗ đổi 1').inputValue(), await panel.getByLabel('Số làn mỗi chiều, chỗ đổi 1').inputValue(),
+      await panel.getByLabel('Dài vuốt nối (m), chỗ đổi 1').inputValue()], ['600', '3', '60']);
     assert.equal(await panel.getByLabel('Lề mỗi bên (m), trống nếu không rõ').inputValue(), ''); // không khai thì để trống
     assert.equal(await page.getByText('Thiếu trắc dọc hoặc mặt cắt ngang để dựng thân đường 3D.').count(), 0);
     await page.waitForTimeout(2500);

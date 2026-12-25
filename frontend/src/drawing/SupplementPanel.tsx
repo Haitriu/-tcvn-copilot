@@ -9,7 +9,7 @@ type Strip = { start: number; end: number; slope_pct: number };
 type Drawn = { sta: number; count: number; varies: boolean; outward: boolean; surfaces: { name: string; left: Strip[]; right: Strip[] }[] };
 type State = {
   revision: string; missing: ("section" | "profile")[]; length_m: number;
-  current: { section: Section | null; section_changes: (Omit<Section, "crown_pct"> & { sta: number })[]; profile: Profile | null } | null; drawn: Drawn | null;
+  current: { section: Section | null; section_changes: (Omit<Section, "crown_pct"> & { sta: number; taper?: number })[]; profile: Profile | null } | null; drawn: Drawn | null;
 };
 
 const sectionFields = [
@@ -63,7 +63,7 @@ export function SupplementPanel({ id, version, busy, onSaved }: {
       setSection(s ? { lanes: String(s.lanes), lane_width: String(s.lane_width), shoulder_width: text(s.shoulder_width),
         median_width: text(s.median_width), crown_pct: text(s.crown_pct) } : emptySection);
       setChanges((next.current?.section_changes ?? []).map(c => ({ sta: String(c.sta), lanes: String(c.lanes), lane_width: String(c.lane_width),
-        shoulder_width: text(c.shoulder_width), median_width: text(c.median_width) })));
+        shoulder_width: text(c.shoulder_width), median_width: text(c.median_width), taper: text(c.taper) })));
       setEnds(p ? { z_start: String(p.z_start), z_end: String(p.z_end) } : { z_start: "", z_end: "" });
       setRows(p ? p.points.map(r => ({ sta: String(r.sta), elev: String(r.elev), curve_length: text(r.curve_length) })) : []);
     }).catch(() => { if (!controller.signal.aborted) setState(undefined); });

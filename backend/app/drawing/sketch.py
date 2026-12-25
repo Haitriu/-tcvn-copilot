@@ -3,7 +3,7 @@
 import itertools
 from cmath import phase
 from io import StringIO
-from math import degrees, dist, pi
+from math import cos, degrees, dist, pi, radians, sin
 from typing import Literal
 
 import ezdxf
@@ -12,7 +12,7 @@ from pyproj import CRS
 from shapely.geometry import LineString
 
 from app.drawing.geo import from_wgs84, in_vietnam
-from app.drawing.geometry import point_at, sample_stations
+from app.drawing.geometry import point_at, sample_stations, tangent_at
 from app.drawing.geometry.tangents import (
     CurveSpec,
     Joint,
@@ -28,6 +28,7 @@ from app.drawing.models import (
     RoadModel,
     Source,
     Superelevation,
+    TypicalSection,
     VerticalPoint,
     Violation,
 )
@@ -265,6 +266,25 @@ def build_sketch(sketch: Sketch, project: Project) -> RoadModel:
     })
 
 
+def _lane_edges(model: RoadModel, section: TypicalSection, stations: list[float]) -> list[list[tuple[float, float]]]:
+    """Mép từng làn trong đoạn vuốt nối, tính tại từng lý trình vì khoảng cách tới tim thay đổi."""
+    edges: list[list[tuple[float, float]]] = []
+    for sign in (-1, 1):
+        rows = []
+        for sta in stations:
+            now = section.at(sta).elements
+            at = sum(e.width for e in now if e.side == "center") / 2
+            offsets = [at]
+            for e in now:
+                if e.name in ("lan_xe", "vuot_noi_lan"):
+                    offsets += [at := at + e.width for _ in range(e.count or 1)]
+            (x, y), b = point_at(model, sta), radians(tangent_at(model, sta))
+            rows.append([(x + sign * d * cos(b), y - sign * d * sin(b)) for d in offsets])
+        median = any(e.side == "center" for e in section.elements)
+        edges += [list(edge) for edge in zip(*rows, strict=True)][0 if median else 1:]
+    return edges
+
+
 def plan_dxf(model: RoadModel, issues: list[Violation]) -> bytes:
     doc = ezdxf.new("R2010")
     doc.units = ezdxf.units.M
@@ -296,6 +316,11 @@ def plan_dxf(model: RoadModel, issues: list[Violation]) -> bytes:
         for section in model.typical_sections:
             a, b = section.sta_from, section.sta_to
             line = LineString([point_at(model, s) for s in (a, *(s for s in stations if a + 1e-6 < s < b - 1e-6), b)])
+            if section.tapered():
+                samples = sorted({a, b, *(s for s in stations if a < s < b), *(a + (b - a) * i / 10 for i in range(1, 10))})
+                for edge in _lane_edges(model, section, samples):
+                    space.add_lwpolyline(edge, dxfattribs={"layer": "MEP_LAN"})
+                continue
             lane = section.elements[0]
             median = sum(e.width for e in section.elements if e.name == "dai_phan_cach") / 2
             for sign in (-1, 1):

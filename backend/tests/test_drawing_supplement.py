@@ -4,13 +4,17 @@ from collections.abc import Iterator
 import pytest
 from app.api.main import create_app
 from app.core.config import Settings
+from app.drawing.buildings import pavement_m2
 from app.drawing.checks import evaluate
 from app.drawing.corridor import corridor_meshes
+from app.drawing.earthwork import _half_width
 from app.drawing.parsers.landxml import parse_landxml
 from app.drawing.rules import load_rules, rules_path
 from app.drawing.samples import DEFAULT_DIR, build_model
 from app.drawing.supplement import Supplement, apply_supplement, missing_parts
 from fastapi.testclient import TestClient
+from shapely.geometry import Polygon
+from shapely.ops import unary_union
 from sqlalchemy.orm import Session
 
 from tests.conftest import login_headers, make_user
@@ -113,7 +117,7 @@ def test_section_changes_cover_the_route_without_gaps() -> None:
     ]
     assert all(e.slope_pct == -2 for s in parts for e in s.elements)  # dốc ngang chung cả tuyến
     note = next(w for w in filled.source.warnings if "người dùng khai" in w)
-    assert "từ 300 m mỗi chiều 3 làn" in note and "từ 700,5 m" in note and "chưa có đoạn vuốt nối" in note
+    assert "từ 300 m mỗi chiều 3 làn" in note and "từ 700,5 m" in note and note.count("đổi ngay") == 2
 
 
 @pytest.mark.parametrize(
@@ -123,6 +127,53 @@ def test_section_changes_cover_the_route_without_gaps() -> None:
 )
 def test_misplaced_section_changes_are_explained(stations: tuple, message: str) -> None:
     changes = [{**CHANGES[0], "sta": s} for s in stations]
+    with pytest.raises(ValueError, match=message):
+        apply_supplement(_bare(), Supplement(section=SECTION, section_changes=changes))
+
+
+def test_taper_widens_evenly_between_two_sections() -> None:
+    change = {"sta": 300, "taper": 50, "lanes": 3, "lane_width": 3.75, "shoulder_width": 0, "median_width": 2}
+    road = apply_supplement(_bare(400), Supplement(section=SECTION, section_changes=[change]))
+    before, taper, after = road.typical_sections
+    assert [(s.sta_from, s.sta_to) for s in road.typical_sections] == [(400, 700), (700, 750), (750, 1400)]
+    assert [(e.name, e.count, e.width, e.width_end) for e in taper.elements] == [
+        ("lan_xe", 2, 3.5, 3.75), ("vuot_noi_lan", 1, 0, 3.75), ("vuot_noi_le", None, 2.5, 0), ("dai_phan_cach", None, 1, 2),
+    ]
+    assert not before.tapered() and not after.tapered() and "vuốt nối dài 50 m" in " ".join(road.source.warnings)
+    half = lambda sta: _half_width(next(s for s in road.typical_sections if s.sta_from <= sta < s.sta_to).at(sta), "left")
+    assert [half(s) for s in (699, 700, 725, 749.999, 750)] == pytest.approx([10, 10, 11.125, 12.25, 12.25], abs=1e-3)
+    # Diện tích là hình thang ở đoạn vuốt nối.
+    assert pavement_m2(road) == pytest.approx(2 * (300 * 10 + 50 * 11.125 + 650 * 12.25), abs=0.1)
+    rules = [r for r in load_rules(rules_path("cao_toc"), allow_unverified=True) if r.id == "X-SHOULDER"]
+    (outcome,) = evaluate(road, rules).outcomes
+    assert outcome.status != "pass"
+
+
+@pytest.mark.parametrize("change", [
+    {"lanes": 3, "lane_width": 3.5, "shoulder_width": 2.5, "median_width": 1},
+    {"lanes": 1, "lane_width": 3.5},
+    {"lanes": 2, "lane_width": 3.25, "shoulder_width": 1, "median_width": 3},
+])
+@pytest.mark.parametrize("taper", [0, 37])
+@pytest.mark.parametrize("first", [SECTION, {"lanes": 2, "lane_width": 3.5}])
+def test_surface_has_no_hole_or_overlap_where_the_section_changes(first: dict, change: dict, taper: float) -> None:
+    given = Supplement(section=first, section_changes=[{**change, "sta": 503, "taper": taper}], profile={"z_start": 5, "z_end": 5})
+    road = apply_supplement(_bare(), given)
+    meshes = [m for name, m in corridor_meshes(road, None).meshes.items() if name != "taluy"]
+    parts = [Polygon(t[:, :2]) for m in meshes for t in m.triangles]
+    assert all(p.area > 1e-6 for p in parts)
+    whole = unary_union(parts)
+    assert whole.geom_type == "Polygon" and not whole.interiors
+    assert sum(p.area for p in parts) == pytest.approx(whole.area, rel=1e-6)
+    if taper:
+        assert whole.area == pytest.approx(pavement_m2(road), rel=1e-4)
+
+
+@pytest.mark.parametrize(("changes", "message"), [
+    ([{**CHANGES[0], "taper": 100}, {**CHANGES[0], "sta": 380}], "Chỗ đổi mặt cắt 2 ở 380 m phải sau chỗ trước \\(400 m\\)"),
+    ([{**CHANGES[0], "taper": 700}], "Đoạn vuốt nối cuối tới 1000 m"),
+])
+def test_taper_must_fit(changes: list, message: str) -> None:
     with pytest.raises(ValueError, match=message):
         apply_supplement(_bare(), Supplement(section=SECTION, section_changes=changes))
 

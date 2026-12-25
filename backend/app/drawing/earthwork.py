@@ -111,7 +111,7 @@ def earthwork(model: RoadModel, dem: HeightSource, step: float = _STEP) -> Earth
         section = next(
             (s for s in model.typical_sections if s.sta_from <= sta < s.sta_to or sta == end == s.sta_to), None
         )
-        area = section_area(sta, section) if section else None
+        area = section_area(sta, section.at(sta)) if section else None
         if area and previous:
             dx = sta - previous[0]
             cut += (area[0] + previous[1][0]) / 2 * dx

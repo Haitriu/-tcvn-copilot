@@ -395,6 +395,7 @@ def _plan(
     ]
     if None in sections:
         return lacking(f"Thiếu mặt cắt ngang điển hình tại lý trình {float(sta[sections.index(None)]):g}.")
+    sections = [section.at(float(s)) for section, s in zip(sections, sta, strict=True)]
     sides = {side: [_lanes(s, side) for s in sections] for side in ("left", "right")}
     if any(row[0] is None for rows in sides.values() for row in rows):
         return lacking("Mặt cắt ngang có phía không khai làn xe.")
