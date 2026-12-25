@@ -31,7 +31,7 @@ from app.drawing.models import (
     VerticalPoint,
     Violation,
 )
-from app.drawing.section_input import SectionInput, section_of, section_text
+from app.drawing.section_input import MAX_CHANGES, SectionChange, SectionInput, section_text, sections_of
 
 
 class ProfilePoint(BaseModel):
@@ -65,6 +65,7 @@ class Sketch(BaseModel):
     shoulder_width: FiniteFloat = Field(default=0, ge=0, le=10)
     median_width: FiniteFloat = Field(default=0, ge=0, le=50)
     crown_pct: FiniteFloat = Field(default=0, ge=0, le=10)
+    section_changes: list[SectionChange] = Field(default=[], max_length=MAX_CHANGES)
     z_start: FiniteFloat = Field(ge=-100, le=5000)
     z_end: FiniteFloat = Field(ge=-100, le=5000)
     confirmed: Literal[True]
@@ -229,8 +230,10 @@ def build_sketch(sketch: Sketch, project: Project) -> RoadModel:
     superelevation = _superelevation(sketch, model)
     flat = [str(c.point) for c in sorted(sketch.curves, key=lambda c: c.point) if c.superelevation is None]
     section = SectionInput(**sketch.model_dump(include=set(SectionInput.model_fields)))
+    parts = [section, *sketch.section_changes]
     unknown = [] if superelevation else ["siêu cao"]
-    unknown += [name for name, width in (("lề", section.shoulder_width), ("dải phân cách", section.median_width)) if not width]
+    unknown += [name for name, width in (
+        ("lề", min(p.shoulder_width for p in parts)), ("dải phân cách", min(p.median_width for p in parts))) if not width]
     missing = f"{', '.join(unknown)} hoặc kết cấu cầu" if unknown else "kết cấu cầu"
     surface = f"dốc ngang {sketch.crown_pct:g} % ra hai mép".replace(".", ",") if sketch.crown_pct else "mặt đường phẳng"
     source.warnings = [
@@ -246,8 +249,8 @@ def build_sketch(sketch: Sketch, project: Project) -> RoadModel:
         (f"Tuyến còn gãy góc ở {kinks} đỉnh vì chưa có bán kính. Chưa xác định {missing}. " if kinks
          else f"Chưa xác định {missing}. ") + "Không dùng để thi công.",
     ]
-    if section.shoulder_width or section.median_width or section.crown_pct:
-        source.warnings.append(f"Mặt cắt do người dùng nhập: {section_text(section)}, dùng cho cả tuyến.")
+    if sketch.section_changes or section.shoulder_width or section.median_width or section.crown_pct:
+        source.warnings.append(f"Mặt cắt do người dùng nhập: {section_text(section, sketch.section_changes)}")
     if superelevation:
         source.warnings.append(
             "Siêu cao do người dùng nhập, quay quanh tim đường. Đoạn nối trùng với chuyển tiếp; không có chuyển tiếp thì "
@@ -257,7 +260,7 @@ def build_sketch(sketch: Sketch, project: Project) -> RoadModel:
     return model.model_copy(update={
         "alignment": model.alignment.model_copy(
             update={"vertical": vertical_points(sketch.z_start, sketch.z_end, sketch.profile, length), "superelevation": superelevation}),
-        "typical_sections": [section_of(section, 0, length)],
+        "typical_sections": sections_of(section, sketch.section_changes, 0, length),
         "source": source,
     })
 
@@ -290,14 +293,17 @@ def plan_dxf(model: RoadModel, issues: list[Violation]) -> bytes:
         space.add_text(f"{sta:.1f} m", height=1.5, dxfattribs={"layer": "LY_TRINH"}).set_placement((x, y - 9))
     space.add_lwpolyline(coords, dxfattribs={"layer": "TIM_TUYEN"})
     if model.source.format == "sketch":
-        lane = model.typical_sections[0].elements[0]
-        median = sum(e.width for e in model.typical_sections[0].elements if e.name == "dai_phan_cach") / 2
-        for sign in (-1, 1):
-            for i in range(0 if median else 1, (lane.count or 1) + 1):
-                offset = LineString(coords).offset_curve(sign * (median + lane.width * i), join_style="mitre")
-                for part in getattr(offset, "geoms", [offset]):
-                    if not part.is_empty:
-                        space.add_lwpolyline(list(part.coords), dxfattribs={"layer": "MEP_LAN"})
+        for section in model.typical_sections:
+            a, b = section.sta_from, section.sta_to
+            line = LineString([point_at(model, s) for s in (a, *(s for s in stations if a + 1e-6 < s < b - 1e-6), b)])
+            lane = section.elements[0]
+            median = sum(e.width for e in section.elements if e.name == "dai_phan_cach") / 2
+            for sign in (-1, 1):
+                for i in range(0 if median else 1, (lane.count or 1) + 1):
+                    offset = line.offset_curve(sign * (median + lane.width * i), join_style="mitre")
+                    for part in getattr(offset, "geoms", [offset]):
+                        if not part.is_empty:
+                            space.add_lwpolyline(list(part.coords), dxfattribs={"layer": "MEP_LAN"})
     space.add_text("BINH DO SO BO - " + model.project.crs + " - m", height=2).set_placement(
         (coords[0][0], coords[0][1] + 25)
     )

@@ -288,6 +288,17 @@ def _missing_input(model: RoadModel, rule: Rule) -> str | None:
     return None
 
 
+def _undeclared_stretch(model: RoadModel, rule: Rule) -> str | None:
+    """Có đoạn khai, có đoạn không: phần đã khai đạt vẫn chưa nói lên cả tuyến."""
+    if rule.check not in _SECTION_ELEMENTS:
+        return None
+    name, label = _SECTION_ELEMENTS[rule.check]
+    for s in model.typical_sections:
+        if not any(e.name == name for e in s.elements):
+            return f"Mặt cắt từ {s.sta_from:.0f} đến {s.sta_to:.0f} m chưa khai {label}."
+    return None
+
+
 def evaluate(
     model: RoadModel,
     rules: Sequence[Rule],
@@ -348,6 +359,9 @@ def evaluate(
         except Exception as exc:  # noqa: BLE001 — một luật lỗi không được làm mất kết quả các luật khác
             _log.exception("Luật %s lỗi", rule.id)
             outcomes.append(RuleOutcome(rule_id=rule.id, status="error", reason=f"{type(exc).__name__}: {exc}"))
+            continue
+        if not found and (reason := _undeclared_stretch(model, rule)):
+            outcomes.append(RuleOutcome(rule_id=rule.id, status="insufficient_data", reason=reason))
             continue
         findings.extend((rule, f) for f in found)
         outcomes.append(

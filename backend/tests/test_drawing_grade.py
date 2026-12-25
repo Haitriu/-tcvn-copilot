@@ -43,7 +43,7 @@ def _road(road_class: str, speed: float, lanes: int | None = 2, length: float | 
     road = build_model(clean=True).model_copy(deep=True)
     road.project.road_class, road.project.design_speed_kmh = road_class, speed
     total = sum(e.length for e in road.alignment.horizontal)
-    road.typical_sections = [section_of(SectionInput(lanes=lanes or 1, lane_width=3.5), 0, total)]
+    road.typical_sections = [section_of(SectionInput(lanes=lanes or 1, lane_width=3.5), 0, 0, total)]
     if lanes is None:
         road.typical_sections[0].elements[0].count = None
     if length is not None:

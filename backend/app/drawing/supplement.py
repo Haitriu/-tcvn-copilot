@@ -8,7 +8,7 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 
 from app.drawing.models import RoadModel
-from app.drawing.section_input import SectionInput, section_of, section_text
+from app.drawing.section_input import MAX_CHANGES, SectionChange, SectionInput, section_text, sections_of
 from app.drawing.sketch import ProfilePoint, vertical_points
 
 Part = Literal["section", "profile"]
@@ -33,12 +33,15 @@ class Supplement(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     section: SectionInput | None = None
+    section_changes: list[SectionChange] = Field(default=[], max_length=MAX_CHANGES)
     profile: ProfileInput | None = None
 
     @model_validator(mode="after")
     def _not_empty(self) -> Self:
         if self.section is None and self.profile is None:
             raise ValueError("Cần khai mặt cắt ngang hoặc trắc dọc.")
+        if self.section_changes and self.section is None:
+            raise ValueError("Cần khai mặt cắt đầu tuyến trước các chỗ đổi mặt cắt.")
         return self
 
 
@@ -51,9 +54,9 @@ def missing_parts(model: RoadModel) -> list[Part]:
     return parts
 
 
-def _section_note(given: SectionInput) -> str:
+def _section_note(given: SectionInput, changes: list[SectionChange]) -> str:
     return (
-        f"Mặt cắt do người dùng khai, bản vẽ không ghi: {section_text(given)}, dùng cho cả tuyến. "
+        f"Mặt cắt do người dùng khai, bản vẽ không ghi: {section_text(given, changes)} "
         "Mái đào 1:1 và đắp 1:1,5 là giả định."
     )
 
@@ -70,8 +73,8 @@ def apply_supplement(model: RoadModel, given: Supplement) -> RoadModel:
     warnings = list(model.source.warnings)
     alignment, sections = model.alignment, model.typical_sections
     if given.section is not None:
-        sections = [section_of(given.section, start, end)]
-        warnings.append(_section_note(given.section))
+        sections = sections_of(given.section, given.section_changes, start, end)
+        warnings.append(_section_note(given.section, given.section_changes))
         if given.section.crown_pct and alignment.superelevation:
             warnings.append(
                 "Tuyến có bảng siêu cao nên độ nghiêng lấy theo bảng đó trên cả tuyến, dốc ngang vừa khai không được dùng."

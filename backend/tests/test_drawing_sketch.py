@@ -205,6 +205,24 @@ def test_declared_section_is_crowned_from_the_centre() -> None:
     assert {round(e[0][1] - y, 2) for e in lanes} == {-8, -4.5, -1, 1, 4.5, 8}
 
 
+def test_sketch_widens_at_the_declared_station() -> None:
+    change = {"sta": 150, "lanes": 3, "lane_width": 3.5, "median_width": 2}
+    road = _road(_bend(0), [], **FULL, section_changes=[change])
+
+    def half(sta: float) -> float:
+        return sum(s.end[0] - s.start[0] for s in cross_section(road, sta).surface if s.side == "right")
+
+    assert (half(100), half(200)) == (pytest.approx(9.5), pytest.approx(11.5))
+    assert "Chưa xác định siêu cao, lề hoặc kết cấu cầu" in road.source.warnings[1]
+    lanes = ezdxf.read(io.StringIO(plan_dxf(road, []).decode())).modelspace().query('LWPOLYLINE[layer=="MEP_LAN"]')
+    x, y = from_wgs84(_PROJECT.crs, (105.90, 20.60))
+    reach: dict[float, list[float]] = {}
+    for edge in lanes:  # một mép có thể bị cắt thành nhiều nét
+        reach.setdefault(round(edge[0][1] - y, 2), []).extend(p[0] - x for p in edge)
+    assert set(reach) == {s * d for s in (-1, 1) for d in (1, 4.5, 8, 11.5)}
+    assert all((min(v), max(v)) == pytest.approx((150 if abs(d) == 11.5 else 0, 400), abs=0.05) for d, v in reach.items())
+
+
 @pytest.mark.parametrize(("turn", "outer"), [(60, "right"), (-60, "left")])
 def test_crown_turns_into_superelevation_and_back(turn: float, outer: str) -> None:
     curve = {"point": 1, "radius": 100, "superelevation": 4, "runoff": 30}

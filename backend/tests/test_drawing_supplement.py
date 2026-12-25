@@ -96,6 +96,59 @@ def test_superelevation_table_wins_over_declared_crown() -> None:
     assert any("bảng siêu cao" in w and "không được dùng" in w for w in filled.source.warnings)
 
 
+CHANGES = [
+    {"sta": 300, "lanes": 3, "lane_width": 3.5, "shoulder_width": 2.5, "median_width": 1},
+    {"sta": 700.5, "lanes": 2, "lane_width": 3.75, "median_width": 1},
+]
+
+
+def test_section_changes_cover_the_route_without_gaps() -> None:
+    filled = apply_supplement(_bare(400), Supplement(section=SECTION, section_changes=CHANGES))
+    parts = filled.typical_sections
+    assert [(s.sta_from, s.sta_to) for s in parts] == [(400, 700), (700, 1100.5), (1100.5, 1400)]
+    assert [[(e.name, e.count, e.width) for e in s.elements if e.side == "both"] for s in parts] == [
+        [("lan_xe", 2, 3.5), ("lan_dung_khan_cap", None, 2.5)],
+        [("lan_xe", 3, 3.5), ("lan_dung_khan_cap", None, 2.5)],
+        [("lan_xe", 2, 3.75)],
+    ]
+    assert all(e.slope_pct == -2 for s in parts for e in s.elements)  # dốc ngang chung cả tuyến
+    note = next(w for w in filled.source.warnings if "người dùng khai" in w)
+    assert "từ 300 m mỗi chiều 3 làn" in note and "từ 700,5 m" in note and "chưa có đoạn vuốt nối" in note
+
+
+@pytest.mark.parametrize(
+    ("stations", "message"),
+    [((1000,), "Chỗ đổi mặt cắt 1 ở 1000 m nằm ngoài tuyến dài 1000 m"), ((300, 300.5), "Chỗ đổi mặt cắt 2 .* ít nhất 1 m"),
+     ((500, 200), "Chỗ đổi mặt cắt 2")],
+)
+def test_misplaced_section_changes_are_explained(stations: tuple, message: str) -> None:
+    changes = [{**CHANGES[0], "sta": s} for s in stations]
+    with pytest.raises(ValueError, match=message):
+        apply_supplement(_bare(), Supplement(section=SECTION, section_changes=changes))
+
+
+def test_section_changes_need_the_first_section() -> None:
+    with pytest.raises(ValueError, match="mặt cắt đầu tuyến"):
+        Supplement(profile=PROFILE, section_changes=CHANGES)
+
+
+def test_rule_does_not_pass_when_one_stretch_is_undeclared() -> None:
+    rules = [r for r in load_rules(rules_path("cao_toc"), allow_unverified=True) if r.id == "X-SHOULDER"]
+    wide = {**CHANGES[0], "shoulder_width": 9}
+
+    def outcome(first: float, second: dict):
+        given = Supplement(section={**SECTION, "shoulder_width": first}, section_changes=[second])
+        return evaluate(apply_supplement(_bare(), given), rules)
+
+    assert outcome(9, wide).outcomes[0].status == "pass"
+    (partial,) = outcome(9, {**wide, "shoulder_width": 0}).outcomes
+    assert partial.status == "insufficient_data" and "từ 300 đến 1000 m chưa khai lề" in partial.reason
+    # Đoạn đã khai mà hẹp thì vẫn là vi phạm, chỉ trong đoạn đó.
+    found = outcome(0.1, {**wide, "shoulder_width": 0})
+    assert found.outcomes[0].status == "fail"
+    assert [(v.sta_from, v.sta_to) for v in found.violations] == [(0, 300)]
+
+
 def test_undeclared_shoulder_and_median_are_unknown_not_passed() -> None:
     rules = [r for r in load_rules(rules_path("cao_toc"), allow_unverified=True) if r.id.startswith("X-")]
     given = {"lanes": 2, "lane_width": 3.75}
