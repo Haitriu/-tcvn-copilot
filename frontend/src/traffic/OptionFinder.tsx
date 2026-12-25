@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { postJson } from "../api";
 import { cellLabel, humanize, translateError, type Problem } from "./errors";
+import type { BridgeHandoff } from "./handoff";
 import { connectionId, moveLabel, type BridgeSpec, type Form } from "./model";
 
 interface Option {
@@ -12,6 +13,10 @@ interface Best { id: string; close: string[]; at_other_volumes: { scale: number;
 interface Found { label: string; existing: Option; options: Option[]; best: Partial<Record<"one_way" | "two_way", Best>>; notes: string[] }
 interface Kept { userId: number; spec: Partial<BridgeSpec>; run: { data: Found; form: Form; sent: string; spec: BridgeSpec } | null }
 let kept: Kept | null = null;
+
+export function keepOptionLength(userId: number, length: string) {
+  if (kept?.userId === userId) kept = { ...kept, spec: { ...kept.spec, length } };
+}
 
 const FIELDS: { key: keyof BridgeSpec; unit: string }[] = [{ key: "length", unit: "m" }, { key: "speed", unit: "km/h" }, { key: "capacity", unit: "xe/giờ, một chiều" }];
 const SHOWN = 5;
@@ -30,9 +35,9 @@ function capacity(o: Option, form: Form) {
     : `quá tải ở ${place}: chỉ chịu được ${Math.floor(o.capacity_scale * 100)}% lưu lượng đang nhập`;
 }
 
-export function OptionFinder({ userId, form, body, disabled, bad, onProblems, onEdit, onUse }: {
+export function OptionFinder({ userId, form, body, disabled, bad, onProblems, onEdit, onUse, onBuild }: {
   userId: number; form: Form; body: Record<string, unknown>; disabled: boolean; bad: Map<string, string>;
-  onProblems: (list: Problem[]) => void; onEdit: (cell: string) => void; onUse: (connections: string[], spec: BridgeSpec, name: string) => void;
+  onProblems: (list: Problem[]) => void; onEdit: (cell: string) => void; onUse: (connections: string[], spec: BridgeSpec, name: string) => void; onBuild?: (bridge: BridgeHandoff) => void;
 }) {
   const start = kept?.userId === userId ? kept : null;
   const [spec, setSpec] = useState<Partial<BridgeSpec>>(start?.spec ?? {});
@@ -86,8 +91,11 @@ export function OptionFinder({ userId, form, body, disabled, bad, onProblems, on
       <p className="muted">Hiện trạng: trễ {fmt(data.existing.average_delay_s)} giây/xe, {capacity(data.existing, used)}.</p>
       <ol>{rows.map((o) => <li key={o.id} data-testid="option-row">
         <div><strong>{label(o, used)}</strong><span>trễ {fmt(o.average_delay_s)} giây/xe</span><small className={o.capacity_scale < 1 ? "traffic-worse" : "muted"}>{capacity(o, used)}</small></div>
-        {o.connections.length > 0 && <button className="s" disabled={disabled || busy || run!.sent !== sent} aria-label={`Dùng ${label(o, used)}`}
-          onClick={() => onUse(o.connections, run!.spec, `Cầu vượt ${label(o, used)}`)}>Dùng</button>}</li>)}</ol>
+        {o.connections.length > 0 && <span className="traffic-options-actions"><button className="s" disabled={disabled || busy || run!.sent !== sent} aria-label={`Dùng ${label(o, used)}`}
+          onClick={() => onUse(o.connections, run!.spec, `Cầu vượt ${label(o, used)}`)}>Dùng</button>
+          {/* Phần dựng cầu chỉ có mặt cắt hai chiều. */}
+          {onBuild && o.kind === "two_way" && <button className="s" disabled={disabled || busy || run!.sent !== sent} aria-label={`Dựng 3D ${label(o, used)}`}
+            onClick={() => onBuild({ userId, name: `Cầu vượt ${label({ ...o, kind: "two_way" }, used).replace(", hai chiều", "")}`, ...run!.spec })}>Dựng 3D</button>}</span>}</li>)}</ol>
       {data.options.length > SHOWN && <button className="s" onClick={() => setAll(!all)}>{all ? "Thu gọn" : `Xem cả ${data.options.length} phương án`}</button>}
       <p className="traffic-disclaimer">{data.label}</p>
       <details><summary>Chưa xét những gì</summary><ul>{data.notes.map((n) => <li key={n}>{n}</li>)}</ul></details>

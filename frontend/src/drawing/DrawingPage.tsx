@@ -6,6 +6,7 @@ import { MapViewer } from "./MapViewer";
 import { PlacementPanel, type Pair, type Picker } from "./PlacementPanel";
 import { BridgeForm } from "./BridgeForm";
 import { BriefBuild, BriefForm, useBrief, type BriefPlan } from "./Brief";
+import type { BridgeHandoff } from "../traffic/handoff";
 import { deckWidth, detail } from "./studio/suggest";
 import { postJson } from "../api";
 import type { BridgeFile } from "./bridge";
@@ -53,7 +54,7 @@ type Dims=Record<(typeof dimFields)[number][0],string>;
 const optionalDims=new Set<keyof Dims>(["shoulder_width","median_width","crown_pct"]);
 const emptyDims:Dims={lanes:"2",lane_width:"3.5",shoulder_width:"",median_width:"",crown_pct:"",z_start:"",z_end:""};
 
-export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;userId:number }) {
+export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: { canWrite: boolean;userId:number;handoff:BridgeHandoff|null;onHandoffDone:()=>void }) {
   const [restored, setRestored] = useState(false);
   const [name, setName] = useState("");
   const [province, setProvince] = useState("Hà Nam");
@@ -100,6 +101,10 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
   const [ends,setEnds]=useState<XY[]>([]);
   const brief=useBrief(provinces[province],ends);
   const drafting=!id&&brief.open;
+  // Tới từ trang Giao thông thì mở sẵn bản nháp; mọi số trong đó vẫn là giả định để người dùng xem lại.
+  useEffect(()=>{if(handoff&&canWrite)void brief.read("Cầu vượt");},[]);
+  const wasDrafting=useRef(false);
+  useEffect(()=>{if(wasDrafting.current&&!drafting)onHandoffDone();wasDrafting.current=drafting;},[drafting]);
   // Câu có tên tỉnh thì chuyển bản đồ tới đó, người dùng vẫn đổi được.
   useEffect(()=>{
     const named=brief.reply&&Object.keys(provinces).find(p=>brief.text.toLowerCase().includes(p.toLowerCase()));
@@ -216,7 +221,8 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
     return run("Đang tạo dự án…", async () => {
       controller.current = new AbortController();
       const { signal } = controller.current, sketch = plan.sketch as { points: XY[] };
-      const title = ("Cầu vượt " + (brief.reply?.place ?? "")).trim().slice(0, 120);
+      const place = brief.reply?.place;
+      const title = (place ? "Cầu vượt " + place : handoff?.name ?? "Cầu vượt").slice(0, 120);
       const speedNow = Number(brief.values!.speed);
       const { id: made } = await createProject(title, provinces[province], speedNow, "dong_bang", "do_thi");
       setBusy("Đang dựng đường…");
@@ -270,7 +276,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
 
   return <section className="drawing">
     <Library/>
-    {!id && <BriefForm brief={brief} busy={!!busy} provinces={Object.keys(provinces)} province={province} onProvince={p=>{setProvince(p);setEnds([]);}}/>}
+    {!id && <BriefForm brief={brief} from={handoff} busy={!!busy} provinces={Object.keys(provinces)} province={province} onProvince={p=>{setProvince(p);setEnds([]);}}/>}
     {!id && !drafting && <section className="card" aria-labelledby="samples-title">
       <h2 id="samples-title">Xem thử bằng dự án mẫu</h2>
       <ul className="recent-projects samples">{samples.map(s => <li key={s.key}>

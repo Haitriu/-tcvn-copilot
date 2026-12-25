@@ -3,7 +3,8 @@ import { download, postJson } from "../api";
 import { cellLabel, translateError, type Problem } from "./errors";
 import { InputContext, InputTables } from "./InputTables";
 import { blankForm, buildRequest, exampleForm, originLabel, parseRequest, withBridge, type Form } from "./model";
-import { OptionFinder } from "./OptionFinder";
+import type { BridgeHandoff } from "./handoff";
+import { keepOptionLength, OptionFinder } from "./OptionFinder";
 import { Results } from "./Results";
 import type { Estimate } from "./types";
 import "./traffic.css";
@@ -14,7 +15,14 @@ let kept: { userId: number; form: Form; run: Run | null } | null = null;
 
 const SHOWN = 8;
 
-export default function TrafficPage({ userId }: { userId: number }) {
+/** Ghi chiều dài cầu của bản dựng 3D vào số liệu đang giữ. Gọi khi trang này không mở. */
+export function keepBridgeLength(userId: number, metres: number) {
+  const length = String(metres);
+  if (kept?.userId === userId) kept = { ...kept, form: { ...kept.form, movements: kept.form.movements.map((m) => (m.bridge ? { ...m, length } : m)) } };
+  keepOptionLength(userId, length);
+}
+
+export default function TrafficPage({ userId, onBuild }: { userId: number; onBuild?: (bridge: BridgeHandoff) => void }) {
   const start = kept?.userId === userId ? kept : null;
   const [form, setForm] = useState<Form>(() => start?.form ?? blankForm());
   const [run, setRun] = useState<Run | null>(start?.run ?? null);
@@ -83,7 +91,7 @@ export default function TrafficPage({ userId }: { userId: number }) {
           <h2>Chưa tính được: {problems.length} chỗ cần sửa</h2>
           <ul>{problems.slice(0, SHOWN).map((p) => <li key={p.cell ?? p.text}>{p.cell ? <><button onClick={() => focusCell(p.cell!)}>{cellLabel(form, p.cell)}</button>: {p.text}</> : p.text}</li>)}</ul>
           {problems.length > SHOWN && <p>Và {problems.length - SHOWN} ô khác, đã viền đỏ trong bảng.</p>}</div>}
-        <OptionFinder userId={userId} form={form} body={JSON.parse(sent)} disabled={busy} bad={bad} onProblems={(list) => { setProblems(list); setFileError(""); }}
+        <OptionFinder onBuild={onBuild} userId={userId} form={form} body={JSON.parse(sent)} disabled={busy} bad={bad} onProblems={(list) => { setProblems(list); setFileError(""); }}
           onEdit={(cell) => setProblems((list) => list.filter((p) => p.cell !== null && p.cell !== cell))}
           onUse={(connections, spec, name) => { const next = withBridge(form, connections, spec, name); setForm(next); void calculate(next); }} />
         {run ? <Results data={run.data} form={run.form} origin={run.origin} stale={run.sent !== sent} />
