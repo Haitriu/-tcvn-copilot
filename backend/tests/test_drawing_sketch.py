@@ -223,6 +223,17 @@ def test_sketch_widens_at_the_declared_station() -> None:
     assert all((min(v), max(v)) == pytest.approx((150 if abs(d) == 11.5 else 0, 400), abs=0.05) for d, v in reach.items())
 
 
+def test_lane_edges_follow_the_taper_in_the_plan() -> None:
+    change = {"sta": 150, "taper": 40, "lanes": 3, "lane_width": 3.5, "median_width": 2}
+    road = _road(_bend(0), [], **{**FULL, "shoulder_width": 0}, section_changes=[change])
+    lanes = ezdxf.read(io.StringIO(plan_dxf(road, []).decode())).modelspace().query('LWPOLYLINE[layer=="MEP_LAN"]')
+    x, y = from_wgs84(_PROJECT.crs, (105.90, 20.60))
+    lines = [[(round(p[0] - x, 1), round(p[1] - y, 2)) for p in e] for e in lanes]
+    opening = [e for e in lines if e[0] == (150, 8) and e[-1] == (190, 11.5)]
+    assert len(opening) == 1 and (170, 9.75) in opening[0]
+    assert sum(e[0][0] == 150 and e[-1][0] == 190 for e in lines) == 8
+
+
 @pytest.mark.parametrize(("turn", "outer"), [(60, "right"), (-60, "left")])
 def test_crown_turns_into_superelevation_and_back(turn: float, outer: str) -> None:
     curve = {"point": 1, "radius": 100, "superelevation": 4, "runoff": 30}

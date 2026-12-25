@@ -61,7 +61,12 @@ class SectionElement(BaseModel):
     side: Literal["left", "right", "both", "center"]
     count: int | None = None
     width: FiniteFloat
+    # Bề rộng tại `sta_to` khi dải đổi đều dọc đoạn; None là không đổi.
+    width_end: FiniteFloat | None = None
     slope_pct: FiniteFloat | None = None
+
+    def narrowest(self) -> float:
+        return self.width if self.width_end is None else min(self.width, self.width_end)
 
 
 class TypicalSection(BaseModel):
@@ -70,6 +75,21 @@ class TypicalSection(BaseModel):
     elements: list[SectionElement]
     cut_slope: str
     fill_slope: str
+
+    def tapered(self) -> bool:
+        return any(e.width_end is not None for e in self.elements)
+
+    def at(self, sta: float) -> "TypicalSection":
+        """Mặt cắt với bề rộng đúng tại một lý trình."""
+        if not self.tapered():
+            return self
+        t = min(1.0, max(0.0, (sta - self.sta_from) / (self.sta_to - self.sta_from)))
+        elements = [
+            e if e.width_end is None
+            else e.model_copy(update={"width": e.width + (e.width_end - e.width) * t, "width_end": None})
+            for e in self.elements
+        ]
+        return self.model_copy(update={"elements": elements})
 
 
 class Source(BaseModel):

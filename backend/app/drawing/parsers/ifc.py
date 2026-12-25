@@ -488,7 +488,9 @@ def _sections(values: dict[str, Value]) -> list[TypicalSection]:
     sections = []
     for value in values.values():
         section = TypicalSection.model_validate_json(str(value.value if isinstance(value, Typed) else value))
-        if section.sta_to <= section.sta_from or any(e.width <= 0 for e in section.elements):
+        if section.sta_to <= section.sta_from or any(
+            e.narrowest() < 0 or max(e.width, e.width_end or 0) <= 0 for e in section.elements
+        ):
             raise IfcError(f"Mặt cắt ngang trong {SECTION_PSET} không hợp lệ.")
         sections.append(section)
     return sections

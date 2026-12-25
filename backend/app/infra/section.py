@@ -90,6 +90,8 @@ def _surface(road: RoadModel, sta: float) -> list[Strip]:
             slope = pct if pct is not None else element.slope_pct or 0
             for _ in range(element.count or 1):
                 width = element.width / 2 if element.side == "center" else element.width
+                if not width:
+                    continue  # đầu đoạn vuốt nối
                 end = (at[0] + sign * width, at[1] + width * slope / 100)
                 strips.append(Strip(name=element.name, side=side, start=at, end=end, slope_pct=slope))
                 at = end

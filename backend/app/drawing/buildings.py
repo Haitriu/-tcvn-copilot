@@ -87,11 +87,15 @@ def _stations(model: RoadModel) -> list[float]:
     return sorted(s for s in found if first.sta_start <= s <= last.sta_start + last.length)
 
 
-def _widths(model: RoadModel, sta: float) -> tuple[float, float] | None:
-    """Bề rộng từ tim ra mép trái và mép phải; None khi lý trình không có mặt cắt."""
+def _widths(model: RoadModel, sta: float, at: float | None = None) -> tuple[float, float] | None:
+    """Bề rộng từ tim ra mép trái và mép phải; None khi lý trình không có mặt cắt.
+
+    `at`: lấy bề rộng tại đó nhưng theo mặt cắt phủ `sta`, dùng cho hai đầu một đoạn.
+    """
     section = next((s for s in model.typical_sections if s.sta_from <= sta <= s.sta_to), None)
     if section is None:
         return None
+    section = section.at(sta if at is None else at)
     return _half_width(section, "left"), _half_width(section, "right")
 
 
@@ -122,18 +126,19 @@ def _road(model: RoadModel) -> tuple[Line, list[float], list[BaseGeometry], floa
     quads, missing = [], 0.0
     previous = None
     for (s, p), (t, q) in pairwise(zip(stations, points, strict=True)):
-        widths = _widths(model, (s + t) / 2)
-        if widths is None:
+        first, last = (_widths(model, (s + t) / 2, at) for at in (s, t))
+        if first is None or last is None:
             missing += t - s
             previous = None
             continue
         along = (q - p) / np.hypot(*(q - p))
         side = np.array((-along[1], along[0]))  # về bên trái
-        left, right = side * widths[0], -side * widths[1]
-        quads.append([p + left, q + left, q + right, p + right])
+        left, right = side * first[0], -side * first[1]
+        end_left, end_right = side * last[0], -side * last[1]
+        quads.append([p + left, q + end_left, q + end_right, p + right])
         if previous:  # lấp khe ở chỗ tuyến gãy góc
             quads += [[p, p + a, p + b, p] for a, b in zip(previous, (left, right), strict=True)]
-        previous = left, right
+        previous = end_left, end_right
     center = Line(points)
     shapes = [g for g in polygons(quads) if g.is_valid and g.area > 0] if quads else []
     return center, stations, [center, *shapes], missing

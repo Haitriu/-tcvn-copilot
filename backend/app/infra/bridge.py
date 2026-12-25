@@ -84,7 +84,7 @@ class BridgeMeshes:
 def _section_at(road: RoadModel, sta: float) -> TypicalSection:
     for section in road.typical_sections:
         if section.sta_from <= sta <= section.sta_to:
-            return section
+            return section.at(sta)
     raise BridgeBuildError(f"Thiếu mặt cắt điển hình tại lý trình {sta:g}, không biết bề rộng mặt cầu.")
 
 
@@ -271,8 +271,9 @@ def _ground_at(ground: Ground, road: RoadModel, x: float, y: float) -> float:
 
 
 def _stations(road: RoadModel, start: float, end: float, step: float) -> list[float]:
-    """Chia đều giữa các điểm gãy (đỉnh bình đồ, đỉnh trắc dọc) để mặt cầu không cắt góc qua đỉnh."""
+    """Chia đều giữa các điểm gãy (đỉnh bình đồ, đỉnh trắc dọc, hai đầu vuốt nối) để mặt cầu không cắt góc qua đỉnh."""
     breaks = {e.sta_start for e in road.alignment.horizontal}
+    breaks.update(b for s in road.typical_sections if s.tapered() for b in (s.sta_from, s.sta_to))
     for point in road.alignment.vertical:
         half = (point.curve_length or 0) / 2
         breaks.update((point.sta - half, point.sta + half))

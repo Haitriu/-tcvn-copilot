@@ -11,6 +11,8 @@ from xml.etree import ElementTree
 import numpy as np
 import pytest
 import trimesh
+from app.drawing.parsers.ifc import parse_ifc
+from app.drawing.samples import build_model
 from app.infra import router as infra_router
 from app.infra.bridge import bridge_meshes
 from app.infra.declare import BridgeForm, declare
@@ -21,6 +23,8 @@ from app.infra.strength import StrengthInput, estimate
 from app.infra.words import CommandError, ask_ai, read_command
 from app.llm.base import FakeLLM, LLMError
 from fastapi.testclient import TestClient
+from shapely.geometry import Polygon
+from shapely.ops import unary_union
 
 from tests.conftest import login_headers
 from tests.test_infra_declare import _FORM, _SKETCH, _project, client  # noqa: F401 — fixture dùng chung
@@ -55,6 +59,29 @@ def test_preview_shows_every_part_and_saves_nothing(client: TestClient) -> None:
     assert (layers["mat_duong"].face_normals[:, 2] > 0.9).all()
     width = layers["mat_duong"].area / (model["path"][-1]["sta"] - model["path"][0]["sta"])
     assert width == pytest.approx(14, rel=0.01)
+
+
+@pytest.mark.parametrize("taper", [0, 40])
+def test_deck_widens_without_a_hole_and_survives_ifc(client: TestClient, taper: float) -> None:  # noqa: F811
+    change = {"sta": 290, "taper": taper, "lanes": 3, "lane_width": 3.5, "shoulder_width": 1}
+    path = _project(client, {**_SKETCH, "section_changes": [change]}) + "/infra/bridge"
+    preview = client.post(path + "/preview", json=DETAIL)
+    assert preview.status_code == 200, preview.text
+    layers = {x["name"]: _mesh(x) for x in preview.json()["layers"]}
+    parts = [Polygon(t[:, :2]) for name in ("mat_duong", "le") for t in layers[name].triangles]
+    whole = unary_union([p.buffer(1e-3) for p in parts])
+    assert whole.geom_type == "Polygon" and not whole.interiors
+    path_sta = [p["sta"] for p in preview.json()["path"]]
+    after = path_sta[-1] - 290
+    expected = 14 * (290 - path_sta[0]) + 23 * after - 9 * taper / 2
+    assert sum(p.area for p in parts) == pytest.approx(expected, rel=0.004)
+    assert client.post(path, json=DETAIL).status_code == 200
+    project = path.removesuffix("/infra/bridge")
+    data = client.get(project + "/infra.ifc")
+    assert data.status_code == 200, data.text
+    road = parse_ifc(data.content, build_model(True).project)
+    assert road.typical_sections[-1].sta_from == 290 + taper
+    assert any(s.tapered() for s in road.typical_sections) == bool(taper)
 
 
 def test_saved_bridge_can_be_opened_and_old_versions_listed(client: TestClient) -> None:  # noqa: F811
