@@ -44,7 +44,7 @@ def test_fills_only_what_is_missing_from_the_start_station() -> None:
     assert [(e.name, e.side, e.count, e.width, e.slope_pct) for e in section.elements] == [
         ("lan_xe", "both", 2, 3.5, -2),
         ("lan_dung_khan_cap", "both", None, 2.5, -2),
-        ("dai_phan_cach", "center", None, 1, None),
+        ("dai_phan_cach", "center", None, 1, -2),
     ]
     text = " ".join(filled.source.warnings)
     assert "Thiếu mặt cắt" not in text and "Thiếu dữ liệu trắc dọc" not in text

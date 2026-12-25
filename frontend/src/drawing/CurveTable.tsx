@@ -122,7 +122,7 @@ export function CurveTable({ points, rows, onChange }: { points: XY[]; rows: Cur
         <td>{Number(rows[i].spiral) > 0 ? "Theo chuyển tiếp" : <input type="number" step="any" min="0" aria-label={`Đoạn nối siêu cao tại đỉnh ${i + 1}`}
           value={rows[i].runoff} disabled={!rows[i].tilt.trim()} placeholder="Chiều dài" onChange={e => edit(i, "runoff", e.target.value)} />}</td>
       </tr> : null)}</tbody></table>}
-    {corners.some((_, i) => rows[i]?.radius.trim()) && <p className="muted">Siêu cao là độ nghiêng mặt đường về phía bụng đường cong. Đoạn nối là chỗ mặt đường nghiêng dần từ phẳng.</p>}
+    {corners.some((_, i) => rows[i]?.radius.trim()) && <p className="muted">Siêu cao là độ nghiêng mặt đường về phía bụng đường cong. Đoạn nối là chỗ mặt đường quay dần từ dốc ngang thường sang siêu cao.</p>}
     <p className="muted">Để trống bán kính thì tuyến gãy góc tại đỉnh đó, và một số luật cùng tầm nhìn trên bình đồ sẽ báo thiếu dữ liệu.</p>
     {problem && <p className="msg warning" role="alert">{problem}</p>}
   </section>;

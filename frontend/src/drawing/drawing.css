@@ -41,7 +41,7 @@ main:has(.drawing-results) { max-width: 1760px; }
 .drawing .tools {gap:6px;margin:0 0 12px;align-items:center}
 .drawing .tools button {padding:8px 11px;font-size:14px}
 .site-dims {display:grid;grid-template-columns:1fr 1fr;gap:6px}
-.site-dims input {width:100%;display:block;margin-top:4px}
+.site-dims input {width:100%;min-height:44px;display:block;margin-top:4px}
 .scan-preview {position:relative;margin-top:10px;background:white}
 .scan-preview canvas {width:100%;display:block;cursor:crosshair}
 .scan-preview svg {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}

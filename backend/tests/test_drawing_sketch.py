@@ -14,7 +14,7 @@ from app.drawing.geometry.tangents import decompose, junction_errors
 from app.drawing.optimize import propose_variants
 from app.drawing.rules import load_rules, rules_path
 from app.drawing.samples import build_model
-from app.drawing.sketch import Sketch, build_sketch
+from app.drawing.sketch import Sketch, build_sketch, plan_dxf
 from app.infra.section import cross_section
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
@@ -187,6 +187,51 @@ def test_superelevation_leans_into_the_curve(turn: float, left: float) -> None:
         [first.sta_start, arc.sta_start, last.sta_start, last.sta_start + 40])
     assert any("Siêu cao do người dùng nhập" in w for w in with_spiral.source.warnings)
     assert not any("Chưa xác định siêu cao" in w for w in with_spiral.source.warnings)
+
+
+FULL = {"lanes": 2, "shoulder_width": 1.5, "median_width": 2, "crown_pct": 2}
+
+
+def test_declared_section_is_crowned_from_the_centre() -> None:
+    road = _road(_bend(0), [], **FULL)
+    surface = cross_section(road, 100).surface
+    edges = {side: min(s.end[1] for s in surface if s.side == side) - 5 for side in ("left", "right")}
+    assert edges == {"left": pytest.approx(-0.19), "right": pytest.approx(-0.19)}  # 2 % của 1 + 7 + 1,5 m
+    assert "dốc ngang 2 % ra hai mép" in road.source.warnings[0] and "phẳng" not in road.source.warnings[0]
+    assert "Chưa xác định siêu cao hoặc kết cấu cầu" in road.source.warnings[1]
+    assert "lề 1,5 m, dải phân cách 2 m" in road.source.warnings[2]
+    lanes = ezdxf.read(io.StringIO(plan_dxf(road, []).decode())).modelspace().query('LWPOLYLINE[layer=="MEP_LAN"]')
+    y = from_wgs84(_PROJECT.crs, (105.90, 20.60))[1]
+    assert {round(e[0][1] - y, 2) for e in lanes} == {-8, -4.5, -1, 1, 4.5, 8}
+
+
+@pytest.mark.parametrize(("turn", "outer"), [(60, "right"), (-60, "left")])
+def test_crown_turns_into_superelevation_and_back(turn: float, outer: str) -> None:
+    curve = {"point": 1, "radius": 100, "superelevation": 4, "runoff": 30}
+    road = _road(_bend(turn), [curve], **FULL)
+    lean = (-4, 4) if turn > 0 else (4, -4)
+    assert [r[1:] for r in _table(road)] == [(-2, -2), lean, lean, (-2, -2)]
+    start = road.alignment.horizontal[1].sta_start
+    slopes = {s.side: s.slope_pct for s in cross_section(road, start).surface}
+    assert slopes.pop(outer) == pytest.approx(1) and list(slopes.values()) == [pytest.approx(-3)]  # giữa đoạn nối
+    # Có hay không có bảng siêu cao, đoạn thẳng vẫn cùng một mặt cắt.
+    plain = _road(_bend(turn), [{"point": 1, "radius": 100}], **FULL)
+    assert cross_section(road, 10).surface == cross_section(plain, 10).surface
+
+
+def test_crowned_curve_does_not_pass_as_superelevated() -> None:
+    project = _PROJECT.model_copy(update={"road_class": "do_thi", "design_speed_kmh": 40})
+    x, y = from_wgs84(_PROJECT.crs, (105.90, 20.60))
+    points = [list(to_wgs84(_PROJECT.crs, p)) for p in [(x, y), (x + 200, y), (x + 200, y + 200), (x + 400, y + 200)]]
+    curves = [{"point": 1, "radius": 60, "spiral": 20, "superelevation": 4}, {"point": 2, "radius": 60}]
+    road = _road(points, curves, **FULL).model_copy(update={"project": project})
+    # Bảng siêu cao có thêm một mốc hai mái nằm giữa đường cong thứ hai.
+    arc = [e for e in road.alignment.horizontal if e.type == "arc"][1]
+    row = road.alignment.superelevation[-1].model_copy(update={"sta": arc.sta_start + arc.length / 2})
+    road.alignment.superelevation.append(row)
+    result = evaluate(road, load_rules(rules_path("do_thi"), allow_unverified=True))
+    found = [v for v in result.violations if v.rule_id == "H-SE-DT"]
+    assert [v.sta_from for v in found] == [pytest.approx(arc.sta_start)]
 
 
 def test_superelevated_road_surface_in_3d() -> None:
