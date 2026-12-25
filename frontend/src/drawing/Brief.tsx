@@ -5,11 +5,11 @@ import type { BridgeDeclaration } from "./bridge";
 import { curvedLine } from "./CurveTable";
 import type { XY } from "./trace";
 
-type Fields = { spans: number[]; lanes: number; lane_width: number; shoulder_width: number; median_width: number; speed: number; radius: number | null;
+type Fields = { spans: number[]; lanes: number; lane_width: number; shoulder_width: number; median_width: number; speed: number; radius: number | null; superelevation: number | null; runoff: number | null;
   clearance: number | null; deck_depth: number; grade_pct: number; ground_m: number };
 type Reply = { fields: Fields; said: string[]; place: string; names: string[]; unread: string[]; by: "rules" | "ai" };
 export type BriefPlan = { needed_m: number; length_m: number | null; grade_pct: number; crest_m: number; sketch: unknown; notes: string[];
-  curves: { point: number; radius: number; spiral: number }[]; bridge: BridgeDeclaration | null };
+  curves: { point: number; radius: number; spiral: number; superelevation: number | null }[]; bridge: BridgeDeclaration | null };
 type Preset = { id: string; label: string; value_m: number; source: string; verified_by: string | null };
 type Key = keyof Fields;
 
@@ -17,7 +17,10 @@ const labels: [Key, string][] = [
   ["clearance", "Tĩnh không dưới cầu (m)"], ["spans", "Các nhịp (m)"], ["lanes", "Số làn mỗi chiều"], ["lane_width", "Bề rộng làn (m)"],
   ["shoulder_width", "Lề mỗi bên (m)"], ["median_width", "Dải phân cách (m)"], ["speed", "Tốc độ thiết kế (km/h)"],
   ["deck_depth", "Chiều cao dầm (m)"], ["grade_pct", "Dốc dọc lớn nhất (%)"], ["ground_m", "Cao độ mặt đất (m)"], ["radius", "Bán kính cong (m)"],
+  ["superelevation", "Siêu cao (%)"], ["runoff", "Đoạn nối siêu cao (m)"],
 ];
+// Được để trống: [nhãn nguồn, gợi ý trong ô]. Siêu cao không bao giờ tự chọn.
+const optional: Partial<Record<Key, [string, string]>> = { radius: ["Tự chọn", "Theo chỗ ngoặt"], superelevation: ["Chưa có", "Khi cong nhỏ"], runoff: ["Chưa có", "Khi không có chuyển tiếp"] };
 const vn = (v: number, digits = 2) => v.toLocaleString("vi-VN", { maximumFractionDigits: digits, useGrouping: false });
 const num = (v: string) => v.trim() ? Number(v.trim().replace(",", ".")) : NaN;
 const problem = (e: unknown) => e instanceof Error && !(e instanceof TypeError) ? e.message : "Không kết nối được máy chủ. Hãy thử lại.";
@@ -59,8 +62,9 @@ export function useBrief(crs: string, points: XY[]) {
     const spans = values.spans.split(/[+;\s]+/).filter(Boolean).map(num);
     const fields = Object.fromEntries(labels.map(([k]) => [k, k === "spans" ? spans : num(values[k])])) as unknown as Fields;
     if (!values.clearance.trim()) { setError(""); return; }
-    if (!values.radius.trim()) fields.radius = null; // để máy chủ chọn theo chỗ ngoặt
-    const bad = labels.find(([k]) => k === "radius" ? Number.isNaN(fields.radius) : k === "spans" ? !spans.length || spans.some(Number.isNaN) : Number.isNaN(fields[k]));
+    const blank = (k: Key) => k in optional && !values[k].trim();
+    for (const k of ["radius", "superelevation", "runoff"] as const) if (blank(k)) fields[k] = null;
+    const bad = labels.find(([k]) => blank(k) ? false : k === "spans" ? !spans.length || spans.some(Number.isNaN) : Number.isNaN(fields[k]));
     if (bad) { setError(`${bad[1]}: hãy nhập số.`); return; }
     const abort = new AbortController(), timer = setTimeout(() => {
       request<BriefPlan>("/drawing/brief/plan", { method: "POST", headers: { "Content-Type": "application/json" }, signal: abort.signal,
@@ -100,9 +104,9 @@ export function BriefForm({ brief, busy, provinces, province, onProvince }: { br
       {reply.by === "ai" && <p className="msg info">AI đã đọc một phần câu này. Hãy kiểm lại từng số.</p>}
       <p>Xem lại từng số. Số ghi <strong>Giả định</strong> do hệ thống tạm chọn, không phải thiết kế.</p>
       <div className="brief-fields">{labels.map(([key, label]) => {
-        const from = edited.has(key) ? "Bạn sửa" : reply.said.includes(key) ? "Trong câu" : key === "clearance" ? "Cần chọn" : key === "radius" ? "Tự chọn" : "Giả định";
+        const from = edited.has(key) ? "Bạn sửa" : reply.said.includes(key) ? "Trong câu" : key === "clearance" ? "Cần chọn" : optional[key]?.[0] ?? "Giả định";
         return <label key={key}>{label} <small data-from={from}>{from}</small>
-          <input inputMode={key === "spans" ? "text" : "decimal"} value={values[key]} placeholder={key === "radius" ? "Theo chỗ ngoặt" : undefined} disabled={busy} onChange={e => brief.set(key, e.target.value)}/></label>;
+          <input inputMode={key === "spans" ? "text" : "decimal"} value={values[key]} placeholder={optional[key]?.[1]} disabled={busy} onChange={e => brief.set(key, e.target.value)}/></label>;
       })}
         <label>Khu vực<select value={province} disabled={busy} onChange={e => onProvince(e.target.value)}>{provinces.map(p => <option key={p}>{p}</option>)}</select></label>
       </div>
@@ -125,8 +129,8 @@ export function BriefBuild({ brief, busy, points, onClear, onUndo, onBuild }: { 
       {!plan ? <p className="muted">{brief.values?.clearance.trim() ? "Đang chờ số liệu hợp lệ." : "Chọn tĩnh không trước để biết đoạn đường cần dài bao nhiêu."}</p> :
         <p className={plan.length_m !== null && !ready ? "msg warning" : ""}>Tuyến cần dài ít nhất <strong>{vn(Math.ceil(plan.needed_m), 0)} m</strong>
           {plan.length_m !== null && <>, đang dài <strong>{vn(plan.length_m, 0)} m</strong></>}.{plan.length_m !== null && !ready && " Hãy chọn tuyến dài hơn, giảm số nhịp hoặc tăng dốc."}</p>}
-      {ready && <p>Dốc lên cầu {vn(plan.grade_pct)} %, mặt cầu cao nhất ở cao độ {vn(plan.crest_m)} m.</p>}
-      {!!plan?.curves.length && <p>Bán kính cong: {plan.curves.map(c => `${vn(c.radius)} m${c.spiral ? ` (chuyển tiếp ${vn(c.spiral)} m)` : ""}`).join(", ")}.</p>}
+      {ready && <p>Dốc lên cầu {vn(plan.grade_pct)} %, tim cầu cao nhất ở cao độ {vn(plan.crest_m)} m.</p>}
+      {!!plan?.curves.length && <p>Bán kính cong: {plan.curves.map(c => `${vn(c.radius)} m${c.spiral ? ` (chuyển tiếp ${vn(c.spiral)} m)` : ""}${c.superelevation ? `, siêu cao ${vn(c.superelevation)} %` : ""}`).join("; ")}.</p>}
       {plan?.notes.map(n => <p key={n} className="msg warning">{n}</p>)}
       {/* Lỗi vị trí hiện ngay cạnh bản đồ, vì ô nhập câu ở xa phía trên. */}
       {points.length > 1 && brief.error && <p className="msg bad">{brief.error}</p>}</div>

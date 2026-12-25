@@ -2,6 +2,7 @@
 
 from itertools import accumulate
 
+import numpy as np
 import pytest
 from app.drawing.checks import run_checks
 from app.drawing.geo import from_wgs84, to_wgs84
@@ -10,6 +11,7 @@ from app.drawing.models import Project
 from app.drawing.rules import PACKS, load_rules
 from app.drawing.sketch import build_sketch
 from app.infra import router as infra_router
+from app.infra.bridge import deck_points
 from app.infra.brief import (
     SPEEDS,
     Brief,
@@ -47,6 +49,9 @@ def _said(brief: Brief) -> dict:
         ("cầu dài 170 m, dầm cao 1,8 m, cao độ nền 5 m, làn rộng 3,5 m",
          {"spans": [34] * 5, "deck_depth": 1.8, "ground_m": 5, "lane_width": 3.5}),
         ("cầu vượt 3 nhịp 30 m, bán kính cong 250 m", {"spans": [30] * 3, "radius": 250}),
+        ("cầu vượt 3 nhịp 30 m, siêu cao 4%, đoạn nối siêu cao 40 m", {"spans": [30] * 3, "superelevation": 4, "runoff": 40}),
+        ("cau vuot 3 nhip 30 m, ban kinh 120 m sieu cao 3,5 phan tram doan noi dai 30 m, do doc 5%",
+         {"spans": [30] * 3, "radius": 120, "superelevation": 3.5, "runoff": 30, "grade_pct": 5}),
         ("Tôi muốn xây một cầu vượt năm nhịp, mỗi nhịp dài 35 mét và tĩnh không 475 cm", {"spans": [35] * 5, "clearance": 4.75}),
     ],
 )
@@ -201,6 +206,61 @@ def test_radius_is_as_large_as_the_bend_allows() -> None:
 def test_impossible_bends_are_explained(moves: tuple, fields: dict, message: str) -> None:
     with pytest.raises(ValueError, match=message):
         make_plan(_bent(*moves, **fields))
+
+
+TIGHT = ((300, 0), (0, 400))
+
+
+@pytest.mark.parametrize("fields", [
+    {"radius": 200, "superelevation": 6, "runoff": 40},
+    {"radius": 120, "superelevation": 4, "runoff": 50, "median_width": 1, "shoulder_width": 1},
+    {"superelevation": 5, "speed": 60, "lane_width": 3.75},  # có chuyển tiếp nên không cần chiều dài đoạn nối
+    {"radius": 60, "superelevation": 6, "runoff": 20, "spans": [30, 40, 30]},  # cong ngắn: cầu dài hơn đường cong
+    {"radius": 200, "superelevation": 6, "runoff": 40, "spans": [30] * 5, "clearance": 3},  # mố sát đất vì mặt cầu nghiêng
+], ids=str)
+def test_tilted_deck_keeps_clearance_under_its_low_edge(fields: dict) -> None:
+    moves = ((900, 0), (300, 850)) if fields.get("speed") == 60 else ((420, 0), (0, 420))
+    request = _bent(*moves, **fields)
+    plan, f = make_plan(request), request.fields
+    assert plan.sketch and plan.bridge and plan.notes == [] and plan.curves[0].superelevation == f.superelevation
+    road = build_sketch(plan.sketch, Project(name="t", crs=CRS, design_speed_kmh=f.speed, road_class="do_thi", terrain="dong_bang"))
+    rules = load_rules(PACKS["do_thi"], allow_unverified=True)
+    found = [v.rule_id for v in run_checks(road, rules, allow_unverified=True) if v.rule_id[0] in "VHX"]
+    assert found == [] and road.alignment.superelevation
+    declare(road, plan.bridge, note="t")
+    ends = list(accumulate(f.spans, initial=plan.bridge.sta_from))
+    main = max(range(len(f.spans)), key=lambda i: f.spans[i] - abs(i - (len(f.spans) - 1) / 2) / 1000)
+    # Đo trên mặt cắt thật của bản mặt cầu, không dùng lại công thức của bản nháp.
+    lowest = min(float(p[2]) for i in range(41) for p in deck_points(road, ends[main] + f.spans[main] * i / 40, f.deck_depth, None)[2])
+    assert f.clearance - 1e-6 <= lowest - f.ground_m < f.clearance + 0.12
+    low = {s: min(float(p[2]) for p in deck_points(road, s, f.deck_depth, None)[2]) for s in (*ends, *np.linspace(0, plan.length_m - 1, 200))}
+    assert min(low[ends[0]], low[ends[-1]]) >= f.ground_m + 1 - 1e-6, "mép thấp ở mố không chìm xuống đất"
+    assert min(low.values()) + f.deck_depth >= f.ground_m + 0.5 - 1e-6, "mép thấp của nền đường vẫn cao hơn đất"
+    flat = make_plan(_bent(*moves, **{**fields, "superelevation": None, "runoff": None}))
+    assert plan.crest_m > flat.crest_m + 0.2 and flat.notes
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({"radius": 200, "superelevation": 4}, "Chỗ ngoặt thứ 1 không có chuyển tiếp. Hãy nhập chiều dài đoạn nối"),
+        ({"radius": 200, "runoff": 40}, "chưa có siêu cao"),
+        ({"radius": 60, "superelevation": 4, "runoff": 100}, "đoạn nối siêu cao 100 m dài hơn đường cong 94.2 m"),
+        ({"radius": 290, "superelevation": 4, "runoff": 40}, "290 m đã nói kèm đoạn nối siêu cao, chỉ vừa khoảng 275 m"),
+    ],
+)
+def test_superelevation_problems_are_explained(fields: dict, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        make_plan(_bent(*TIGHT, **fields))
+
+
+def test_superelevation_only_goes_where_it_is_needed() -> None:
+    fit = make_plan(_bent(*TIGHT, superelevation=4, runoff=40)).curves[0]
+    assert (fit.radius, fit.superelevation, fit.runoff) == (275, 4, 40), "bán kính nhường chỗ cho nửa đoạn nối"
+    wide = make_plan(_bent((700, 0), (650, 250), superelevation=4, runoff=40))
+    assert wide.curves[0].superelevation is None and "chưa được dùng" in wide.notes[0]
+    fast = make_plan(_bent((900, 0), (300, 850), superelevation=4, runoff=40, speed=60))
+    assert fast.curves[0].runoff is None and "trùng với chuyển tiếp" in fast.notes[0]
 
 
 def test_short_route_only_reports_the_length() -> None:
