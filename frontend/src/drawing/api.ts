@@ -221,6 +221,7 @@ export interface PdfConfirmation {
   shoulder_width: number;
   median_width: number;
   crown_pct: number;
+  section_changes: { sta: number; lanes: number; lane_width: number; shoulder_width: number; median_width: number }[];
   profile: { sta: number; elev: number; curve_length?: number }[];
   confirmed: boolean;
 }

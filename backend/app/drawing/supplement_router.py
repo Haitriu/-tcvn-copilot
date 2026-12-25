@@ -86,7 +86,7 @@ def save_supplement(
     store, revision, info, data, model = _bare(settings, id)
     if revision != body.revision:
         raise HTTPException(409, "Bản vẽ đã đổi. Hãy tải lại trang rồi khai lại.")
-    given = Supplement(section=body.section, profile=body.profile)
+    given = Supplement(section=body.section, section_changes=body.section_changes, profile=body.profile)
     try:
         filled = apply_supplement(model, given)
     except ValueError as exc:

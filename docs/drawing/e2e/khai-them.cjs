@@ -42,10 +42,18 @@ const bare = full.replace(/<Profile[\s\S]*?<\/Profile>/, '').replace(/<Feature c
     await shot('mat-cat-trong-tep');
     const save = page.getByTestId('supplement-save');
     assert.equal(await save.isDisabled(), true);
-    const fill = (label, value) => panel.getByLabel(label).fill(value);
+    const fill = (label, value) => panel.getByLabel(label, { exact: true }).fill(value);
     await fill('Số làn mỗi chiều', '2');
     await fill('Bề rộng làn (m)', '3.75');
     await fill('Dốc ngang ra hai mép (%)', '2');
+    // Từ 600 m mở thêm một làn. Dòng mới chép sẵn mặt cắt trước, người dùng chỉ sửa chỗ khác.
+    await panel.getByRole('button', { name: 'Thêm chỗ đổi mặt cắt' }).click();
+    await panel.getByText('Chỗ đổi mặt cắt 1: nhập lý trình.').waitFor();
+    assert.equal(await panel.getByLabel('Bề rộng làn (m), chỗ đổi 1').inputValue(), '3.75');
+    await fill('Từ lý trình (m), chỗ đổi 1', '99999');
+    await panel.getByText('nằm ngoài tuyến dài').waitFor();
+    await fill('Từ lý trình (m), chỗ đổi 1', '600');
+    await fill('Số làn mỗi chiều, chỗ đổi 1', '3');
     await fill('Cao độ đầu (m)', '5');
     await panel.getByText('Nhập cao độ đầu và cuối tuyến.').waitFor();
     await fill('Cao độ cuối (m)', '9');
@@ -55,6 +63,8 @@ const bare = full.replace(/<Profile[\s\S]*?<\/Profile>/, '').replace(/<Feature c
       assert.ok(size.height >= 44, `nút cao ${size.height}`);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'tràn ngang');
     }
+    await panel.getByRole('region', { name: 'Mặt cắt đổi theo đoạn' }).scrollIntoViewIfNeeded();
+    await shot('doi-mat-cat');
     await panel.scrollIntoViewIfNeeded();
     await shot('khai-them');
     await save.click();
@@ -62,8 +72,9 @@ const bare = full.replace(/<Profile[\s\S]*?<\/Profile>/, '').replace(/<Feature c
     await panel.getByText('Sửa mặt cắt ngang và trắc dọc đã khai').waitFor({ timeout: 60000 });
     await page.getByText(/Mặt cắt do người dùng khai/).first().waitFor({ state: 'attached' });
     await panel.locator('summary').click();
-    assert.equal(await panel.getByLabel('Bề rộng làn (m)').inputValue(), '3.75');
-    assert.equal(await panel.getByLabel(/^Lề mỗi bên/).inputValue(), ''); // không khai thì để trống
+    assert.equal(await panel.getByLabel('Bề rộng làn (m)', { exact: true }).inputValue(), '3.75');
+    assert.deepEqual([await panel.getByLabel('Từ lý trình (m), chỗ đổi 1').inputValue(), await panel.getByLabel('Số làn mỗi chiều, chỗ đổi 1').inputValue()], ['600', '3']);
+    assert.equal(await panel.getByLabel('Lề mỗi bên (m), trống nếu không rõ').inputValue(), ''); // không khai thì để trống
     assert.equal(await page.getByText('Thiếu trắc dọc hoặc mặt cắt ngang để dựng thân đường 3D.').count(), 0);
     await page.waitForTimeout(2500);
     await shot('da-khai');

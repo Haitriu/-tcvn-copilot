@@ -178,6 +178,10 @@ main:has(.pdf-plan) { max-width: 1500px; }
 :is(.bridge-form, .profile-table) td:has(button) { width: 40px; }
 :is(.bridge-form, .profile-table) td button { padding: 6px 9px; }
 .profile-table { margin: 12px 0; }
+.section-changes { margin: 12px 0; }
+section.section-changes fieldset { margin: 0 0 10px; padding: 8px 10px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.section-changes button { min-height: 44px; }
+.section-changes .site-dims button { align-self: end; }
 .table-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; margin-bottom: 4px; }
 .profile-chart { margin-top: 10px; }
 .profile-chart svg { display: block; touch-action: pan-y; }

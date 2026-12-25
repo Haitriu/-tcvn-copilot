@@ -192,6 +192,8 @@ def test_picked_distance_is_compared_but_never_scales_the_route(
         ({"shoulder_width": -1}, "bề rộng lề"),
         ({"median_width": 51}, "dải phân cách"),
         ({"crown_pct": 11}, "dốc ngang"),
+        ({"section_changes": [{"sta": 50, "lanes": 0, "lane_width": 3.5}]}, "chỗ đổi mặt cắt"),
+        ({"section_changes": [{"sta": 9999, "lanes": 1, "lane_width": 3.5}]}, "nằm ngoài tuyến"),
         ({"profile": [{"sta": 0, "elev": 5}, {"sta": 200, "elev": 6}]}, "phủ từ lý trình 0"),
         ({"profile": [{"sta": 20, "elev": 5}, {"sta": -1, "elev": 6}]}, "trắc dọc"),
         ({"profile": [{"sta": 0, "elev": 5}, {"sta": 90, "elev": 5}, {"sta": 80, "elev": 6}]}, "tăng dần"),
@@ -244,6 +246,16 @@ def test_declared_section_reaches_the_model(
     model = client.get(f"/drawing/projects/{project_id}/model").json()["model"]
     assert [(e["name"], e["width"], e["slope_pct"]) for e in model["typical_sections"][0]["elements"]] == elements
     assert any(text in w for w in model["source"]["warnings"])
+
+
+def test_section_changes_reach_the_model(client: TestClient, project_id: str) -> None:
+    data = make_plan_pdf()
+    changes = [{"sta": 50, "lanes": 1, "lane_width": 3.25}]
+    assert _send(client, project_id, data, _body(data, section_changes=changes)).status_code == 201
+    client.post(f"/drawing/projects/{project_id}/process")
+    first, second = client.get(f"/drawing/projects/{project_id}/model").json()["model"]["typical_sections"]
+    assert (first["sta_from"], first["sta_to"], second["sta_from"]) == (0, 50, 50)
+    assert second["elements"][0]["width"] == 3.25
 
 
 @pytest.mark.parametrize("name", ["lanes", "lane_width", "profile", "start", "toward", "confirmed"])
