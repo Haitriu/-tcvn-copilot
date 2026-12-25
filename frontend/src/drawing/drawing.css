@@ -224,5 +224,8 @@ main:has(.pdf-plan) { max-width: 1500px; }
 .supplement summary::before { content: "▸"; margin-right: 8px; }
 .supplement[open] summary::before { content: "▾"; }
 .supplement fieldset { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 0; padding: 0; border: 0; }
+.drawn-section { margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.drawn-section table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.drawn-section :is(th, td) { padding: 6px 8px 6px 0; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
 .supplement .check { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 .supplement :is(.site-dims input, button) { min-height: 44px; }

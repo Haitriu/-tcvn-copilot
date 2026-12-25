@@ -157,3 +157,21 @@ def test_declare_through_api_builds_the_surface(client: TestClient) -> None:
 def test_viewer_cannot_declare(client: TestClient) -> None:
     client.headers.update(login_headers(client, "viewer"))
     assert client.post("/drawing/projects/" + "0" * 32 + "/supplement", json={}).status_code == 403
+
+
+def test_drawn_section_is_offered_only_while_the_section_is_missing(client: TestClient) -> None:
+    drawn = """<CrossSects><CrossSect sta="500"><DesignCrossSectSurf name="Mặt đường" side="right">
+    <CrossSectPnt dataFormat="Slope Distance">-2 7.5</CrossSectPnt></DesignCrossSectSurf></CrossSect></CrossSects></Alignment>"""
+
+    def state(text: str) -> dict:
+        project = client.post("/drawing/projects", json=build_model(True).project.model_dump()).json()["id"]
+        upload = client.post(f"/drawing/projects/{project}/files", files={"file": ("a.xml", text.encode())})
+        assert upload.status_code == 200, upload.text
+        return client.get(f"/drawing/projects/{project}/supplement").json()
+
+    shown = state(_BARE.replace("</Alignment>", drawn))["drawn"]
+    assert shown["sta"] == 500 and shown["surfaces"] == [
+        {"name": "Mặt đường", "left": [], "right": [{"start": 0, "end": 7.5, "slope_pct": -2}]}
+    ]
+    assert state(_BARE)["drawn"] is None
+    assert state(_FULL.replace("</Alignment>", drawn))["drawn"] is None
