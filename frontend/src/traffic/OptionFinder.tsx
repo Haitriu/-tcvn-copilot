@@ -93,9 +93,8 @@ export function OptionFinder({ userId, form, body, disabled, bad, onProblems, on
         <div><strong>{label(o, used)}</strong><span>trễ {fmt(o.average_delay_s)} giây/xe</span><small className={o.capacity_scale < 1 ? "traffic-worse" : "muted"}>{capacity(o, used)}</small></div>
         {o.connections.length > 0 && <span className="traffic-options-actions"><button className="s" disabled={disabled || busy || run!.sent !== sent} aria-label={`Dùng ${label(o, used)}`}
           onClick={() => onUse(o.connections, run!.spec, `Cầu vượt ${label(o, used)}`)}>Dùng</button>
-          {/* Phần dựng cầu chỉ có mặt cắt hai chiều. */}
-          {onBuild && o.kind === "two_way" && <button className="s" disabled={disabled || busy || run!.sent !== sent} aria-label={`Dựng 3D ${label(o, used)}`}
-            onClick={() => onBuild({ userId, name: `Cầu vượt ${label({ ...o, kind: "two_way" }, used).replace(", hai chiều", "")}`, ...run!.spec })}>Dựng 3D</button>}</span>}</li>)}</ol>
+          {onBuild && <button className="s" disabled={disabled || busy || run!.sent !== sent} aria-label={`Dựng 3D ${label(o, used)}`}
+            onClick={() => onBuild({ userId, oneWay: o.kind === "one_way", name: `Cầu vượt ${label(o, used).replace(", hai chiều", "")}`, ...run!.spec })}>Dựng 3D</button>}</span>}</li>)}</ol>
       {data.options.length > SHOWN && <button className="s" onClick={() => setAll(!all)}>{all ? "Thu gọn" : `Xem cả ${data.options.length} phương án`}</button>}
       <p className="traffic-disclaimer">{data.label}</p>
       <details><summary>Chưa xét những gì</summary><ul>{data.notes.map((n) => <li key={n}>{n}</li>)}</ul></details>

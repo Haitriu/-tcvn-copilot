@@ -756,17 +756,19 @@ export class Stage {
   }
 
   private steer(dt: number) {
-    const d = this.drive!, { path, width } = this.model!, first = path[0].sta, last = path[path.length - 1].sta, span = last - first;
+    const d = this.drive!, { path, width, one_way } = this.model!, first = path[0].sta, last = path[path.length - 1].sta, span = last - first;
     d.at += d.speed / 3.6 * dt;
     if (d.at > last) d.at = first;
-    const lanes = Math.max(1, Math.floor(width[1] / 3.2)), offset = (lane: number) => width[1] >= 3 ? width[1] / lanes * (Math.min(lane, lanes - 1) + .5) : 0;
+    // Cầu một chiều thì làn trải suốt bề rộng, tính từ mép trái; hai chiều thì chỉ nửa bên phải tim.
+    const room = width[1] + (one_way ? width[0] : 0), lanes = Math.max(1, Math.floor(room / 3.2));
+    const offset = (lane: number) => room >= 3 ? room / lanes * (Math.min(lane, lanes - 1) + .5) - (one_way ? width[0] : 0) : 0;
     this.cars.children.forEach((car, i) => {
-      const u = car.userData as { at: number; back: boolean; side?: number };
-      u.at = i === 0 ? d.at : first + (((u.at - first + (u.back ? -1 : 1) * 11 * dt) % span) + span) % span;
-      const p = this.at(u.at), want = i === 0 ? offset(d.lane) : (u.back ? -1 : 1) * (u.back && width[0] < 3 ? 0 : offset(i % 2 ? 0 : 1));
+      const u = car.userData as { at: number; back: boolean; side?: number }, back = u.back && !one_way;
+      u.at = i === 0 ? d.at : first + (((u.at - first + (back ? -1 : 1) * 11 * dt) % span) + span) % span;
+      const p = this.at(u.at), want = i === 0 ? offset(d.lane) : (back ? -1 : 1) * (back && width[0] < 3 ? 0 : offset(i % 2 ? 0 : 1));
       u.side = u.side === undefined ? want : u.side + (want - u.side) * Math.min(1, dt * 2.5);
       car.position.copy(p.point).addScaledVector(p.right, u.side);
-      car.rotation.z = -THREE.MathUtils.degToRad(p.bearing) + (u.back ? Math.PI : 0);
+      car.rotation.z = -THREE.MathUtils.degToRad(p.bearing) + (back ? Math.PI : 0);
     });
     this.cars.children[0].visible = !d.inside;
     const me = this.at(d.at), ahead = this.at(Math.min(last, d.at + 25)), side = (this.cars.children[0].userData as { side: number }).side;

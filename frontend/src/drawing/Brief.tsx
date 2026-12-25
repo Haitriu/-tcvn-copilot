@@ -6,13 +6,13 @@ import type { BridgeDeclaration } from "./bridge";
 import { curvedLine } from "./CurveTable";
 import type { XY } from "./trace";
 
-type Fields = { spans: number[]; lanes: number; lane_width: number; shoulder_width: number; median_width: number; speed: number; radius: number | null; superelevation: number | null; runoff: number | null;
+type Fields = { one_way: boolean; spans: number[]; lanes: number; lane_width: number; shoulder_width: number; median_width: number; speed: number; radius: number | null; superelevation: number | null; runoff: number | null;
   clearance: number | null; deck_depth: number; grade_pct: number; ground_m: number };
 type Reply = { fields: Fields; said: string[]; place: string; names: string[]; unread: string[]; by: "rules" | "ai" };
 export type BriefPlan = { needed_m: number; length_m: number | null; grade_pct: number; crest_m: number; sketch: unknown; notes: string[];
   curves: { point: number; radius: number; spiral: number; superelevation: number | null }[]; bridge: BridgeDeclaration | null };
 type Preset = { id: string; label: string; value_m: number; source: string; verified_by: string | null };
-type Key = keyof Fields;
+type Key = Exclude<keyof Fields, "one_way">;
 
 const labels: [Key, string][] = [
   ["clearance", "Tĩnh không dưới cầu (m)"], ["spans", "Các nhịp (m)"], ["lanes", "Số làn mỗi chiều"], ["lane_width", "Bề rộng làn (m)"],
@@ -25,12 +25,13 @@ const optional: Partial<Record<Key, [string, string]>> = { radius: ["Tự chọn
 const vn = (v: number, digits = 2) => v.toLocaleString("vi-VN", { maximumFractionDigits: digits, useGrouping: false });
 const num = (v: string) => v.trim() ? Number(v.trim().replace(",", ".")) : NaN;
 const problem = (e: unknown) => e instanceof Error && !(e instanceof TypeError) ? e.message : "Không kết nối được máy chủ. Hãy thử lại.";
-const examples = ["Cầu vượt 5 nhịp, nhịp giữa 50 m, nhịp biên 30 m, 4 làn xe, tĩnh không 4,75 m", "Cầu vượt 3 nhịp 30 m, 2 làn mỗi chiều, tốc độ 60 km/h"];
+const examples = ["Cầu vượt một chiều 2 làn, 3 nhịp 30 m, tĩnh không 4,75 m", "Cầu vượt 5 nhịp, nhịp giữa 50 m, nhịp biên 30 m, 4 làn xe, tĩnh không 4,75 m", "Cầu vượt 3 nhịp 30 m, 2 làn mỗi chiều, tốc độ 60 km/h"];
 
 export function useBrief(crs: string, points: XY[]) {
   const [text, setText] = useState("");
   const [reply, setReply] = useState<Reply>();
   const [values, setValues] = useState<Record<Key, string>>();
+  const [oneWay, setOneWay] = useState(false);
   const [edited, setEdited] = useState<Set<Key>>(new Set());
   const [made, setMade] = useState<{ key: string; plan: BriefPlan }>();
   const [error, setError] = useState("");
@@ -38,7 +39,7 @@ export function useBrief(crs: string, points: XY[]) {
   const [agreed, setAgreed] = useState("");
   const turn = useRef(0);
   // Bản tính và lời xác nhận chỉ có giá trị với đúng bộ số liệu và vị trí này, đổi một số là hết hiệu lực ngay.
-  const key = JSON.stringify([values, crs, points]);
+  const key = JSON.stringify([values, oneWay, crs, points]);
   const plan = made?.key === key ? made.plan : undefined, confirmed = agreed === key;
   const setConfirmed = (yes: boolean) => setAgreed(yes ? key : "");
 
@@ -50,18 +51,21 @@ export function useBrief(crs: string, points: XY[]) {
       const next = await postJson<Reply>("/drawing/brief", { text: sentence });
       if (mine !== turn.current) return;
       const f = next.fields;
-      setReply(next); setEdited(new Set());
+      setReply(next); setEdited(new Set()); setOneWay(f.one_way);
       setValues(Object.fromEntries(labels.map(([k]) => [k, k === "spans" ? f.spans.map(v => vn(v)).join(" + ") : f[k] === null ? "" : vn(f[k] as number)])) as Record<Key, string>);
     } catch (e) { if (mine === turn.current) setError(problem(e)); }
     finally { if (mine === turn.current) setReading(false); }
   }
   function set(key: Key, value: string) { setValues(v => v && { ...v, [key]: value }); setEdited(s => new Set(s).add(key)); }
+  /** Cầu một chiều không có dải phân cách giữa. */
+  function direction(one: boolean) { setOneWay(one); if (one) setValues(v => v && { ...v, median_width: "0" }); }
   function close() { turn.current++; setReply(undefined); setValues(undefined); setMade(undefined); setError(""); setReading(false); setConfirmed(false); setText(""); }
 
   useEffect(() => {
     if (!values) return;
     const spans = values.spans.split(/[+;\s]+/).filter(Boolean).map(num);
     const fields = Object.fromEntries(labels.map(([k]) => [k, k === "spans" ? spans : num(values[k])])) as unknown as Fields;
+    fields.one_way = oneWay;
     if (!values.clearance.trim()) { setError(""); return; }
     const blank = (k: Key) => k in optional && !values[k].trim();
     for (const k of ["radius", "superelevation", "runoff"] as const) if (blank(k)) fields[k] = null;
@@ -80,7 +84,7 @@ export function useBrief(crs: string, points: XY[]) {
     const c = plan.curves.find(x => x.point === i + 1);
     return { radius: c ? String(c.radius) : "", spiral: c ? String(c.spiral) : "", tilt: "", runoff: "" };
   })) : undefined;
-  return { line, text, setText, reply, values, edited, plan, error, reading, confirmed, setConfirmed, read, set, close, open: !!values };
+  return { line, text, setText, reply, values, edited, plan, error, reading, confirmed, setConfirmed, read, set, oneWay, direction, close, open: !!values };
 }
 export type BriefState = ReturnType<typeof useBrief>;
 
@@ -90,8 +94,8 @@ function FromTraffic({ from, plan, busy }: { from: BridgeHandoff; plan?: BriefPl
   const needed = plan && Math.ceil(plan.needed_m), used = num(from.length);
   const send = async (metres: number) => { (await import("../traffic/TrafficPage")).keepBridgeLength(from.userId, metres); setSent(metres); };
   return <div className="msg info" data-testid="from-traffic">
-    <p>Từ trang Giao thông: <strong>{from.name}</strong>. Ở đó đang tính với cầu dài {vn(used)} m, tốc độ {vn(num(from.speed))} km/h, {vn(num(from.capacity), 0)} xe/giờ mỗi chiều.
-      Hãy tự chọn số làn và tốc độ thiết kế, rồi chọn đúng hai đầu đường này trên bản đồ.</p>
+    <p>Từ trang Giao thông: <strong>{from.name}</strong>. Ở đó đang tính với cầu dài {vn(used)} m, tốc độ {vn(num(from.speed))} km/h, {vn(num(from.capacity), 0)} xe/giờ{from.oneWay ? "" : " mỗi chiều"}.
+      Hãy tự chọn số làn và tốc độ thiết kế, rồi chọn đúng hai đầu đường này trên bản đồ{from.oneWay && ", đầu xe đi vào trước"}.</p>
     {needed !== undefined && (sent === needed ? <p>Đã ghi {vn(needed, 0)} m vào trang Giao thông. Dựng xong, hãy mở trang đó và tìm lại hướng làm cầu.</p>
       : Math.abs(needed - used) > used * 0.05 && <><p>Với số liệu này, cầu và hai dốc cần khoảng <strong>{vn(needed, 0)} m</strong>, khác số bên Giao thông.</p>
         <button type="button" className="s" disabled={busy} onClick={() => void send(needed)}>Dùng {vn(needed, 0)} m để tính lại giao thông</button></>)}
@@ -119,7 +123,9 @@ export function BriefForm({ brief, busy, from, provinces, province, onProvince }
       {reply.by === "ai" && <p className="msg info">AI đã đọc một phần câu này. Hãy kiểm lại từng số.</p>}
       {from && <FromTraffic from={from} plan={brief.plan} busy={busy}/>}
       <p>Xem lại từng số. Số ghi <strong>Giả định</strong> do hệ thống tạm chọn, không phải thiết kế.</p>
-      <div className="brief-fields">{labels.map(([key, label]) => {
+      <label className="brief-one-way"><input type="checkbox" checked={brief.oneWay} disabled={busy} onChange={e => brief.direction(e.target.checked)}/> Cầu một chiều</label>
+      <div className="brief-fields">{labels.filter(([key]) => !(brief.oneWay && key === "median_width")).map(([key, name]) => {
+        const label = brief.oneWay && key === "lanes" ? "Tổng số làn" : name;
         const from = edited.has(key) ? "Bạn sửa" : reply.said.includes(key) ? "Trong câu" : key === "clearance" ? "Cần chọn" : optional[key]?.[0] ?? "Giả định";
         return <label key={key}>{label} <small data-from={from}>{from}</small>
           <input inputMode={key === "spans" ? "text" : "decimal"} value={values[key]} placeholder={optional[key]?.[1]} disabled={busy} onChange={e => brief.set(key, e.target.value)}/></label>;
@@ -140,7 +146,8 @@ export function BriefBuild({ brief, busy, points, onClear, onUndo, onBuild }: { 
   const { plan, reply } = brief, ready = !!plan?.sketch && !!plan.bridge;
   return <fieldset disabled={busy} className="site-form"><h2>Chọn vị trí</h2>
     {reply?.place && <p>Bạn muốn đặt cầu <strong>{reply.place}</strong>. Tìm tên ở ô phía trên bản đồ, hoặc tự kéo bản đồ tới đó.</p>}
-    <p>Chạm điểm đầu, từng chỗ đường ngoặt (nếu có), rồi điểm cuối. Cầu nằm giữa tuyến. Hệ thống tự bo cong ở chỗ ngoặt.</p>
+    <p>Chạm điểm đầu, từng chỗ đường ngoặt (nếu có), rồi điểm cuối. Cầu nằm giữa tuyến. Hệ thống tự bo cong ở chỗ ngoặt.
+      {brief.oneWay && <strong> Xe đi từ điểm đầu tới điểm cuối.</strong>}</p>
     <div data-testid="brief-length">
       {!plan ? <p className="muted">{brief.values?.clearance.trim() ? "Đang chờ số liệu hợp lệ." : "Chọn tĩnh không trước để biết đoạn đường cần dài bao nhiêu."}</p> :
         <p className={plan.length_m !== null && !ready ? "msg warning" : ""}>Tuyến cần dài ít nhất <strong>{vn(Math.ceil(plan.needed_m), 0)} m</strong>

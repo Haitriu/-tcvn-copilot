@@ -34,7 +34,8 @@ class BriefFields(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     spans: list[Length] = Field(min_length=1, max_length=60)
-    lanes: int = Field(ge=1, le=5)
+    one_way: bool = False  # xe đi từ điểm đầu tới điểm cuối
+    lanes: int = Field(ge=1, le=5)  # mỗi chiều; cầu một chiều thì là tổng số làn
     lane_width: Length = Field(ge=2, le=6)
     shoulder_width: Length = Field(0, ge=0, le=10)
     median_width: Length = Field(0, ge=0, le=20)
@@ -112,9 +113,17 @@ def _count(text: str) -> int:
     return _COUNTS.get(text) or int(text)
 
 
+_ONE_WAY = re.compile(r"\b(?:cau(?: vuot)?|duong|nhanh|chay|di|loai) (?:mot|1) chieu\b|^\s*(?:mot|1) chieu\s*$")
+
+
 class _Reader:
     def __init__(self) -> None:
         self.found: dict[str, Any] = {}
+
+    def one_way(self, parts: list[str]) -> None:
+        """Biết trước cầu một chiều hay không, vì cách hiểu số làn phụ thuộc vào đó."""
+        if any(_ONE_WAY.search(_plain(p)) for p in parts):
+            self.put("one_way", True)
 
     def put(self, key: str, value: Any) -> None:
         if self.found.setdefault(key, value) != value:
@@ -151,9 +160,23 @@ class _Reader:
             self.put("shoulder_width", _number(m[1], m[2]))
         if m := take(rf"(?:dam|ket cau(?: nhip)?)(?: hop)? (?:cao|day){_IS}{_LEN}"):
             self.put("deck_depth", _number(m[1], m[2]))
+        rest = re.sub(rf"\b{_COUNT} lan(?: xe)? rong\b", r"\1 lan ; lan rong", rest)  # "2 làn rộng 3,5 m" là hai số liệu
         if m := take(rf"(?:moi )?lan(?: xe)?(?: moi lan)? rong{_IS}{_LEN}|be rong lan(?: xe)?{_IS}{_LEN}|rong lan(?: xe)?{_IS}{_LEN}|moi lan(?: xe)? {_LEN}"):
             size = next(i for i in (1, 3, 5, 7) if m[i])
             self.put("lane_width", _number(m[size], m[size + 1]))
+        one_way = self.found.get("one_way")
+        if one_way:
+            if re.search(r"\b(?:moi|hai|2) (?:chieu|huong)\b", rest):
+                raise CommandError("Câu vừa nói cầu một chiều vừa nói hai chiều. Hãy nói lại một loại.")
+            rest = re.sub(r"\b(?:mot|1) chieu\b", " ; ", rest)
+        elif m := re.search(rf"\b{_COUNT} lan(?: xe)? (?:mot|1) chieu\b", rest):
+            said = _count(m[1])
+            raise CommandError(f"“{said} làn một chiều” là cầu một chiều, hay {said} làn cho mỗi chiều? "
+                               f"Hãy nói rõ, ví dụ: cầu vượt một chiều {said} làn.")
+        else:
+            take(r"(?:chay |di )?(?:hai|2) chieu\b")
+        if one_way and (m := take(rf"{_COUNT} lan(?: xe)?\b")):
+            self.put("lanes", _count(m[1]))
         if m := take(rf"{_COUNT} lan(?: xe)?(?: (?:moi|mot) (?:chieu|ben|huong))\b|moi (?:chieu|ben|huong) {_COUNT} lan(?: xe)?\b"):
             self.put("lanes", _count(m[1] or m[2]))
         elif m := take(rf"{_COUNT} lan(?: xe)?\b"):
@@ -257,7 +280,9 @@ def read_brief(text: str) -> Brief:
     reader, unread, place = _Reader(), [], ""
     if _OTHER.search(_plain(text)):
         raise CommandError("Phần này mới dựng được cầu vượt dầm trên đường đô thị, chưa dựng được loại công trình khác.")
-    for part in _split(text):
+    parts = _split(text)
+    reader.one_way(parts)
+    for part in parts:
         if m := _PLACE.search(part):
             # "qua 4 làn xe" không phải địa điểm; địa điểm luôn bắt đầu bằng chữ và nằm cuối ý.
             place, part = place or m[1].strip(), part[: m.start()]
@@ -287,7 +312,7 @@ def ask_ai(llm: LLMProvider, text: str, first: Brief, *, model: str) -> Brief:
             data = extract_json(reply.text)
             if not isinstance(data, dict) or not data.keys() <= BriefFields.model_fields.keys():
                 raise CommandError("Trường ngoài danh sách.")
-            new = {k: v for k, v in data.items() if k not in known and v is not None
+            new = {k: v for k, v in data.items() if k not in known and k != "one_way" and v is not None
                    and all(isinstance(n, (int, float)) and float(n) in backed for n in (v if isinstance(v, list) else [v]))}
             if not new:
                 return first
@@ -411,7 +436,7 @@ def _edge_drop(road: RoadModel, fields: BriefFields, start: float, end: float) -
         return 0.0
     stations = [start, end, *(r.sta for r in table if start < r.sta < end)]
     slopes = [np.interp(stations, [r.sta for r in table], side) for side in ([r.left_pct for r in table], [r.right_pct for r in table])]
-    width = fields.lanes * fields.lane_width + fields.shoulder_width + fields.median_width / 2
+    width = fields.lanes * fields.lane_width / (2 if fields.one_way else 1) + fields.shoulder_width + fields.median_width / 2
     return max(0.0, -float(np.min(slopes))) / 100 * width
 
 
@@ -449,6 +474,8 @@ def make_plan(request: BriefRequest) -> BriefPlan:
     fields = request.fields
     if fields.clearance is None:
         raise ValueError("Hãy chọn tĩnh không dưới cầu.")
+    if fields.one_way and fields.median_width:
+        raise ValueError("Cầu một chiều không có dải phân cách giữa. Hãy để số này bằng 0.")
     limits = _limits(fields.speed)
     spans, total = fields.spans, sum(fields.spans)
     middle = (len(spans) - 1) / 2
@@ -464,7 +491,7 @@ def make_plan(request: BriefRequest) -> BriefPlan:
         curves, notes = _curves(project, [complex(*from_wgs84(request.crs, p)) for p in request.points], fields, limits)
         bent = Sketch(
             points=request.points, source="map", lanes=fields.lanes, lane_width=fields.lane_width, shoulder_width=fields.shoulder_width,
-            median_width=fields.median_width, z_start=0, z_end=0, confirmed=True, curves=curves,
+            median_width=fields.median_width, one_way=fields.one_way, z_start=0, z_end=0, confirmed=True, curves=curves,
         )
         road = build_sketch(bent, project)  # chiều dài thật sau khi bo cong; kiểm luôn vị trí và nét tuyến
         length = road.alignment.horizontal[-1].sta_start + road.alignment.horizontal[-1].length
@@ -487,7 +514,7 @@ def make_plan(request: BriefRequest) -> BriefPlan:
     tops = [(mid - shape.flat / 2), (mid + shape.flat / 2)] if shape.flat else [mid]
     points = [(mid - foot_at, shape.low, shape.foot), *((s, shape.peak, shape.top) for s in tops), (mid + foot_at, shape.low, shape.foot)]
     sketch.profile = [ProfilePoint(sta=s, elev=e, curve_length=c) for s, e, c in points]
-    width = 2 * (fields.lanes * fields.lane_width + fields.shoulder_width) + fields.median_width
+    width = (1 if fields.one_way else 2) * fields.lanes * fields.lane_width + 2 * fields.shoulder_width + fields.median_width
     start = round(mid - before, 2)
 
     def ramp(room: float) -> EndForm | None:

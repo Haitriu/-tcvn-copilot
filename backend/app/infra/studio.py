@@ -15,7 +15,7 @@ from app.drawing.corridor import _GROUPS
 from app.drawing.geo import grid_convergence
 from app.drawing.geometry import elev_at, point_at, tangent_at
 from app.drawing.models import RoadModel
-from app.infra.bridge import BridgePiece, Ground, _stations, barrier_range, bridge_meshes
+from app.infra.bridge import BridgePiece, Ground, _section_at, _stations, barrier_range, bridge_meshes
 from app.infra.models import Bridge, InfraModel
 from app.infra.section import _surface
 
@@ -57,6 +57,7 @@ class StudioModel(BaseModel):
     layers: list[StudioLayer]
     path: list[PathPoint]  # tim mặt đường, cả đoạn ngoài cầu
     joints: list[PathPoint]  # mép các nhịp, gồm hai đầu cầu
+    one_way: bool  # xe chỉ đi theo chiều lý trình tăng
     width: tuple[float, float]  # bề rộng mặt cầu trái, phải tại đầu cầu
     ground: float | None  # cao độ nền so với gốc
     origin: XYZ  # kinh độ, vĩ độ, cao độ thật của gốc
@@ -128,11 +129,14 @@ def _layers(road: RoadModel, stations: list[float], offset: np.ndarray) -> list[
 
         lanes = sorted(((min(s.start[0], s.end[0]), max(s.start[0], s.end[0]), s) for s in strips if s.name == "lan_xe"),
                        key=lambda t: t[0])
+        halves = any(e.name == "lan_xe" and e.side == "center" and (e.count or 1) % 2 for e in _section_at(road, sta).elements)
         marks = []
         for i, (low, high, s) in enumerate(lanes):
             left, right = (s.start, s.end) if s.start[0] < s.end[0] else (s.end, s.start)
             if i == 0 or low - lanes[i - 1][1] > 1e-6:
                 marks.append((left, 0.15, False))
+            if halves and abs(high) < 1e-6:
+                continue  # tim đường nằm giữa một làn, không có vạch
             joined = i + 1 < len(lanes) and lanes[i + 1][0] - high <= 1e-6
             marks.append((right, 0.0 if joined else -0.15, joined))
         return bands(strips) if strips else [], marks, at
@@ -179,6 +183,7 @@ def studio_model(infra: InfraModel, bridge_id: str, ground: Ground = None, notes
                         **_pack(p.mesh.vertices, p.mesh.faces))
             for p in built.pieces
         ],
+        one_way=_section_at(road, bridge.sta_from).one_way(),
         layers=_layers(road, covered, offset),
         path=[_point(road, s, offset) for s in covered],
         joints=[_point(road, s, offset) for s in joints],

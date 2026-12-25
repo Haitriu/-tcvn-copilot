@@ -38,6 +38,7 @@ class SectionInput(_Widths):
     """Mặt cắt từ đầu tuyến. Dốc ngang dùng chung cho cả tuyến."""
 
     crown_pct: FiniteFloat = Field(default=0, ge=0, le=10, description="Dốc ngang từ tim ra hai mép (%)")
+    one_way: bool = Field(default=False, description="Mọi làn cùng đi theo chiều lý trình tăng, `lanes` là tổng số làn.")
 
 
 class SectionChange(_Widths):
@@ -89,6 +90,12 @@ def sections_of(
     given: SectionInput, changes: Sequence[SectionChange], start: float, end: float
 ) -> list[TypicalSection]:
     """Các mặt cắt nối tiếp nhau, phủ kín từ `start` đến `end`."""
+    if given.one_way:
+        if given.right or given.median_width or changes:
+            raise ValueError("Đường một chiều chưa dùng được với dải phân cách, hai bên khác nhau hoặc mặt cắt đổi theo đoạn.")
+        both = section_of(given, given.crown_pct, start, end)
+        elements = [e.model_copy(update={"side": "center"}) if e.name == "lan_xe" else e for e in both.elements]
+        return [both.model_copy(update={"elements": elements})]
     done = [0.0, *(c.sta + c.taper for c in changes)]  # nơi mặt cắt trước đã đủ bề rộng
     for i, (a, b) in enumerate(zip(done[:-1], (c.sta for c in changes), strict=True), 1):
         if b >= end - start:
@@ -133,6 +140,9 @@ def _widths_text(given: _Widths) -> str:
 
 def section_text(given: SectionInput, changes: Sequence[SectionChange]) -> str:
     crown = f"dốc ngang {_num(given.crown_pct)} %" if given.crown_pct else "mặt đường phẳng"
+    if given.one_way:
+        shoulder = f"lề mỗi bên {_num(given.shoulder_width)} m" if given.shoulder_width else "không khai lề"
+        return f"đường một chiều {given.lanes} làn rộng {_num(given.lane_width)} m, {shoulder}, {crown}, dùng cho cả tuyến."
     if not changes:
         return f"{_widths_text(given)}, {crown}, dùng cho cả tuyến."
     parts = [f"từ đầu tuyến {_widths_text(given)}", *(
