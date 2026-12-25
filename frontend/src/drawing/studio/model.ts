@@ -28,7 +28,7 @@ export type StrengthResult = {
 export type CommandResult = {
   form: BridgeDeclaration; changes: { path: string; label: string; old: string; new: string }[]; unread: string[]; by: "rules" | "ai";
 };
-export type SpanLayout = { spans: number[]; depths: number[]; pier_pile_m: number | null; abutment_pile_m: number | null; volumes: Record<"deck" | "body" | "pile" | "barrier" | "approach", number> };
+export type SpanLayout = { sta_from: number; approach_start_m: number | null; approach_end_m: number | null; wall_m: number; spans: number[]; depths: number[]; pier_pile_m: number | null; abutment_pile_m: number | null; volumes: Record<"deck" | "body" | "pile" | "barrier" | "approach", number> };
 export type SpanOptions = { current: SpanLayout; options: SpanLayout[]; notes: string[] };
 export type Version = { revision: string; current: boolean; declared_by: string; declared_at: string; form: BridgeDeclaration };
 
@@ -42,7 +42,7 @@ export const studioApi = (id: string) => {
     preview: (form: BridgeDeclaration | null, signal: AbortSignal) => post<StudioModel>("/preview", form, signal),
     strength: (form: BridgeDeclaration | null, given: StrengthInput, signal: AbortSignal) =>
       post<StrengthResult>("/strength", { form, given }, signal),
-    spans: (form: BridgeDeclaration, given: { clear_sta: number; clear_width: number; depth_max: number }, signal: AbortSignal) =>
+    spans: (form: BridgeDeclaration, given: { clear_sta: number; clear_width: number; depth_max: number; wall_max?: number }, signal: AbortSignal) =>
       post<SpanOptions>("/spans", { form, ...given }, signal),
     command: (form: BridgeDeclaration, text: string) => post<CommandResult>("/command", { form, text }),
     save: (form: BridgeDeclaration) => postJson<{ warnings: string[] }>(base, form),

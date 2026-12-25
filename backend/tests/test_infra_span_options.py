@@ -4,6 +4,7 @@ from copy import deepcopy
 from itertools import accumulate, pairwise
 
 import pytest
+from app.drawing.geometry import elev_at
 from app.infra import span_options
 from app.infra.bridge import BridgeBuildError
 from app.infra.declare import BridgeForm
@@ -23,8 +24,8 @@ def _form(**changes: object) -> dict:
     return form
 
 
-def _find(form: dict | None = None, *, sta: float = 300, width: float = 24, depth: float = 2.0) -> SpanOptions:
-    request = SpanOptionsRequest(form=BridgeForm.model_validate(form or _form()), clear_sta=sta, clear_width=width, depth_max=depth)
+def _find(form: dict | None = None, *, sta: float = 300, width: float = 24, depth: float = 2.0, wall: float | None = None) -> SpanOptions:
+    request = SpanOptionsRequest(form=BridgeForm.model_validate(form or _form()), clear_sta=sta, clear_width=width, depth_max=depth, wall_max=wall)
     return find_layouts(_road(), request)
 
 
@@ -38,6 +39,8 @@ def _volumes(form: dict) -> dict[str, float]:
 def _applied(option: span_options.SpanLayout) -> dict:
     form = _form()
     form["spans"] = [{"length": s, "deck_depth": d, "girder_type": "Dầm hộp", "shape": BOX} for s, d in zip(option.spans, option.depths, strict=True)]
+    form["sta_from"] = option.sta_from
+    form["approach_start"]["length"], form["approach_end"]["length"] = option.approach_start_m, option.approach_end_m
     form["pier"]["foundation"]["piles"] = form["pier"]["foundation"]["piles"] | {"length": option.pier_pile_m}
     form["abutment"]["foundation"]["piles"] = form["abutment"]["foundation"]["piles"] | {"length": option.abutment_pile_m}
     return form
@@ -107,7 +110,7 @@ def test_off_centre_road_gives_unequal_sides() -> None:
 
 @pytest.mark.parametrize(("change", "message"), [
     ({"sta": 250}, "nằm ngoài cầu"), ({"depth": 1.0}, "thấp hơn mọi dầm"), ({"form": _form(pier=None)}, "khai báo trụ trước"),
-    ({"form": _form(id="")}, "thiếu mã cầu"),
+    ({"form": _form(id="")}, "thiếu mã cầu"), ({"form": _form(ground_m=None)}, "cao độ nền"),
 ])
 def test_bad_input_is_explained(change: dict, message: str) -> None:
     with pytest.raises(BridgeBuildError, match=message):
@@ -124,6 +127,41 @@ def test_notes_say_what_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(span_options, "LIMIT", 3)
     few = _find()
     assert len(few.options) == 3 and "mới thử 3 cách" in " ".join(few.notes)
+
+
+def test_shorter_bridge_keeps_the_far_ends_and_the_road_clear() -> None:
+    found = _find(wall=6.5)
+    short = [o for o in found.options if sum(o.spans) < TOTAL - 1e-6]
+    assert short and any(sum(o.spans) == pytest.approx(TOTAL) for o in found.options)
+    road = _road()
+    for o in short:
+        end = o.sta_from + sum(o.spans)
+        assert (o.sta_from - o.approach_start_m, end + o.approach_end_m) == pytest.approx((START - 60, START + TOTAL + 60), abs=1e-6)
+        assert found.current.wall_m <= o.wall_m <= 6.5
+        assert o.wall_m == pytest.approx(max(elev_at(road, o.sta_from), elev_at(road, end)) - 6, abs=0.006)
+        assert o.sta_from + 2 <= 288 and end - 2 >= 312  # mố dài 4 m không lấn vào đường
+        for joint in list(accumulate(o.spans))[:-1]:
+            assert o.sta_from + joint + CAP / 2 <= 288 + 1e-6 or o.sta_from + joint - CAP / 2 >= 312 - 1e-6
+    # Nhịp chính ngắn nhất ôm sát lòng đường cộng xà mũ, làm tròn nửa mét: 287 tới 313.
+    joints = [[o.sta_from + j for j in accumulate(o.spans, initial=0)] for o in short]
+    assert any(287 in j and 313 in j for j in joints)
+    # Khối lượng báo trước vẫn đúng bằng bản dựng lại, kể cả lan can và cọc suy theo tỉ lệ.
+    for o in (min(short, key=lambda o: sum(o.spans)), max(short, key=lambda o: o.abutment_pile_m + o.pier_pile_m)):
+        assert o.volumes == pytest.approx(_volumes(_applied(o)), abs=0.002)
+    assert "đắp cao và dài hơn" in " ".join(found.notes)
+
+
+def test_tall_wall_stops_at_the_road_below() -> None:
+    ends = [(o.sta_from, o.sta_from + sum(o.spans)) for o in _find(wall=20).options]
+    assert max(a for a, _ in ends) == pytest.approx(286) and min(b for _, b in ends) == pytest.approx(314)
+
+
+def test_end_without_an_approach_does_not_move() -> None:
+    options = _find(_form(approach_start=None), wall=6.5).options
+    assert {o.sta_from for o in options} == {START} and any(sum(o.spans) < TOTAL - 1 for o in options)
+    none = _find(_form(approach_start=None, approach_end=None), wall=6.5)
+    assert {round(sum(o.spans), 2) for o in none.options} == {TOTAL} and "Chưa thử được cầu ngắn hơn" in " ".join(none.notes)
+    assert "cầu ngắn hơn" not in " ".join(_find().notes).lower()
 
 
 def test_api_saves_nothing(client: TestClient) -> None:  # noqa: F811

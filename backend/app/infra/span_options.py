@@ -1,4 +1,4 @@
-"""Thử nhiều cách chia nhịp cho cầu đang có, giữ hai đầu cầu và mặt đường (CCR-022).
+"""Thử nhiều cách chia nhịp và chiều dài cho cầu đang có, giữ mặt đường và hai đầu cầu dẫn (CCR-022, CCR-023).
 
 Chỉ trả khối lượng từng cách; xếp theo chi phí là việc của trình duyệt vì đơn giá do người dùng nhập và không gửi
 lên máy chủ. Không có ngưỡng tiêu chuẩn hay tỉ lệ dầm mặc định: chiều cao dầm suy từ chính các nhịp người dùng đã
@@ -12,13 +12,14 @@ from time import monotonic
 
 from pydantic import BaseModel, Field, FiniteFloat
 
+from app.drawing.geometry import elev_at
 from app.drawing.models import RoadModel
 from app.infra.bridge import BridgeBuildError, bridge_meshes
 from app.infra.declare import ALIGNMENT, BridgeForm, _bridge, _check_road, _problems
 from app.infra.models import infra_from_road
 
 #: Quy ước khi tìm, không phải giới hạn kỹ thuật: nhịp ngắn nhất được thử, số cách và thời gian tối đa.
-SHORTEST, LIMIT = 10.0, 40
+SHORTEST, LIMIT = 10.0, 160
 TIME_LIMIT_S = 20.0
 _GROUPS = {"deck": "deck", "pier": "body", "abutment": "body", "footing": "body", "pile": "pile", "barrier": "barrier", "approach": "approach"}
 
@@ -35,9 +36,15 @@ class SpanOptionsRequest(BaseModel):
     clear_sta: FiniteFloat = Field(description="Lý trình tim phần đường bên dưới không được đặt trụ (m).")
     clear_width: FiniteFloat = Field(ge=0, le=500, description="Bề rộng không được đặt trụ (m).")
     depth_max: FiniteFloat = Field(gt=0, le=20, description="Chiều cao dầm lớn nhất (m), để không giảm tĩnh không.")
+    wall_max: FiniteFloat | None = Field(
+        None, gt=0, le=30, description="Khối đắp cầu dẫn được cao tới bao nhiêu ở đầu cầu (m). Bỏ trống thì giữ nguyên hai đầu cầu.")
 
 
 class SpanLayout(BaseModel):
+    sta_from: float
+    approach_start_m: float | None  # chiều dài cầu dẫn; None khi chưa khai
+    approach_end_m: float | None
+    wall_m: float  # chỗ cao hơn trong hai đầu cầu, từ nền tới mặt đường
     spans: list[float]
     depths: list[float]
     pier_pile_m: float | None  # chiều dài cọc trụ, mố; None khi chưa khai cọc
@@ -111,41 +118,77 @@ def _layouts(total: float, low: float, high: float, longest: float) -> Iterator[
 
 
 class _Measure:
-    def __init__(self, road: RoadModel, form: BridgeForm) -> None:
-        self.road, self.form = road, form
-        self.infra = infra_from_road(road.model_copy(deep=True), alignment_id=ALIGNMENT)
+    """Dựng lưới để lấy thể tích. Lan can chạy suốt cầu và cầu dẫn nên không đổi giữa các cách, chỉ đo một lần."""
 
-    def __call__(self, form: BridgeForm) -> tuple[dict[str, float], float, float]:
-        """Thể tích từng khoản, phần kết cấu nhịp trụ nặng nhất đỡ và phần mố đỡ (m³)."""
+    def __init__(self, road: RoadModel, form: BridgeForm) -> None:
+        self.road = road
+        self.infra = infra_from_road(road.model_copy(deep=True), alignment_id=ALIGNMENT)
+        self.barrier = 0.0
+        volumes, _, self.pier_load, self.end_load = self._build(form)
+        self.barrier = volumes["barrier"]
+        self.current = self._layout(form, volumes)
+
+    def _build(self, form: BridgeForm) -> tuple[dict[str, float], dict[str, float], float, float]:
+        """Thể tích từng khoản, cọc theo trụ hoặc mố, phần kết cấu nhịp trụ nặng nhất đỡ và phần mố đỡ (m³)."""
         bridge = _bridge(form)
         _check_road(self.road, bridge)
         self.infra.structures = [bridge]
         volumes, deck = dict.fromkeys(("deck", "body", "pile", "barrier", "approach"), 0.0), [0.0] * len(form.spans)
+        piles = {"pier": 0.0, "abutment": 0.0}
         for piece in bridge_meshes(self.infra, bridge.id, ground=form.ground_m).pieces:
             volume = float(piece.mesh.volume)
             volumes[_GROUPS[piece.kind]] += volume
             if piece.kind == "deck":
                 deck[piece.index] += volume
-        return volumes, max(((a + b) / 2 for a, b in pairwise(deck)), default=0.0), max(deck[0], deck[-1]) / 2
+            elif piece.kind == "pile":
+                piles[piece.owner] += volume
+        return volumes, piles, max(((a + b) / 2 for a, b in pairwise(deck)), default=0.0), max(deck[0], deck[-1]) / 2
+
+    def _layout(self, form: BridgeForm, volumes: dict[str, float]) -> SpanLayout:
+        def pile(part: object) -> float | None:
+            foundation = getattr(part, "foundation", None)
+            return foundation.piles.length if foundation and foundation.piles else None
+
+        ends = form.sta_from, form.sta_from + sum(s.length for s in form.spans)
+        return SpanLayout(
+            sta_from=form.sta_from, approach_start_m=form.approach_start.length if form.approach_start else None,
+            approach_end_m=form.approach_end.length if form.approach_end else None,
+            wall_m=round(max(elev_at(self.road, s) for s in ends) - form.ground_m, 2),
+            spans=[s.length for s in form.spans], depths=[s.deck_depth for s in form.spans], pier_pile_m=pile(form.pier),
+            abutment_pile_m=pile(form.abutment), volumes={k: round(v, 3) for k, v in volumes.items()},
+        )
+
+    def __call__(self, form: BridgeForm) -> SpanLayout:
+        volumes, piles, pier, end = self._build(form.model_copy(update={"barrier": None}))
+        volumes["barrier"] = self.barrier
+        for name, load, base in (("pier", pier, self.pier_load), ("abutment", end, self.end_load)):
+            foundation = getattr(getattr(form, name), "foundation", None)
+            if foundation and foundation.piles and base and load / base > 1 + 1e-6:
+                longer = ceil(foundation.piles.length * load / base * 2 - 1e-6) / 2
+                volumes["pile"] += piles[name] * (longer / foundation.piles.length - 1)  # cọc là lăng trụ
+                foundation.piles.length = longer
+        return self._layout(form, volumes)
 
 
-def _layout(form: BridgeForm, volumes: dict[str, float]) -> SpanLayout:
-    def pile(part: object) -> float | None:
-        foundation = getattr(part, "foundation", None)
-        return foundation.piles.length if foundation and foundation.piles else None
+def _ends(road: RoadModel, form: BridgeForm, clear: tuple[float, float], wall_max: float) -> list[tuple[float, float]]:
+    """Các cặp đầu cầu dời vào trong, tới chỗ khối đắp cao đúng mức cho phép và không chạm phần đường bên dưới."""
+    start, end = form.sta_from, form.sta_from + sum(s.length for s in form.spans)
+    margin = (form.abutment.length if form.abutment else 0) / 2
 
-    return SpanLayout(
-        spans=[s.length for s in form.spans], depths=[s.deck_depth for s in form.spans], pier_pile_m=pile(form.pier),
-        abutment_pile_m=pile(form.abutment), volumes={k: round(v, 3) for k, v in volumes.items()},
-    )
+    def inward(sta: float, step: float, limit: float, wall: float) -> float:
+        while (limit - sta - step) * step >= 0 and elev_at(road, sta + step) - form.ground_m <= wall + 1e-9:
+            sta += step
+        return sta
 
-
-def _longer_piles(form: BridgeForm, name: str, ratio: float) -> bool:
-    foundation = getattr(getattr(form, name), "foundation", None)
-    if ratio <= 1 + 1e-6 or not foundation or not foundation.piles:
-        return False
-    foundation.piles.length = ceil(foundation.piles.length * ratio * 2 - 1e-6) / 2
-    return True
+    lowest = min(elev_at(road, s) for s in (start, end)) - form.ground_m
+    found: list[tuple[float, float]] = []
+    for k in range(1, 5):
+        wall = lowest + (wall_max - lowest) * k / 4
+        a = inward(start, 0.5, clear[0] - margin, wall) if form.approach_start else start
+        b = inward(end, -0.5, clear[1] + margin, wall) if form.approach_end else end
+        if (a, b) not in found and (a, b) != (start, end) and b - a >= SHORTEST:
+            found.append((a, b))
+    return found
 
 
 def find_layouts(road: RoadModel, request: SpanOptionsRequest) -> SpanOptions:
@@ -154,6 +197,8 @@ def find_layouts(road: RoadModel, request: SpanOptionsRequest) -> SpanOptions:
         raise BridgeBuildError(f"Chưa đủ số liệu để dựng cầu: {'; '.join(problems)}.")
     if form.pier is None:
         raise BridgeBuildError("Hãy khai báo trụ trước, vì mỗi cách chia nhịp cần số trụ khác nhau.")
+    if form.ground_m is None:
+        raise BridgeBuildError("Hãy nhập cao độ nền trước, vì chưa có nền thì không tính được trụ, mố và cầu dẫn.")
     total = round(sum(s.length for s in form.spans), 2)
     half = max(form.pier.along, form.pier.cap.along if form.pier.cap else 0) / 2
     centre = request.clear_sta - form.sta_from
@@ -167,33 +212,39 @@ def find_layouts(road: RoadModel, request: SpanOptionsRequest) -> SpanOptions:
     longest = max(
         (x / 10 for x in range(int(SHORTEST * 10), int(total * 10) + 11) if _depth(points, x / 10) <= request.depth_max + 1e-9), default=SHORTEST,
     )
-    low, high = low - half, high + half
     measure = _Measure(road, form)
-    volumes, pier_load, end_load = measure(form)
-    current = _layout(form, volumes)
+    current = measure.current
     # Loại dầm và hình dầm theo nhịp dài nhất đang khai.
     model = max(form.spans, key=lambda s: s.length)
-    seen, found, deadline, cut = {tuple(current.spans)}, [], monotonic() + TIME_LIMIT_S, False
-    for spans in _layouts(total, low, high, longest):
-        if tuple(spans) in seen:
-            continue
-        if len(found) >= LIMIT or monotonic() > deadline:
-            cut = True
-            break
-        seen.add(tuple(spans))
-        draft = form.model_copy(deep=True)
-        draft.spans = [model.model_copy(deep=True, update={"length": s, "deck_depth": _depth(points, s)}) for s in spans]
-        try:
-            volumes, pier, end = measure(draft)
-            changed = [_longer_piles(draft, "pier", pier / pier_load if pier_load else 1), _longer_piles(draft, "abutment", end / end_load if end_load else 1)]
-            if any(changed):
-                volumes, _, _ = measure(draft)
-        except BridgeBuildError:
-            continue  # cách chia này không dựng được với hình dầm đang khai
-        found.append(_layout(draft, volumes))
+    seen, found, deadline, cut = {(form.sta_from, tuple(current.spans))}, [], monotonic() + TIME_LIMIT_S, False
+    clear = form.sta_from + low, form.sta_from + high
+    shorter = _ends(road, form, clear, request.wall_max) if request.wall_max else []
+    for start, end in [(form.sta_from, form.sta_from + total), *shorter]:
+        for spans in _layouts(round(end - start, 2), clear[0] - half - start, clear[1] + half - start, longest):
+            if (start, tuple(spans)) in seen:
+                continue
+            if len(found) >= LIMIT or monotonic() > deadline:
+                cut = True
+                break
+            seen.add((start, tuple(spans)))
+            draft = form.model_copy(deep=True)
+            draft.spans = [model.model_copy(deep=True, update={"length": s, "deck_depth": _depth(points, s)}) for s in spans]
+            draft.sta_from = start
+            if draft.approach_start:
+                draft.approach_start.length += start - form.sta_from
+            if draft.approach_end:
+                draft.approach_end.length += form.sta_from + total - end
+            try:
+                found.append(measure(draft))
+            except BridgeBuildError:
+                continue  # cách chia này không dựng được với hình dầm đang khai
     notes = list(NOTES)
     if cut:
         notes.append(f"Cầu dài nên mới thử {len(found)} cách, chưa hết các cách có thể.")
+    if shorter:
+        notes.append("Cầu ngắn hơn thì khối đắp cao và dài hơn. Chưa xét tường chắn cao đắt hơn trên mỗi khối, lún, ổn định nền đắp và lối đi ngang bị bịt lại.")
+    elif request.wall_max:
+        notes.append("Chưa thử được cầu ngắn hơn: khối đắp ở đầu cầu đã cao tới mức này, sát phần đường bên dưới, hoặc chưa khai cầu dẫn.")
     if len({(s.girder_type, s.shape.model_dump_json() if s.shape else "") for s in form.spans}) > 1:
         notes.append("Các nhịp đang khai nhiều loại dầm. Mọi cách chia mới dùng loại của nhịp dài nhất.")
     if current.pier_pile_m is None:
