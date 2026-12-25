@@ -26,7 +26,14 @@ from app.drawing.parsers.pdf import (
     heading,
     read_pdf_plan,
 )
-from app.drawing.section_input import MAX_CHANGES, SectionChange, SectionInput, section_text, sections_of
+from app.drawing.section_input import (
+    MAX_CHANGES,
+    SectionChange,
+    SectionInput,
+    SideWidths,
+    section_text,
+    sections_of,
+)
 from app.drawing.sketch import require_metric_crs
 from app.infra.models import Provenance
 from app.infra.placement import Placement, apply_placement
@@ -72,6 +79,7 @@ class PdfConfirmation(BaseModel):
     shoulder_width: FiniteFloat = Field(0, ge=0, le=10)
     median_width: FiniteFloat = Field(0, ge=0, le=50)
     crown_pct: FiniteFloat = Field(0, ge=0, le=10)
+    right: SideWidths | None = None  # bên phải khác bên trái
     section_changes: list[SectionChange] = Field(default=[], max_length=MAX_CHANGES)
     profile: list[ProfilePoint] = Field(min_length=2, max_length=500)
     confirmed: Literal[True]

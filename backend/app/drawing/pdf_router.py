@@ -100,7 +100,7 @@ _FIELDS = {
     "page": "trang", "scale": "tỉ lệ", "layer": "lớp", "color": "màu nét", "width": "bề rộng nét",
     "fit_tolerance_pt": "dung sai khớp", "candidate": "ứng viên", "start": "điểm đầu tuyến",
     "toward": "điểm chỉ hướng", "lanes": "số làn", "lane_width": "bề rộng làn",
-    "shoulder_width": "bề rộng lề", "median_width": "dải phân cách", "crown_pct": "dốc ngang", "section_changes": "chỗ đổi mặt cắt", "profile": "trắc dọc",
+    "shoulder_width": "bề rộng lề", "median_width": "dải phân cách", "crown_pct": "dốc ngang", "section_changes": "chỗ đổi mặt cắt", "right": "bên phải mặt cắt", "profile": "trắc dọc",
 }  # fmt: skip
 
 

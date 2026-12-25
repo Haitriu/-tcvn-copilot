@@ -294,8 +294,15 @@ def _undeclared_stretch(model: RoadModel, rule: Rule) -> str | None:
         return None
     name, label = _SECTION_ELEMENTS[rule.check]
     for s in model.typical_sections:
+        where = f"Mặt cắt từ {s.sta_from:.0f} đến {s.sta_to:.0f} m"
         if not any(e.name == name for e in s.elements):
-            return f"Mặt cắt từ {s.sta_from:.0f} đến {s.sta_to:.0f} m chưa khai {label}."
+            return f"{where} chưa khai {label}."
+        if any(e.name == name and e.side == "center" for e in s.elements):
+            continue
+        for side, text in (("left", "trái"), ("right", "phải")):
+            here = {e.name for e in s.elements if e.side in ("both", side)}
+            if "lan_xe" in here and name not in here:
+                return f"{where} chưa khai {label} ở bên {text}."
     return None
 
 

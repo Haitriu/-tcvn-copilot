@@ -206,6 +206,7 @@ export interface PdfPlanResult {
   labels: { kind: "station" | "radius" | "scale"; text: string; along_m: number | null }[];
   warnings: string[];
 }
+interface SideWidths { lanes: number; lane_width: number; shoulder_width: number }
 export interface PdfConfirmation {
   page: number | null;
   scale: number | null;
@@ -221,7 +222,8 @@ export interface PdfConfirmation {
   shoulder_width: number;
   median_width: number;
   crown_pct: number;
-  section_changes: { sta: number; lanes: number; lane_width: number; shoulder_width: number; median_width: number; taper: number }[];
+  right: SideWidths | null;
+  section_changes: { sta: number; lanes: number; lane_width: number; shoulder_width: number; median_width: number; taper: number; right: SideWidths | null }[];
   profile: { sta: number; elev: number; curve_length?: number }[];
   confirmed: boolean;
 }
