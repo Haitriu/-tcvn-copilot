@@ -69,8 +69,26 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     await page.getByRole('tab', { name: 'Đặt cầu' }).click();
     await page.waitForTimeout(1000);
     await shot('ifc-dat-cau', true);
+
+    // LandXML nhiều tuyến: chèn một tuyến phụ trước tuyến mẫu, người dùng chọn tuyến thứ hai.
+    const xml = fs.readFileSync(path.join(__dirname, '../../../samples/drawing/tuyen_sach.xml'), 'utf8');
+    const side = '<Alignment name="Tuyến phụ" staStart="0"><CoordGeom><Line><Start>2300000 500000</Start><End>2300400 500000</End></Line></CoordGeom></Alignment>';
+    await page.getByRole('button', { name: 'Dự án mới' }).click();
+    await project('LandXML nhiều tuyến');
+    await page.getByTestId('drawing-upload').setInputFiles({ name: 'hong.xml', mimeType: 'text/xml', buffer: Buffer.from('<LandXML/>') });
+    await page.getByRole('alert').filter({ hasText: 'LandXML 1.1 hoặc 1.2' }).waitFor();
+    await page.getByTestId('drawing-upload').setInputFiles({ name: 'nhieu_tuyen.xml', mimeType: 'text/xml',
+      buffer: Buffer.from(xml.replace('<Alignment ', side + '<Alignment ')) });
+    await rows.nth(1).waitFor();
+    assert.match(await rows.nth(0).innerText(), /Tuyến phụ[\s\S]*400/);
+    await rows.nth(1).getByRole('radio').check();
+    await shot('landxml-chon-tuyen');
+    await pick.getByRole('button', { name: 'Dùng tuyến này làm tim tuyến' }).click();
+    await pick.waitFor({ state: 'detached' });
+    await page.getByTestId('drawing-process').click();
+    await page.getByRole('button', { name: 'Tải mô hình 3D GLB' }).waitFor({ timeout: 60000 });
     assert.deepEqual(errors, []);
-    console.log('PASS IFC: từ chối tệp hình khối, chọn một trong nhiều tuyến, kiểm và dựng 3D từ IFC.');
+    console.log('PASS IFC: từ chối tệp hình khối, chọn một trong nhiều tuyến, kiểm và dựng 3D từ IFC; chọn tuyến trong LandXML.');
   } catch (error) { await shot('loi', true); throw error; }
   finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

@@ -13,6 +13,7 @@ from typing import BinaryIO, TextIO
 import ezdxf
 import numpy as np
 from app.drawing.geo import in_vietnam, to_wgs84
+from app.drawing.geometry import point_at, sample_stations
 from app.drawing.models import Alignment, Arc, Horizontal, Line, Project, RoadModel, Source, Spiral
 from ezdxf import recover
 from ezdxf.entities import Arc as DxfArc
@@ -195,6 +196,26 @@ class DxfPlan(BaseModel):
     default_layer: bool  # có lớp TIM_TUYEN đọc được, dùng ngay không cần chọn
     candidates: list[DxfCandidate]
     warnings: list[str]
+
+
+def road_candidate(model: RoadModel, name: str, part: int) -> DxfCandidate:
+    """Tóm tắt một tuyến đọc được từ IFC hoặc LandXML để người dùng đối chiếu trên bản đồ."""
+    elements = model.alignment.horizontal
+    length = sum(e.length for e in elements)
+    stations = sample_stations(model, max(5, length / 200))
+    try:
+        line = [to_wgs84(model.project.crs, point_at(model, s)) for s in stations[:: ceil(len(stations) / 400)]]
+    except (ValueError, ProjError):
+        line = []
+    seen = line and all(isfinite(x) and isfinite(y) and in_vietnam(x, y) for x, y in line)
+    return DxfCandidate(
+        layer=name,
+        part=part,
+        length_m=length,
+        segments=sum(e.length > 0 for e in elements),
+        arcs=sum(isinstance(e, Arc) for e in elements),
+        line=line if seen else None,
+    )
 
 
 class _TooLarge(Exception):

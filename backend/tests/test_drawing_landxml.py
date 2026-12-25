@@ -1,19 +1,26 @@
 import re
+from collections.abc import Iterator
 from dataclasses import replace
 from math import degrees, dist
 from pathlib import Path
 
 import pytest
+from app.api.main import create_app
+from app.core.config import Settings
 from app.drawing.checks import evaluate
 from app.drawing.corridor import _crossfall
 from app.drawing.geometry import point_at, tangent_at
 from app.drawing.geometry.tangents import decompose, rebuild, station_map, with_horizontal
 from app.drawing.models import RoadModel
 from app.drawing.optimize import _move_superelevation
-from app.drawing.parsers.landxml import LandXMLError, parse_landxml
+from app.drawing.parsers.landxml import LandXMLError, parse_landxml, read_landxml_plan
 from app.drawing.rules import load_rules, rules_path
 from app.drawing.samples import DEFAULT_DIR, build_model
+from fastapi.testclient import TestClient
 from lxml import etree as ET
+from sqlalchemy.orm import Session
+
+from tests.conftest import login_headers, make_user
 
 SAMPLE = DEFAULT_DIR / "tuyen_mau.xml"
 
@@ -400,3 +407,58 @@ def test_spiral_turning_against_its_arc_is_rejected() -> None:
     assert flipped != geom
     with pytest.raises(LandXMLError, match="Clothoid không khớp cung tròn liền kề"):
         parse_landxml(_file(flipped))
+
+
+def _two(broken: str = "") -> bytes:
+    """Tuyến phụ thẳng 400 m đứng trước, tuyến chính là tuyến sạch."""
+    side = """<Alignment name="Tuyến phụ" staStart="0"><CoordGeom><Line><Start>2300000 500000</Start>
+    <End>2300400 500000</End></Line></CoordGeom></Alignment>"""
+    data = (DEFAULT_DIR / "tuyen_sach.xml").read_text(encoding="utf-8")
+    return data.replace("<Alignment ", side + broken + "<Alignment ", 1).encode()
+
+
+def test_choose_one_of_several_routes() -> None:
+    project = build_model(True).project
+    plan = read_landxml_plan(_two('<Alignment name="Hỏng"/>'), project)
+    assert plan.default_layer is False
+    assert [(c.part, round(c.length_m), c.arcs, bool(c.line)) for c in plan.candidates] == [(1, 400, 0, True), (3, 5000, 2, True)]
+    assert plan.candidates[0].layer == "Tuyến phụ"
+    assert len(plan.warnings) == 1 and "1 tuyến: Hỏng" in plan.warnings[0]
+    main = parse_landxml(_two(), project, part=2)
+    assert main.alignment == parse_landxml(DEFAULT_DIR / "tuyen_sach.xml").alignment
+    assert any("đang dùng tuyến" in w for w in main.source.warnings)
+    first = parse_landxml(_two(), project)
+    assert len(first.alignment.horizontal) == 1 and any("Alignment đầu tiên" in w for w in first.source.warnings)
+    with pytest.raises(LandXMLError, match="không có tuyến thứ 3"):
+        parse_landxml(_two(), project, part=3)
+
+
+def test_plan_of_single_route_needs_no_choice_and_reports_errors() -> None:
+    project = build_model(True).project
+    plan = read_landxml_plan(SAMPLE.read_bytes(), project)
+    assert plan.default_layer is True and len(plan.candidates) == 1
+    with pytest.raises(LandXMLError, match="japaneseCubic"):
+        read_landxml_plan(_file(_geom(build_model(True)).replace('"clothoid"', '"japaneseCubic"')), project)
+
+
+@pytest.fixture
+def client(settings: Settings, db: Session) -> Iterator[TestClient]:
+    make_user(db, "designer", "contributor")
+    with TestClient(create_app(settings)) as client:
+        client.headers.update(login_headers(client, "designer"))
+        yield client
+
+
+def test_route_choice_through_api_survives_processing(client: TestClient) -> None:
+    project = build_model(True).project.model_dump()
+    url = "/drawing/projects/" + client.post("/drawing/projects", json=project).json()["id"]
+    many = {"file": ("nhieu.xml", _two())}
+    plan = client.post(url + "/landxml-plan", files=many)
+    assert plan.status_code == 200 and [c["part"] for c in plan.json()["candidates"]] == [1, 2]
+    assert client.post(url + "/landxml-plan", files={"file": ("a.ifc", b"x")}).status_code == 422
+    assert client.post(url + "/landxml-plan", files={"file": ("a.xml", b"<x/>")}).status_code == 422
+    assert client.post(url + "/files", params={"part": 9}, files=many).status_code == 422
+    assert client.post(url + "/files", params={"part": 2}, files=many).status_code == 200
+    assert client.post(url + "/process").status_code == 200
+    model = client.get(url + "/model").json()["model"]
+    assert len(model["alignment"]["horizontal"]) == 9 and model["source"]["file"] == "nhieu.xml"

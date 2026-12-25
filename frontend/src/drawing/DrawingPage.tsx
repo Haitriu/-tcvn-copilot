@@ -128,12 +128,10 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
     if (mode === "pdf") switchMode("file");
     setDxf(undefined);
     return run("Đang tải bản vẽ lên…", async () => {
-      if (/\.(dxf|ifc)$/i.test(file.name)) {
-        const plan = await readPlan(id, file);
-        if (!plan.default_layer) {
-          setDxf({ file, plan, chosen: null });
-          return;
-        }
+      const plan = await readPlan(id, file);
+      if (!plan.default_layer) {
+        setDxf({ file, plan, chosen: null });
+        return;
       }
       await send(file);
     });

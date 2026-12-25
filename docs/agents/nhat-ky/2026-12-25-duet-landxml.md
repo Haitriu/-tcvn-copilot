@@ -5,3 +5,5 @@
 - CCR-010: đọc siêu cao từ LandXML. Mọi mốc của đoạn nối đi theo đường cong khi tìm phương án.
 - Tiếp theo: đọc được các tệp bị từ chối.
 - CCR-011: đọc LandXML 1.1, đơn vị feet, clothoid nối hai cung, và so vị trí dựng lại với tọa độ trong tệp. Đọc được 8 trên 9 tệp đã thử.
+- Chọn tuyến khi LandXML có nhiều tuyến; đã thử tệp thật có 111 tuyến. Tệp hỏng được báo ngay khi tải lên.
+- Sửa ô chọn tệp tràn khung trên điện thoại, dòng chọn tuyến cao tối thiểu 44 px.

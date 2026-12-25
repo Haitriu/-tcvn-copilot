@@ -11,13 +11,12 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from itertools import pairwise
-from math import atan2, ceil, degrees, dist, hypot, isclose, isfinite, sqrt, tau
+from math import atan2, degrees, dist, hypot, isclose, isfinite, sqrt, tau
 from math import remainder as wrap
 from pathlib import Path
 
 import numpy as np
-from app.drawing.geo import in_vietnam, to_wgs84
-from app.drawing.geometry import _NODES, _WEIGHTS, point_at, sample_stations
+from app.drawing.geometry import _NODES, _WEIGHTS
 from app.drawing.models import (
     Alignment,
     Arc,
@@ -30,9 +29,8 @@ from app.drawing.models import (
     TypicalSection,
     VerticalPoint,
 )
-from app.drawing.parsers.dxf import DxfCandidate, DxfPlan
+from app.drawing.parsers.dxf import DxfPlan, road_candidate
 from app.drawing.parsers.step import Enum, Ref, StepError, StepFile, Typed, Value
-from pyproj.exceptions import ProjError
 
 #: Phần mở rộng của dự án trên IfcAlignment: mỗi thuộc tính là một `TypicalSection` dạng JSON, đơn vị mét.
 SECTION_PSET = "TCVN_MatCatNgang"
@@ -604,24 +602,7 @@ def read_ifc_plan(data: bytes, project: Project) -> DxfPlan:
                 raise
             plan.warnings.append(f"Không dùng được tuyến {layout.name}: {exc}")
             continue
-        elements = model.alignment.horizontal
-        length = sum(e.length for e in elements)
-        stations = sample_stations(model, max(5, length / 200))
-        try:
-            line = [to_wgs84(project.crs, point_at(model, s)) for s in stations[:: ceil(len(stations) / 400)]]
-        except (ValueError, ProjError):
-            line = []
-        seen = line and all(isfinite(x) and isfinite(y) and in_vietnam(x, y) for x, y in line)
-        plan.candidates.append(
-            DxfCandidate(
-                layer=layout.name,
-                part=part,
-                length_m=length,
-                segments=sum(e.length > 0 for e in elements),
-                arcs=sum(isinstance(e, Arc) for e in elements),
-                line=line if seen else None,
-            )
-        )
+        plan.candidates.append(road_candidate(model, layout.name, part))
     return plan
 
 
