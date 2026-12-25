@@ -35,10 +35,29 @@ const out = process.env.E2E_OUT;
     const original = await ids();
 
     await page.getByRole('tab', {name:'Phương án'}).click();
+    // Cho dời đỉnh tuyến: giảm được nhiều hơn, nói rõ dời đâu và chưa xét gì. Mặc định tắt.
+    const shift = page.getByLabel('Cho dời đỉnh tuyến');
+    assert.equal(await shift.isChecked(), false);
+    await shift.check();
+    await page.getByLabel('Dời tối đa (m)').fill('900');
     await page.getByTestId('variants-search').click();
+    await page.getByRole('alert').getByText('từ trên 0 đến 500 m').waitFor();
+    await page.getByLabel('Dời tối đa (m)').fill('150');
+    await page.getByTestId('variants-search').click();
+    const result = page.getByTestId('variants-result');
+    await result.getByText(/^đỉnh tuyến tại Km0\+800 về phía/).waitFor();
+    const shifted = Number((await page.getByTestId('variant-count').innerText()).match(/→ (\d+) vi phạm/)[1]);
+    for (const width of [390, 1180]) {
+      await page.setViewportSize({width, height:760});
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Trang bị tràn ngang');
+      if (out) { fs.mkdirSync(out, {recursive:true}); await shift.scrollIntoViewIfNeeded(); await page.screenshot({path:path.join(out, `doi-dinh-${width}.png`)}); }
+    }
+    await shift.uncheck();
+    await page.getByTestId('variants-search').click();
+    await result.getByText(/^đỉnh tuyến tại/).waitFor({state:'detached'});
     const summary = await page.getByTestId('variant-count').innerText();
     const [, from, to] = summary.match(/(\d+) → (\d+) vi phạm/).map(Number);
-    assert.ok(to < from, summary);
+    assert.ok(to < from && shifted < to, `${summary}; dời đỉnh: ${shifted}`);
     await page.getByRole('img', {name:/So sánh trắc dọc/}).hover();
     await page.getByText(/Lý trình .* m → /).waitFor();
     if (out) { fs.mkdirSync(out, {recursive:true}); await page.screenshot({path:path.join(out, 'variants.png')}); }

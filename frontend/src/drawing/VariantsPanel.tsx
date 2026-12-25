@@ -22,13 +22,14 @@ interface Revision { id: string; filename: string; created_at: string; current: 
 const parameterLabel: Record<string, string> = {
   radius: "Bán kính cung", spiral: "Chuyển tiếp hai đầu", spiral_in: "Chuyển tiếp đầu vào",
   spiral_out: "Chuyển tiếp đầu ra", pvi_elev: "Cao độ đỉnh trắc dọc", vertical_curve: "Chiều dài cong đứng",
+  ip_shift: "Dời đỉnh tuyến",
 };
 const number = new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 });
 const message = (e: unknown) => e instanceof Error && !(e instanceof TypeError) ? e.message : "Không kết nối được máy chủ.";
 
 /** Chỉ vẽ lên bản đồ khi bình đồ thực sự đổi, vì đổi trắc dọc thì hai tim tuyến trùng nhau. */
 function planLine(data: Found, i: number) {
-  const moved = data.variants[i]?.changes.some(c => c.parameter === "radius" || c.parameter.startsWith("spiral"));
+  const moved = data.variants[i]?.changes.some(c => c.parameter === "radius" || c.parameter === "ip_shift" || c.parameter.startsWith("spiral"));
   return moved ? data.centerlines[i].coordinates : null;
 }
 
@@ -63,6 +64,7 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onCh
 }) {
   const base = "/drawing/projects/" + encodeURIComponent(id);
   const [keep, setKeep] = useState({ horizontal: true, vertical: true });
+  const [shift, setShift] = useState({ on: false, limit: "100" });
   const [found, setFound] = useState<{ data: Found; request: unknown }>();
   const [chosen, setChosen] = useState(1);
   const [revisions, setRevisions] = useState<Revision[]>([]);
@@ -95,9 +97,11 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onCh
   }
 
   function search() {
+    const limit = shift.on && keep.horizontal ? Number(shift.limit.trim().replace(",", ".") || NaN) : 0;
+    if (!(limit >= 0 && limit <= 500) || (shift.on && keep.horizontal && !limit)) { setError("Khoảng dời đỉnh tuyến phải là số từ trên 0 đến 500 m."); return; }
     return run("Đang tìm phương án…", async () => {
       setFound(undefined); onPreview(null);
-      const body = { budget: 400, mode, bounds: keep };
+      const body = { budget: limit ? 800 : 400, mode, bounds: { ...keep, ip_shift_max_m: limit } };
       const data = await postJson<Found>(base + "/variants", body);
       if (!alive.current) return;
       setFound({ data, request: body }); setChosen(1);
@@ -129,12 +133,15 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onCh
   return <div className="variants-panel">
     <h3>Phương án giảm vi phạm</h3>
     <p>Hệ thống thử đổi bán kính, chuyển tiếp, cao độ đỉnh trắc dọc và cong đứng rồi chạy lại bộ luật.
-      Điểm đầu, điểm cuối, hướng các đoạn thẳng, số làn và tốc độ giữ nguyên.</p>
+      Điểm đầu, điểm cuối, số làn và tốc độ giữ nguyên. Hướng các đoạn thẳng cũng giữ nguyên, trừ khi bạn cho dời đỉnh tuyến.</p>
     <fieldset className="row" disabled={disabled}>
       <label><input type="checkbox" checked={keep.horizontal} onChange={e => setKeep({ ...keep, horizontal: e.target.checked })}/> Cho đổi bình đồ</label>
       <label><input type="checkbox" checked={keep.vertical} onChange={e => setKeep({ ...keep, vertical: e.target.checked })}/> Cho đổi trắc dọc</label>
+      <label><input type="checkbox" checked={shift.on} disabled={!keep.horizontal} onChange={e => setShift({ ...shift, on: e.target.checked })}/> Cho dời đỉnh tuyến</label>
+      {shift.on && keep.horizontal && <label>Dời tối đa (m) <input className="shift-limit" inputMode="decimal" value={shift.limit} onChange={e => setShift({ ...shift, limit: e.target.value })}/></label>}
       <button type="button" className="p" data-testid="variants-search" onClick={() => void search()}>Tìm phương án</button>
     </fieldset>
+    {shift.on && keep.horizontal && <p className="msg warning">Dời đỉnh là đổi vị trí đường. Hệ thống chưa xét nhà cửa, đất đai và giải phóng mặt bằng ở vị trí mới.</p>}
     {status && <p role="status">{status}</p>}
     {error && <p className="msg bad" role="alert">{error}</p>}
     {found && <div data-testid="variants-result">

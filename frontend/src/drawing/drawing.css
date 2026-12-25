@@ -74,6 +74,7 @@ main:has(.drawing-results) { max-width: 1760px; }
 .clearance-table tr[data-result=insufficient_data] { background: #fff8e0; }
 
 .variants-panel .row label { color: inherit; }
+.drawing .variants-panel .shift-limit { display: inline-block; width: 90px; margin: 0 0 0 6px; min-height: 44px; }
 .variants-panel caption, .clearance-table caption { text-align: left; font-weight: 600; padding: 6px 0; }
 .revision-list { display: grid; gap: 8px; padding-left: 20px; }
 .revision-list li > * { margin-inline-end: 10px; }

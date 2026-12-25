@@ -1,7 +1,7 @@
 """Kiểm thử G5: hình học giữ tiếp tuyến và bộ tìm biến thể tuyến."""
 
 from cmath import exp
-from math import cos, pi, radians, sin, sqrt, tan
+from math import cos, log, pi, radians, sin, sqrt, tan
 
 import pytest
 from app.api.main import create_app
@@ -14,6 +14,7 @@ from app.drawing.geometry.tangents import (
     decompose,
     end_point,
     junction_errors,
+    move_points,
     rebuild,
     station_map,
     tangent_lengths,
@@ -382,6 +383,87 @@ def test_variant_change_directions_are_consistent() -> None:
     assert pvi.before == 44 and pvi.after <= 32 + 1e-9
 
 
+def test_moving_corners_fixes_what_curves_alone_cannot() -> None:
+    model = _sample()
+    kept = search(model, RULES, budget=400)
+    moved = search(model, RULES, budget=400, bounds=Bounds(ip_shift_max_m=150))
+    best = moved.variants[0]
+    assert best.fail_count_after == 3 < kept.variants[0].fail_count_after == 6
+    assert {r.rule_id[0] for r in best.remaining + best.new} == {"X"}, "chỉ còn lỗi mặt cắt ngang"
+    assert not any(c.parameter == "ip_shift" for v in kept.variants for c in v.changes), "mặc định không dời đỉnh"
+    _assert_continuous(best.model)
+    frame, new = decompose(model), decompose(best.model)
+    assert abs(new.start - frame.start) < 1e-6 and abs(new.end - frame.end) < 1e-3
+    shifts = [b.ip - a.ip for a, b in zip(frame.joints, new.joints, strict=True)]
+    changes = {c.variable: c for c in best.changes if c.parameter == "ip_shift"}
+    assert list(changes) == ["ip0"] and max(map(abs, shifts[1:])) < 1e-3
+    assert 0 < abs(shifts[0]) <= 150 and changes["ip0"].after == pytest.approx(abs(shifts[0]), abs=0.01)
+    assert shifts[0].real < -140 and abs(shifts[0].imag) < 60 and changes["ip0"].target.endswith("về phía Tây")
+    # Khoảng dời tính vào độ lệch: 50 m là một đơn vị, cộng với bán kính, chuyển tiếp và phần trắc dọc như cũ.
+    curves = log(450 / 180) + 210 / optimize._LENGTH_SCALE_M
+    assert best.deviation == pytest.approx(kept.variants[0].deviation + curves + abs(shifts[0]) / 50, abs=0.01)
+    # Đỉnh trắc dọc trên đoạn thẳng đầu vẫn cách điểm đầu 400 m, không bị co theo đoạn thẳng ngắn đi.
+    assert best.model.alignment.vertical[1].sta == pytest.approx(400)
+    assert best.model.alignment.vertical[-1].sta == pytest.approx(best.length_after_m, abs=1e-6)
+    assert optimize.SHIFT_NOTE in moved.notes and optimize.SHIFT_NOTE in best.explanation
+    assert "Hướng tuyến tại điểm đầu thay đổi" in best.explanation and "Giữ nguyên IP" not in best.explanation
+
+
+@pytest.mark.parametrize("limit", [5, 20, 60, 300])
+def test_corner_shift_limit_is_respected(limit: float) -> None:
+    model = _sample()
+    frame = decompose(model)
+    for variant in search(model, RULES, budget=300, bounds=Bounds(ip_shift_max_m=limit)).variants:
+        _assert_continuous(variant.model)
+        for a, b in zip(frame.joints, decompose(variant.model).joints, strict=True):
+            assert abs(b.ip - a.ip) <= limit + 1e-3
+
+
+def test_every_tried_shift_is_within_the_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    tried = []
+    real = optimize._run
+    monkeypatch.setattr(optimize, "_run", lambda run, state: tried.append(state) or real(run, state))
+    search(_sample(), RULES, budget=300, bounds=Bounds(ip_shift_max_m=5))
+    sizes = [abs(d) for state in tried for d in optimize._shifts(state).values()]
+    assert 4.8 < max(sizes) <= 5
+
+
+def test_corners_stay_when_curves_are_enough() -> None:
+    model = _synthetic()
+    kept, moved = (search(model, RULES, budget=300, bounds=Bounds(ip_shift_max_m=d)) for d in (0, 200))
+    assert moved.variants == kept.variants
+    locked = search(_sample(), RULES, budget=300, bounds=Bounds(horizontal=False, ip_shift_max_m=200))
+    assert not any(c.parameter == "ip_shift" for v in locked.variants for c in v.changes)
+
+
+def test_points_keep_their_distance_to_the_corner_that_stays() -> None:
+    model = _synthetic()
+    frame = decompose(model)
+    moved = move_points(frame, {0: 60 + 80j})
+    variant = with_horizontal(model, rebuild(model, moved, moved.curves))
+    _assert_continuous(variant)
+    mapping = station_map(model, frame, frame.curves, frame.curves, moved)
+    at = lambda m, s: complex(*point_at(m, s))
+    assert mapping(300) == pytest.approx(300)  # đầu tuyến không dời
+    for sta in (1600, 2300):  # đoạn giữa: đỉnh trước dời, đỉnh sau đứng yên
+        assert abs(at(variant, mapping(sta)) - moved.joints[1].ip) == pytest.approx(abs(at(model, sta) - frame.joints[1].ip), abs=1e-3)
+    for sta in (3700, 4900):  # đoạn cuối không đổi vị trí
+        assert abs(at(variant, mapping(sta)) - at(model, sta)) < 1e-3
+    stations = [mapping(s) for s in range(0, 5001, 25)]
+    assert stations == sorted(stations)
+
+
+def test_split_straight_stays_straight_after_a_shift() -> None:
+    model = _synthetic()
+    first, *rest = model.alignment.horizontal
+    halves = [first.model_copy(update={"length": 400}), first.model_copy(update={"sta_start": 400, "length": 600, "start": point_at(model, 400)})]
+    split = with_horizontal(model, [*halves, *rest])
+    frame = decompose(split)
+    moved = move_points(frame, {0: 100j})
+    assert abs(moved.joints[0].deflection) < 1e-9 and moved.joints[1].ip == frame.joints[1].ip + 100j
+    _assert_continuous(with_horizontal(split, rebuild(split, moved, moved.curves)))
+
+
 # --- API ------------------------------------------------------------------------------------------------------
 
 
@@ -413,6 +495,12 @@ def test_variants_endpoint(settings: Settings, db: Session) -> None:
         assert sorted(p.relative_to(folder) for p in folder.rglob("*")) == before
         assert client.post(url, headers=headers, json={"budget": 0}).status_code == 422
         assert client.post(url, headers=headers, json={"bounds": {"la": 1}}).status_code == 422
+        assert client.post(url, headers=headers, json={"bounds": {"ip_shift_max_m": 501}}).status_code == 422
+        shifted = {"budget": 400, "bounds": {"ip_shift_max_m": 150}}
+        found = client.post(url, headers=headers, json=shifted).json()
+        assert found["variants"][0]["fail_count_after"] == 3
+        applied = client.post(url + "/apply", headers=headers, json={"revision": found["revision"], "rank": 1, "request": shifted})
+        assert applied.status_code == 201, applied.text
         tight = {"bounds": {"horizontal": False, "vertical": False}}
         assert client.post(url, headers=headers, json=tight).json()["found"] is False
         clean = (DEFAULT_DIR / "tuyen_sach.xml").read_bytes()
