@@ -13,10 +13,10 @@ const items: { key: Item; label: string; unit: string }[] = [
 ];
 const STORE = "don-gia-so-bo";
 const group = new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 0 });
-type Prices = Partial<Record<Item | "source", string>>;
+export type Prices = Partial<Record<Item | "source", string>>;
 
 /** Dấu chấm và dấu cách là phân cách hàng nghìn, dấu phẩy là phần lẻ. Trả NaN khi không đọc được. */
-function price(text = "") {
+export function price(text = "") {
   const clean = text.replace(/[\s.]/g, "").replace(",", ".");
   return clean === "" ? undefined : /^\d+(\.\d+)?$/.test(clean) ? Number(clean) : NaN;
 }
@@ -28,9 +28,27 @@ function load(): Prices {
   try { const v = JSON.parse(localStorage.getItem(STORE) ?? "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
 }
 
-export function CostCompare({ rows, chosen }: { rows: Quantities[]; chosen: number }) {
+/** Đơn giá người dùng nhập, nhớ trên trình duyệt này. */
+export function usePrices() {
   const [prices, setPrices] = useState<Prices>(load);
   const save = (next: Prices) => { setPrices(next); try { localStorage.setItem(STORE, JSON.stringify(next)); } catch { /* chỉ mất phần nhớ lại */ } };
+  return [prices, save] as const;
+}
+
+export function PriceFields({ prices, save }: { prices: Prices; save: (next: Prices) => void }) {
+  return <div className="cost-fields">
+    {items.map(i => <label key={i.key}>{i.label} ({i.unit})
+      <input inputMode="decimal" value={prices[i.key] ?? ""} aria-invalid={Number.isNaN(price(prices[i.key]))}
+        onChange={e => save({ ...prices, [i.key]: e.target.value })}
+        onBlur={() => { const v = price(prices[i.key]); if (v !== undefined && !Number.isNaN(v)) save({ ...prices, [i.key]: group.format(v) }); }}/></label>)}
+    <label>Nguồn đơn giá<input value={prices.source ?? ""} maxLength={200} onChange={e => save({ ...prices, source: e.target.value })}/></label>
+  </div>;
+}
+
+/** `ranked`: đơn giá đã được nhập ở phần tìm phương án, ở đây chỉ hiện kết quả. */
+export function CostCompare({ rows, chosen, prices, save, ranked }: {
+  rows: Quantities[]; chosen: number; prices: Prices; save: (next: Prices) => void; ranked: boolean;
+}) {
   const values = items.map(i => ({ ...i, value: price(prices[i.key]) }));
   const wrong = values.some(v => Number.isNaN(v.value));
   const used = values.filter(v => v.value !== undefined && !Number.isNaN(v.value));
@@ -38,16 +56,10 @@ export function CostCompare({ rows, chosen }: { rows: Quantities[]; chosen: numb
   const counted = used.filter(u => rows.every(r => r[u.key] !== null));
   const missing = used.filter(u => !counted.includes(u));
   const totals = rows.map(r => counted.reduce((sum, u) => sum + (r[u.key] as number) * u.value!, 0));
-  return <details className="cost-compare" data-testid="cost-compare">
+  return <details key={String(ranked)} className="cost-compare" data-testid="cost-compare" open={ranked || undefined}>
     <summary>So chi phí sơ bộ</summary>
-    <p className="muted">Nhập đơn giá bạn có, khoản nào chưa biết thì để trống. Hệ thống không tự điền đơn giá. Số bạn nhập chỉ lưu trên máy này.</p>
-    <div className="cost-fields">
-      {items.map(i => <label key={i.key}>{i.label} ({i.unit})
-        <input inputMode="decimal" value={prices[i.key] ?? ""} aria-invalid={Number.isNaN(price(prices[i.key]))}
-          onChange={e => save({ ...prices, [i.key]: e.target.value })}
-          onBlur={() => { const v = price(prices[i.key]); if (v !== undefined && !Number.isNaN(v)) save({ ...prices, [i.key]: group.format(v) }); }}/></label>)}
-      <label>Nguồn đơn giá<input value={prices.source ?? ""} maxLength={200} onChange={e => save({ ...prices, source: e.target.value })}/></label>
-    </div>
+    {!ranked && <><p className="muted">Nhập đơn giá bạn có, khoản nào chưa biết thì để trống. Hệ thống không tự điền đơn giá. Số bạn nhập chỉ lưu trên máy này.</p>
+      <PriceFields prices={prices} save={save}/></>}
     {wrong && <p className="msg bad" role="alert">Đơn giá phải là số không âm, ví dụ 120.000.</p>}
     {!wrong && counted.length > 0 && <div className="clearance-table"><table>
       <caption>Chi phí các khoản đã nhập</caption>

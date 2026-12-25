@@ -1,9 +1,10 @@
 """API đề xuất biến thể tuyến (G5). Tìm phương án không ghi gì; áp dụng thì tạo phiên bản mới."""
 
+from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 from sqlalchemy.orm import Session
 
 from app.auth.deps import get_current_user, require_role
@@ -31,10 +32,27 @@ from app.drawing.models import LineString, RoadModel, RuleMode
 from app.drawing.optimize import Bounds, Proposal, search
 from app.drawing.router import record_upload
 from app.drawing.rules import load_rules, rules_path
+from app.infra import store as infra_store
 
 router = APIRouter(prefix="/drawing", tags=["drawing"])
 _SETTINGS = Annotated[Settings, Depends(get_settings)]
 MAX_BUDGET = 1000
+
+
+class Prices(BaseModel):
+    """Đơn giá do người dùng nhập. Hệ thống không có đơn giá mặc định."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    cut: FiniteFloat = Field(ge=0, le=1e9, description="Đào đất (đồng/m³).")
+    fill: FiniteFloat = Field(ge=0, le=1e9, description="Đắp đất (đồng/m³).")
+    surface: FiniteFloat = Field(0, ge=0, le=1e9, description="Mặt đường (đồng/m²).")
+
+    @model_validator(mode="after")
+    def _some(self) -> "Prices":
+        if not (self.cut or self.fill):
+            raise ValueError("Cần đơn giá đào hoặc đắp lớn hơn 0")
+        return self
 
 
 class VariantRequest(BaseModel):
@@ -45,6 +63,7 @@ class VariantRequest(BaseModel):
     mode: RuleMode = "demo"
     max_variants: int = Field(3, ge=1, le=10)
     houses: KnownBuildings | None = Field(None, description="Nhà quanh tuyến, để ưu tiên phương án chạm ít nhà.")
+    prices: Prices | None = Field(None, description="Đơn giá, để ưu tiên phương án rẻ hơn khi số vi phạm như nhau.")
 
 
 class VariantsResult(Proposal):
@@ -114,7 +133,36 @@ def _current(settings: Settings, key: str) -> tuple[pipeline.LocalStorage, str, 
         raise HTTPException(422, f"Không đọc được bản vẽ: {exc}") from exc
 
 
-def _propose(model: RoadModel, request: VariantRequest) -> Proposal:
+def _has_bridge(settings: Settings, key: str) -> bool:
+    store = pipeline.LocalStorage(settings.data_dir / "drawing")
+    try:
+        return bool(infra_store.load(store, key).structures)
+    except FileNotFoundError:
+        return False
+
+
+def _cost(settings: Settings, model: RoadModel, prices: Prices) -> Callable[[RoadModel], float | None]:
+    try:
+        dem = DEM(settings.drawing_dem_path or DEFAULT_DEM)
+    except (OSError, ValueError) as exc:
+        raise ValueError("chưa có địa hình, nên chưa chọn được theo chi phí") from exc
+    step = max(20, sum(e.length for e in model.alignment.horizontal) / 60)  # thưa hơn bảng kết quả để tìm nhanh
+
+    def cost(candidate: RoadModel) -> float | None:
+        volume = earthwork(candidate, dem, step)
+        area = pavement_m2(candidate) if prices.surface else 0
+        if volume is None or area is None or volume.covered_m < 0.999 * volume.length_m:
+            return None
+        return volume.cut_m3 * prices.cut + volume.fill_m3 * prices.fill + area * prices.surface
+
+    return cost
+
+
+def _propose(settings: Settings, id: str, model: RoadModel, request: VariantRequest) -> Proposal:
+    if request.prices and _has_bridge(settings, id):
+        raise ValueError(
+            "dự án có cầu, mà hệ thống chưa tách được đào đắp dưới cầu. Hãy bỏ chọn ưu tiên rẻ hơn rồi tìm lại"
+        )
     return search(
         model,
         load_rules(rules_path(model.project.road_class), allow_unverified=True),
@@ -123,6 +171,7 @@ def _propose(model: RoadModel, request: VariantRequest) -> Proposal:
         mode=request.mode,
         max_variants=request.max_variants,
         houses=house_counter(model, request.houses) if request.houses else None,
+        cost=_cost(settings, model, request.prices) if request.prices else None,
     )
 
 
@@ -149,12 +198,12 @@ def propose_variants(
     request = request or VariantRequest()
     _, revision, model = _current(settings, id)
     try:
-        proposal = _propose(model, request)
+        proposal = _propose(settings, id, model, request)
     except ValueError as exc:
         raise HTTPException(422, f"Không tìm được phương án: {exc}") from exc
     lines = [alignment_geojson(v.model, _step(v.model))[0] for v in proposal.variants]
     before, after = _earthworks(settings, model, [v.model for v in proposal.variants])
-    if before:
+    if before and not request.prices:
         proposal.notes.append(EARTHWORK_NOTE)
     return VariantsResult(
         project_id=id,
@@ -207,7 +256,11 @@ def apply_variant(
     store, revision, model = _current(settings, id)
     if revision != body.revision:
         raise HTTPException(409, "Bản vẽ đã đổi sau khi tìm phương án. Hãy tìm lại phương án.")
-    chosen = next((v for v in _propose(model, body.request).variants if v.rank == body.rank), None)
+    try:
+        proposal = _propose(settings, id, model, body.request)
+    except ValueError as exc:
+        raise HTTPException(422, f"Không tìm được phương án: {exc}") from exc
+    chosen = next((v for v in proposal.variants if v.rank == body.rank), None)
     if chosen is None:
         raise HTTPException(404, "Không có phương án với thứ hạng này.")
     name = f"phuong-an-{body.rank}.json"
