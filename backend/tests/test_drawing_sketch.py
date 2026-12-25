@@ -1,15 +1,21 @@
 import io
+import itertools
 from math import cos, dist, pi, radians, sin
 
 import ezdxf
 import pytest
 from app.api.main import create_app
 from app.core.config import Settings
+from app.drawing.checks import evaluate
+from app.drawing.corridor import corridor_meshes
 from app.drawing.geo import from_wgs84, to_wgs84
 from app.drawing.geometry import point_at
 from app.drawing.geometry.tangents import decompose, junction_errors
+from app.drawing.optimize import propose_variants
+from app.drawing.rules import load_rules, rules_path
 from app.drawing.samples import build_model
 from app.drawing.sketch import Sketch, build_sketch
+from app.infra.section import cross_section
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
@@ -154,3 +160,115 @@ def test_curves_that_overlap_or_do_nothing() -> None:
         _road(zigzag, [{"point": i, "radius": 51} for i in (1, 2)])
     with pytest.raises(ValueError, match="đi thẳng"):
         _road(_bend(0), [{"point": 1, "radius": 100}])
+
+
+def _table(road) -> list[tuple[float, float, float]]:
+    return [(r.sta, r.left_pct, r.right_pct) for r in road.alignment.superelevation]
+
+
+@pytest.mark.parametrize(("turn", "left"), [(60, -4), (-60, 4)])
+def test_superelevation_leans_into_the_curve(turn: float, left: float) -> None:
+    curve = {"point": 1, "radius": 100, "superelevation": 4}
+    road = _road(_bend(turn), [curve | {"runoff": 30}])
+    arc = road.alignment.horizontal[1]
+    end = arc.sta_start + arc.length
+    assert [r[0] for r in _table(road)] == pytest.approx([arc.sta_start - 15, arc.sta_start + 15, end - 15, end + 15])
+    assert [r[1:] for r in _table(road)] == [(0, 0), (left, -left), (left, -left), (0, 0)]
+    # Mép phía bụng thấp hơn tim 4 % của 3,5 m, mép phía lưng cao hơn chừng đó. Đường thẳng vẫn phẳng.
+    middle = {s.side: s.end[1] - 5 for s in cross_section(road, arc.sta_start + arc.length / 2).surface}
+    inner, outer = ("left", "right") if turn > 0 else ("right", "left")
+    assert middle[inner] == pytest.approx(-0.14) and middle[outer] == pytest.approx(0.14)
+    assert {s.slope_pct for s in cross_section(road, 10).surface} == {0}
+    assert abs(cross_section(road, arc.sta_start).surface[0].slope_pct) == pytest.approx(2)
+
+    with_spiral = _road(_bend(turn), [curve | {"spiral": 40}])
+    first, arc, last = with_spiral.alignment.horizontal[1:4]
+    assert [r[0] for r in _table(with_spiral)] == pytest.approx(
+        [first.sta_start, arc.sta_start, last.sta_start, last.sta_start + 40])
+    assert any("Siêu cao do người dùng nhập" in w for w in with_spiral.source.warnings)
+    assert not any("Chưa xác định siêu cao" in w for w in with_spiral.source.warnings)
+
+
+def test_superelevated_road_surface_in_3d() -> None:
+    road = _road(_bend(60), [{"point": 1, "radius": 100, "spiral": 40, "superelevation": 6}])
+    pavement = corridor_meshes(road).meshes["mat_duong"]
+    assert pavement.bounds[:, 2] == pytest.approx([-0.21, 0.21])  # 6 % của 3,5 m, gốc ở cao độ tim 5 m
+
+
+def test_adjoining_curves_share_one_flat_point() -> None:
+    x, y = from_wgs84(_PROJECT.crs, (105.90, 20.60))
+    def zigzag(gap: float) -> list:
+        return [list(to_wgs84(_PROJECT.crs, p)) for p in [(x, y), (x + 200, y), (x + 200, y + gap), (x + 400, y + gap)]]
+
+    curves = [{"point": i, "radius": 49, "superelevation": 5, "runoff": 20} for i in (1, 2)]
+    # Đoạn thẳng giữa hai cung dài gap − 98 m, hai nửa đoạn nối cần 20 m.
+    rows = _table(_road(zigzag(118.0001), curves))
+    assert [r[2] for r in rows] == [0, 5, 5, 0, -5, -5, 0] or [r[2] for r in rows] == [0, 5, 5, 0, 0, -5, -5, 0]
+    assert all(b[0] > a[0] for a, b in itertools.pairwise(rows))
+    with pytest.raises(ValueError, match="trước đỉnh 2 dài 12.0 m nhưng các đoạn nối siêu cao cần 20 m"):
+        _road(zigzag(110), curves)
+    # Chỉ khai ở đỉnh 1: đoạn nối vẫn không được lấn vào đường cong thứ hai.
+    with pytest.raises(ValueError, match="trước đỉnh 2 dài 7.0 m nhưng các đoạn nối siêu cao cần 10 m"):
+        _road(zigzag(105), [curves[0], {"point": 2, "radius": 49}])
+    # Chuyển tiếp của đường cong trước cũng chiếm chỗ: 118 − 49 − (49,34 + 9,99) = 9,7 m.
+    with pytest.raises(ValueError, match="trước đỉnh 2 dài 9.7 m nhưng các đoạn nối siêu cao cần 10 m"):
+        _road(zigzag(118), [{"point": 1, "radius": 49, "spiral": 20, "superelevation": 5}, curves[1]])
+    one = _road(zigzag(118), [curves[0], {"point": 2, "radius": 49}])
+    assert len(_table(one)) == 4 and any("Chưa khai siêu cao ở đỉnh 2" in w for w in one.source.warnings)
+
+
+@pytest.mark.parametrize(("extra", "message"), [
+    ({"superelevation": 4}, "hãy nhập chiều dài đoạn nối"),
+    ({"runoff": 20}, "chưa có siêu cao"),
+    ({"superelevation": 4, "spiral": 40, "runoff": 20}, "trùng với chuyển tiếp"),
+    ({"superelevation": 4, "runoff": 120}, "dài hơn đường cong 104.7 m"),
+])
+def test_impossible_superelevation_is_explained(extra: dict, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        _road(_bend(60), [{"point": 1, "radius": 100} | extra])
+
+
+def test_runoff_must_fit_at_both_ends() -> None:
+    # Cung R 340 lấy 196,3 m trên mỗi cánh 200 m, còn 3,7 m cho nửa đoạn nối 10 m.
+    with pytest.raises(ValueError, match="trước đỉnh 1 dài 3.7 m"):
+        _road(_bend(60), [{"point": 1, "radius": 340, "superelevation": 4, "runoff": 20}])
+    x, y = from_wgs84(_PROJECT.crs, (105.90, 20.60))
+    points = [list(to_wgs84(_PROJECT.crs, p)) for p in [(x, y), (x + 200, y), (x + 200, y + 50)]]
+    with pytest.raises(ValueError, match="cuối tuyến dài 5.0 m nhưng đoạn nối siêu cao cần 10 m"):
+        _road(points, [{"point": 1, "radius": 45, "superelevation": 4, "runoff": 20}])
+
+
+@pytest.mark.parametrize(("pct", "status"), [(5, "pass"), (7, "fail"), (None, "insufficient_data")])
+def test_existing_rule_reads_the_declared_superelevation(pct: float | None, status: str) -> None:
+    project = _PROJECT.model_copy(update={"road_class": "do_thi", "design_speed_kmh": 40})
+    curve = {"point": 1, "radius": 100, "spiral": 40, "superelevation": pct}
+    road = _road(_bend(60), [curve]).model_copy(update={"project": project})
+    outcomes = {o.rule_id: o.status for o in evaluate(road, load_rules(rules_path("do_thi"), allow_unverified=True)).outcomes}
+    assert outcomes["H-SE-DT"] == status
+
+
+@pytest.mark.parametrize("extra", [{"spiral": 20}, {"runoff": 20}])
+def test_variant_moves_superelevation_with_the_curve(extra: dict) -> None:
+    project = _PROJECT.model_copy(update={"road_class": "do_thi", "design_speed_kmh": 40})
+    road = _road(_bend(60), [{"point": 1, "radius": 55, "superelevation": 5} | extra])
+    road = road.model_copy(update={"project": project})
+    rules = load_rules(rules_path("do_thi"), allow_unverified=True)
+    best = propose_variants(road, rules, budget=60)[0]
+    curve = decompose(best.model).curves[0]
+    assert curve.radius == 60  # tối thiểu của luật ở 40 km/h
+    # Bảng của phương án trùng với bảng của tuyến vẽ thẳng bằng bán kính mới.
+    drawn = _road(_bend(60), [{"point": 1, "radius": 60, "superelevation": 5} | extra | (
+        {"spiral": curve.spiral_in} if "spiral" in extra else {})])
+    assert [r[1:] for r in _table(best.model)] == [r[1:] for r in _table(drawn)]
+    assert [r[0] for r in _table(best.model)] == pytest.approx([r[0] for r in _table(drawn)], abs=1e-3)
+
+
+def test_variant_without_room_for_the_runoff_is_dropped() -> None:
+    # Cánh dài 35,1 m: cung R 55 lấy 31,75 m, cung R 60 lấy 34,64 m nên không còn chỗ cho 2 m đoạn nối.
+    project = _PROJECT.model_copy(update={"road_class": "do_thi", "design_speed_kmh": 40})
+    rules = load_rules(rules_path("do_thi"), allow_unverified=True)
+    points = _bend(60, 35.1)
+    for extra, found in (({}, True), ({"superelevation": 5, "runoff": 4}, False)):
+        road = _road(points, [{"point": 1, "radius": 55} | extra]).model_copy(update={"project": project})
+        variants = propose_variants(road, rules, budget=60)
+        assert any(decompose(v.model).curves[0].radius >= 60 for v in variants) is found

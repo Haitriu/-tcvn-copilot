@@ -1,7 +1,8 @@
 import type { XY } from "./trace";
 import { metres } from "./ProfileChart";
 
-export type CurveRow = { radius: string; spiral: string };
+export type CurveRow = { radius: string; spiral: string; tilt: string; runoff: string };
+const blank: CurveRow = { radius: "", spiral: "", tilt: "", runoff: "" };
 type Bend = { turn: number; scale: XY; at: XY; u: XY; v: XY };
 type Curve = { radius: number; spiral: number; shift: number; lead: number; tangent: number; length: number };
 
@@ -37,7 +38,10 @@ function curveOf(row: CurveRow | undefined, turn: number): Curve | null {
 
 export const parseCurves = (points: XY[], rows: CurveRow[]) => bends(points).flatMap((b, i) => {
   const c = curveOf(rows[i], b.turn);
-  return c ? [{ point: i + 1, radius: c.radius, spiral: c.spiral }] : [];
+  if (!c) return [];
+  const tilt = rows[i].tilt.trim() ? Number(rows[i].tilt) : undefined;
+  // Có chuyển tiếp thì đoạn nối siêu cao trùng với chuyển tiếp, không gửi chiều dài riêng.
+  return [{ point: i + 1, radius: c.radius, spiral: c.spiral, superelevation: tilt, runoff: tilt && !c.spiral ? Number(rows[i].runoff) : undefined }];
 });
 
 /** Chiều dài tuyến sau khi thay các góc gãy bằng đường cong đã khai. */
@@ -59,6 +63,12 @@ export function curveError(points: XY[], rows: CurveRow[]): string {
     if (Math.abs(b.turn) < 1e-4) return `${name}: tuyến đi thẳng qua đây nên không cần bán kính.`;
     if (c.spiral >= c.radius * Math.abs(b.turn))
       return `${name}: chuyển tiếp phải ngắn hơn ${metres(c.radius * Math.abs(b.turn))} m.`;
+    if (row.tilt.trim()) {
+      const tilt = Number(row.tilt), runoff = Number(row.runoff), round = c.length - 2 * c.spiral;
+      if (!(tilt > 0 && tilt <= 15)) return `${name}: siêu cao phải lớn hơn 0 và không quá 15 %.`;
+      if (!c.spiral && !(runoff > 0)) return `${name}: nhập chiều dài đoạn nối siêu cao, vì đường cong không có chuyển tiếp.`;
+      if (!c.spiral && runoff > round) return `${name}: đoạn nối siêu cao dài hơn đường cong ${metres(round)} m.`;
+    }
     taken[i] += c.tangent; taken[i + 1] += c.tangent;
   }
   const short = sizes.findIndex((size, i) => taken[i] > size);
@@ -96,7 +106,7 @@ export function CurveTable({ points, rows, onChange }: { points: XY[]; rows: Cur
   if (!corners.length) return null;
   const problem = curveError(points, rows);
   const edit = (i: number, key: keyof CurveRow, value: string) =>
-    onChange(corners.map((_, k) => ({ ...(rows[k] ?? { radius: "", spiral: "" }), ...(k === i ? { [key]: value } : {}) })));
+    onChange(corners.map((_, k) => ({ ...(rows[k] ?? blank), ...(k === i ? { [key]: value } : {}) })));
   return <section className="profile-table" aria-label="Đường cong nằm">
     <div className="table-heading"><strong>Đường cong nằm</strong></div>
     <table><thead><tr><th>Đỉnh</th><th>Góc ngoặt</th><th>Bán kính (m)</th><th>Chuyển tiếp (m)</th></tr></thead>
@@ -105,6 +115,14 @@ export function CurveTable({ points, rows, onChange }: { points: XY[]; rows: Cur
           <td key={key}><input type="number" step="any" min="0" aria-label={`${label} tại đỉnh ${i + 1}`} value={rows[i]?.[key] ?? ""}
             placeholder="Không" onChange={e => edit(i, key, e.target.value)} /></td>)}
       </tr>)}</tbody></table>
+    {corners.some((_, i) => rows[i]?.radius.trim()) && <table aria-label="Siêu cao"><thead><tr><th>Đỉnh</th><th>Siêu cao (%)</th><th>Đoạn nối (m)</th></tr></thead>
+      <tbody>{corners.map((_, i) => rows[i]?.radius.trim() ? <tr key={i}><td>{i + 1}</td>
+        <td><input type="number" step="any" min="0" max="15" aria-label={`Siêu cao tại đỉnh ${i + 1}`} value={rows[i].tilt}
+          placeholder="Không" onChange={e => edit(i, "tilt", e.target.value)} /></td>
+        <td>{Number(rows[i].spiral) > 0 ? "Theo chuyển tiếp" : <input type="number" step="any" min="0" aria-label={`Đoạn nối siêu cao tại đỉnh ${i + 1}`}
+          value={rows[i].runoff} disabled={!rows[i].tilt.trim()} placeholder="Chiều dài" onChange={e => edit(i, "runoff", e.target.value)} />}</td>
+      </tr> : null)}</tbody></table>}
+    {corners.some((_, i) => rows[i]?.radius.trim()) && <p className="muted">Siêu cao là độ nghiêng mặt đường về phía bụng đường cong. Đoạn nối là chỗ mặt đường nghiêng dần từ phẳng.</p>}
     <p className="muted">Để trống bán kính thì tuyến gãy góc tại đỉnh đó, và một số luật cùng tầm nhìn trên bình đồ sẽ báo thiếu dữ liệu.</p>
     {problem && <p className="msg warning" role="alert">{problem}</p>}
   </section>;

@@ -312,7 +312,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
         </div>
         {mode==="map"&&<CurveTable points={route} rows={curves} onChange={rows=>{setCurves(rows);setConfirmed(false);}}/>}
         <ProfileTable length={routeLength(route,curves)} zStart={dims.z_start} zEnd={dims.z_end} rows={profile} onChange={rows=>{setProfile(rows);setConfirmed(false);}}/>
-        <p className="msg warning">Mô hình sơ bộ, trắc dọc {profile.length?"theo các đỉnh bạn nhập":"nối thẳng hai cao độ"}, mặt đường phẳng. Chưa có siêu cao và lề. Cầu khai báo sau khi dựng tuyến, ở thẻ “Đặt cầu”.</p>
+        <p className="msg warning">Mô hình sơ bộ, trắc dọc {profile.length?"theo các đỉnh bạn nhập":"nối thẳng hai cao độ"}, mặt đường phẳng{curves.some(c=>c.radius.trim()&&c.tilt.trim())?" ngoài đoạn có siêu cao. Chưa có lề":". Chưa có siêu cao và lề"}. Cầu khai báo sau khi dựng tuyến, ở thẻ “Đặt cầu”.</p>
         <label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Tôi đã kiểm tra vị trí, nét tuyến và thông số.</label>
         </>}
         {area.length>0&&area.length<3&&<p>Chọn thêm điểm để khép vùng hoặc xóa vùng.</p>}

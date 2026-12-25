@@ -37,6 +37,7 @@ export interface Drawing {
       start_station: number;
       horizontal: { sta_start: number; length: number }[];
       vertical: { sta: number; elev: number; curve_length?: number | null }[];
+      superelevation: { sta: number; left_pct: number; right_pct: number }[];
     };
     typical_sections: unknown[];
   };
