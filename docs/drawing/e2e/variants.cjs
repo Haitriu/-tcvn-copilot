@@ -47,8 +47,49 @@ const out = process.env.E2E_OUT;
     const result = page.getByTestId('variants-result');
     await result.getByText(/^đỉnh tuyến tại Km0\+800 về phía/).waitFor();
     const shifted = Number((await page.getByTestId('variant-count').innerText()).match(/→ (\d+) vi phạm/)[1]);
+    // Đếm nhà: chỉ hỏi bản đồ khi bấm; máy chủ bản đồ bận thì báo, không đếm danh sách thiếu.
+    const houses = page.getByTestId('route-houses');
+    const countHouses = houses.getByRole('button', {name:'Đếm nhà trên tuyến'});
+    let asked = 0, busyMap = true;
+    await page.route('https://overpass-api.de/**', r => {
+      asked++;
+      if (busyMap) return r.fulfill({json:{elements:[], remark:'runtime error: Query timed out'}});
+      const query = new URLSearchParams(r.request().postData()).get('data');
+      const lines = [...query.matchAll(/way\["building"\]\(around:\d+,([^)]*)\)/g)].map(m => m[1].split(',').map(Number));
+      assert.ok(lines.length >= 2, 'Phải hỏi cả tuyến cũ và tuyến mới');
+      const pairs = line => line.flatMap((v, i) => i % 2 ? [] : [[v, line[i + 1]]]);
+      const away = ([lat, lon], line) => Math.min(...pairs(line).slice(1).map(([y, x], i) => {
+        const [v, u] = pairs(line)[i], dy = y - v, dx = x - u;
+        const t = Math.max(0, Math.min(1, ((lat - v) * dy + (lon - u) * dx) / (dy * dy + dx * dx)));
+        return Math.hypot(lat - v - t * dy, lon - u - t * dx);
+      }));
+      // Nhà vuông 2 m tại đỉnh của tuyến này nằm xa tuyến kia nhất.
+      const square = (line, other, d = .00001) => {
+        const [lat, lon] = pairs(line).reduce((p, q) => away(q, other) > away(p, other) ? q : p);
+        return [[-d,-d],[-d,d],[d,d],[d,-d],[-d,-d]].map(([a, b]) => ({lat:lat + a, lon:lon + b}));
+      };
+      return r.fulfill({json:{elements:[
+        {type:'way', id:1, tags:{building:'yes', name:'Nhà cũ'}, geometry:square(lines[0], lines[1])},
+        {type:'relation', id:2, tags:{building:'yes', name:'Nhà mới'}, members:[{type:'way', ref:3, role:'outer', geometry:square(lines[1], lines[0])}]},
+        {type:'way', id:3, tags:{building:'yes'}, geometry:square(lines[1], lines[0])},
+        {type:'way', id:4, tags:{building:'yes'}, geometry:square(lines[1], lines[0]).slice(0, 3)},
+      ]}});
+    });
+    assert.equal(asked, 0);
+    await countHouses.click();
+    await houses.getByRole('alert').getByText('Chưa lấy được nhà từ OpenStreetMap').waitFor();
+    busyMap = false;
+    await countHouses.click();
+    await houses.getByText('Phương án 1', {exact:true}).waitFor();
+    assert.match(await houses.innerText(), /Bản đang xem\s+1\s+0[\s\S]*Phương án 1\s+1\s+1/); // nhà cũ nay chỉ còn ở sát mép
+    await houses.getByText('Chỗ phương án 1 chạm nhà').click();
+    await houses.getByRole('listitem').getByText('Nhà mới').waitFor();
+    assert.equal(await houses.getByRole('listitem').count(), 1);
+    await houses.getByText('Bỏ qua 1 đường bao').waitFor();
     for (const width of [390, 1180]) {
       await page.setViewportSize({width, height:760});
+      assert.ok(await houses.locator('.clearance-table').evaluate(e => e.scrollWidth <= e.clientWidth + 1), 'Bảng đếm nhà bị khuất cột');
+      if (out) { fs.mkdirSync(out, {recursive:true}); await houses.scrollIntoViewIfNeeded(); await page.screenshot({path:path.join(out, `nha-${width}.png`)}); }
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Trang bị tràn ngang');
       if (out) { fs.mkdirSync(out, {recursive:true}); await shift.scrollIntoViewIfNeeded(); await page.screenshot({path:path.join(out, `doi-dinh-${width}.png`)}); }
     }

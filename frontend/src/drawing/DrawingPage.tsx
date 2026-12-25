@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useMemo, lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { createProject, processProject, uploadFile, readPlan, sendArea, sendSketch, saveDrawing, openReport, loadProject, type DxfCandidate, type DxfPlan, type Position, type RecentProject, type RuleMode } from "./api";
 import { RuleCoverage, RuleModeSelect } from "./RuleCoverage";
 import { RecentProjects } from "./RecentProjects";
@@ -70,7 +70,9 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
   const onPicker = useCallback((next:Picker|null)=>setPicker(()=>next), []);
   const [tab,setTab] = useState<Tab>("rules");
   const [preview,setPreview] = useState<Position[]|null>(null);
+  const [houses,setHouses] = useState<Obstacle[]>([]);
   const [obstacles,setObstacles] = useState<Obstacle[]>([]);
+  const marked = useMemo(()=>[...obstacles,...houses],[obstacles,houses]);
   const [findings,setFindings] = useState<ClearanceFinding[]>([]);
   useEffect(()=>{setBridge(null);setAnchor(null);onPicker(null);setObstacles([]);setFindings([]);setPreview(null);setTab("rules");},[id,onPicker]);
   const [result, setResult] = useState<Awaited<ReturnType<typeof processProject>>>();
@@ -388,7 +390,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
     {result && <SupplementPanel id={id} version={result} busy={!!busy} onSaved={()=>void reload(false)}/>}
     {result && <div className="drawing-results">
       <MapViewer area={area} onSelect={id=>{setSelection({id});setTab("rules");}} id={id} drawing={result.drawing} violations={result.violations} selection={selection}
-        onOverview={() => setSelection({})} picker={picker} anchor={anchor} bridge={bridge} obstacles={obstacles} findings={findings} compare={preview} />
+        onOverview={() => setSelection({})} picker={picker} anchor={anchor} bridge={bridge} obstacles={marked} findings={findings} compare={preview} />
       <div className="drawing-tools">
         <div role="tablist" aria-label="Các bước làm việc" className="drawing-tabs">
           {tabs.map(([key,label])=><button key={key} type="button" role="tab" id={"tab-"+key} aria-controls={"panel-"+key}
@@ -405,7 +407,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
         </div>
         <div role="tabpanel" id="panel-variants" aria-labelledby="tab-variants" hidden={tab!=="variants"}>
           <VariantsPanel key={id} id={id} active={tab==="variants"} mode={ruleMode} busy={!!busy} profile={result.drawing.model.alignment.vertical as Pvi[]}
-            onPreview={setPreview} onChanged={reload}/>
+            onPreview={setPreview} onHouses={setHouses} onChanged={reload}/>
         </div>
         <div role="tabpanel" id="panel-place" aria-labelledby="tab-place" hidden={tab!=="place"}>
           <BridgeForm key={"bridge-"+id} id={id} drawing={result.drawing} bridge={bridge} version={studioSaves} onBridge={setBridge} onStudio={()=>setStudio(true)}/>

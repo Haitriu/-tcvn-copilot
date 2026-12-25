@@ -11,6 +11,15 @@ from app.auth.models import User
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
 from app.drawing import pipeline
+from app.drawing.buildings import (
+    MAX_BUILDINGS,
+    NOTE,
+    Building,
+    RouteBuildings,
+    route_buildings,
+    search_line,
+    search_reach,
+)
 from app.drawing.earthwork import EARTHWORK_NOTE, Earthwork, earthwork
 from app.drawing.geo import DEFAULT_DEM, DEM, alignment_geojson
 from app.drawing.models import LineString, RoadModel, RuleMode
@@ -40,6 +49,23 @@ class VariantsResult(Proposal):
     # Đào đắp sơ bộ của bản hiện tại và từng phương án; None khi thiếu địa hình hoặc mặt cắt.
     earthwork: Earthwork | None
     variant_earthworks: list[Earthwork | None]
+    # Để trình duyệt hỏi bản đồ nhà ở quanh: tim rút gọn của bản hiện tại rồi tới từng phương án, và bán kính (m).
+    search_lines: list[LineString]
+    search_reach_m: float
+
+
+class BuildingsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    revision: str = Field(description="Phiên bản đã dùng khi tìm phương án.")
+    variants: list[RoadModel] = Field(default_factory=list, max_length=10)
+    buildings: list[Building] = Field(max_length=MAX_BUILDINGS)
+
+
+class BuildingsResult(BaseModel):
+    current: RouteBuildings
+    variants: list[RouteBuildings]  # cùng thứ tự với yêu cầu
+    note: str = NOTE
 
 
 class ApplyRequest(BaseModel):
@@ -124,8 +150,25 @@ def propose_variants(
         centerlines=lines,
         earthwork=before,
         variant_earthworks=after,
+        search_lines=[search_line(m) for m in (model, *(v.model for v in proposal.variants))],
+        search_reach_m=search_reach([model]),
         **proposal.model_dump(),
     )
+
+
+@router.post("/projects/{id}/variants/buildings", dependencies=[Depends(require_role("contributor"))])
+def count_buildings(id: str, body: BuildingsRequest, settings: _SETTINGS) -> BuildingsResult:
+    """Đếm nhà nằm trong hoặc sát mặt đường của bản hiện tại và từng phương án. Không ghi gì."""
+    _, revision, model = _current(settings, id)
+    if revision != body.revision:
+        raise HTTPException(409, "Bản vẽ đã đổi sau khi tìm phương án. Hãy tìm lại phương án.")
+    try:
+        return BuildingsResult(
+            current=route_buildings(model, body.buildings),
+            variants=[route_buildings(v, body.buildings) for v in body.variants],
+        )
+    except ValueError as exc:
+        raise HTTPException(422, f"Không đếm được nhà trên tuyến: {exc}") from exc
 
 
 @router.post("/projects/{id}/variants/apply", status_code=201, dependencies=[Depends(require_role("contributor"))])
