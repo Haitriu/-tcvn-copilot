@@ -25,6 +25,7 @@ from app.drawing.geometry import point_at
 from app.drawing.models import RoadModel
 from app.drawing.rules import ClearancePreset, SightLimit, load_clearances, load_sight
 from app.drawing.sketch import require_metric_crs
+from app.infra import brief as briefs
 from app.infra import export, store
 from app.infra import placement as pl
 from app.infra.bridge import BridgeBuildError, bridge_meshes, build_bridge
@@ -358,6 +359,37 @@ def bridge_strength(id: str, request: StrengthRequest, settings: _SETTINGS) -> S
     try:
         return estimate(infra, bridge, request.given)
     except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+class BriefText(BaseModel):
+    text: str = Field(min_length=1, max_length=500)
+
+
+@router.post("/brief", dependencies=_VIEW)
+def brief(
+    request: BriefText, settings: _SETTINGS, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(get_current_user)],
+) -> briefs.Brief:
+    """Đọc câu mô tả cầu vượt mới thành số liệu. Không tạo dự án. AI chỉ được gọi khi bộ đọc câu còn phần chưa hiểu."""
+    try:
+        first = briefs.read_brief(request.text)
+    except CommandError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    llm = provider_for(settings, user.id, db) if first.unread else None
+    if llm is None or isinstance(llm, FakeLLM):
+        return first
+    try:
+        return briefs.ask_ai(llm, request.text, first, model=settings.llm_model_judge)
+    except LLMError:
+        return first  # phần chưa hiểu vẫn được liệt kê cho người dùng
+
+
+@router.post("/brief/plan", dependencies=_VIEW)
+def brief_plan(request: briefs.BriefRequest) -> briefs.BriefPlan:
+    """Trắc dọc và cầu nháp từ số liệu đã xem lại. Không lưu; chưa đủ hai điểm thì chỉ báo chiều dài cần có."""
+    try:
+        return briefs.make_plan(request)
+    except (ValueError, CRSError, ProjError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
 

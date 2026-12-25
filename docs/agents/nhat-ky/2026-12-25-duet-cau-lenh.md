@@ -1,0 +1,7 @@
+# Nhật ký Duet · 25/12/2026 · dựng cầu vượt từ một câu
+
+- Người dùng gửi video CineCAD AI và nhờ học vào hệ thống. Đã xem lời thoại, hình và trang giới thiệu; không tải bộ cài.
+- Thêm ô "Dựng cầu vượt từ một câu" ở đầu mục Duyệt bản vẽ (CCR-015).
+- Test chạy trọn từ câu tới tuyến, luật và cầu với mọi tốc độ thiết kế. E2E chạy khổ máy tính và iPhone 13 giả lập.
+- Tìm ra khi viết test: với tốc độ 80 và 100 km/h, bước nâng đỉnh cầu tăng vô hạn khi dốc còn quá lớn; giờ kéo dài đoạn dốc trước.
+- CI bắt được khe hở: vừa sửa số thì dấu xác nhận cũ còn hiệu lực trong chốc lát. Giờ dấu xác nhận gắn với đúng bộ số đã xem.

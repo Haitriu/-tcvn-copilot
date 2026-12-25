@@ -101,6 +101,8 @@ workflow_tests() {
   E2E_OUT="$(out variants)" node docs/drawing/e2e/variants.cjs
   node docs/drawing/e2e/traffic.cjs
   E2E_OUT="$(out ai-plan)" node docs/drawing/e2e/ai-plan.cjs
+  E2E_OUT="$(out brief)" node docs/drawing/e2e/brief.cjs
+  E2E_PHONE=1 E2E_OUT="$(out brief)" node docs/drawing/e2e/brief.cjs
   E2E_OUT="$(out flyover)" node docs/drawing/e2e/flyover.cjs
   E2E_OUT="$(out studio)" node docs/drawing/e2e/studio.cjs
   STUDIO_PHONE=1 E2E_OUT="$(out studio)" node docs/drawing/e2e/studio.cjs

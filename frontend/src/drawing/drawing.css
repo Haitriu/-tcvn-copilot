@@ -229,3 +229,18 @@ main:has(.pdf-plan) { max-width: 1500px; }
 .drawn-section :is(th, td) { padding: 6px 8px 6px 0; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
 .supplement .check { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 .supplement :is(.site-dims input, button) { min-height: 44px; }
+
+/* Dựng cầu vượt từ một câu. */
+.brief-line { display: flex; gap: 8px; align-items: stretch; }
+.brief-line textarea { flex: 1; min-width: 0; min-height: 56px; font: inherit; padding: 10px 12px; border-radius: 10px; border: 1px solid #b8c2cc; resize: vertical; }
+.brief-line button { min-height: 44px; }
+.brief-examples { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.brief-examples button { text-align: left; white-space: normal; min-height: 44px; }
+.brief-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; margin: 12px 0; }
+.brief-fields label { display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; }
+.brief-fields input, .brief-fields select { width: 100%; min-height: 44px; box-sizing: border-box; }
+.brief-fields small { font-weight: 600; color: #8a4b00; }
+.brief-fields small[data-from="Trong câu"], .brief-fields small[data-from="Bạn sửa"] { color: #17653a; }
+.brief-fields small[data-from="Cần chọn"] { color: #b3261e; }
+.brief > button { min-height: 44px; }
+@media (max-width: 600px) { .brief-line { flex-direction: column; } .brief-fields { grid-template-columns: 1fr 1fr; } }
