@@ -120,8 +120,11 @@ open({str(pid)!r}, "w").write(str(child.pid)); child.wait()""")
     with pytest.raises(LLMUnavailable, match="không trả lời"):
         PersonalProvider(Choice("claude", "", 1)).generate("s", "u", model="")
     assert monotonic() - started < 15  # tiến trình con còn sống sẽ giữ đầu ra và làm lượt gọi treo thêm
-    stat = Path(f"/proc/{pid.read_text()}/stat")
-    assert not stat.exists() or stat.read_text().rsplit(")", 1)[1].split()[0] == "Z"
+    try:  # tiến trình có thể biến mất ngay giữa lúc đọc, nên không hỏi exists() trước
+        state = Path(f"/proc/{pid.read_text()}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (FileNotFoundError, ProcessLookupError):
+        state = "gone"
+    assert state in ("gone", "Z")
 
 
 def test_missing_command(bin_dir: Path) -> None:
