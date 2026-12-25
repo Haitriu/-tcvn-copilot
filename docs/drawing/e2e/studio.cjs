@@ -242,6 +242,22 @@ fs.mkdirSync(out, { recursive: true });
     await input('Bề rộng không đặt trụ (m)').fill('30');
     await list.getByText('Hãy tìm lại', { exact: false }).waitFor();
     assert.equal(await option.first().getByRole('button').isEnabled(), false);
+    // Cho đắp cao hơn thì có thêm cầu ngắn hơn, hai đầu cầu dẫn đứng yên.
+    await input('Bề rộng không đặt trụ (m)').fill('24');
+    await input('Đắp cao tối đa ở đầu cầu (m)').fill('6');
+    await studio.getByText('Cần đơn giá của khối đắp cầu dẫn', { exact: false }).waitFor();
+    await rate('Khối đắp cầu dẫn').fill('100.000');
+    const shortReply = page.waitForResponse(r => r.url().endsWith('/infra/bridge/spans') && r.ok());
+    await button('Tìm cách chia nhịp').click();
+    const shorter = await (await shortReply).json();
+    assert.ok(shorter.options.some(o => reach(o) < reach(shorter.current) - 5 && o.wall_m <= 6));
+    const row = option.filter({ hasText: 'cầu dài' }).first(); await row.waitFor();
+    const said = value(await row.innerText()), metres = Number((await row.innerText()).match(/cầu dài ([\d,]+) m/)[1].replace(',', '.'));
+    assert.ok(metres < reach(shorter.current));
+    await list.scrollIntoViewIfNeeded(); await shot('12-cau-ngan-hon');
+    await redraw(() => row.getByRole('button').click());
+    assert.ok(Math.abs(value(await studio.getByTestId('studio-cost-total').innerText()) - said) < .001 * said, 'Cầu ngắn hơn phải đúng chi phí đã báo');
+    await redraw(() => button('Hoàn tác').click());
     let stepFile;
     for (const [name, file, head] of [['STL để in 3D', 'cau-1-200.stl', null], ['3MF để in 3D', 'cau-1-200.3mf', 'PK'], ['STEP mở bằng CAD', 'cau.step', 'ISO-10303-21;'], ['Ảnh góc nhìn này', 'cau.png', '\x89PNG']]) {
       const [saved] = await Promise.all([page.waitForEvent('download'), button(name).click()]);
