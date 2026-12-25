@@ -323,7 +323,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
           {tool!=="pan"&&<><button className="s" onClick={()=>{setConfirmed(false);if(tool==="route")setCurves(c=>c.slice(0,Math.max(0,anchors.length-3)));(tool==="route"?setAnchors:setArea)(a=>a.slice(0,-1));}}>Hoàn tác</button>
           <button className="s" onClick={()=>{setConfirmed(false);if(tool==="route")setCurves([]);(tool==="route"?setAnchors:setArea)([]);}}>Xóa {tool==="boundary"?"vùng":mode==="map"?"tuyến":"mốc"}</button></>}
         </div>}
-        <SiteMap province={province} area={area} points={drafting?ends:route} line={drafting?brief.line:mode==="pdf"?pdf?.line??[]:mode==="file"&&dxf?dxf.chosen?.line??[]:mode==="map"&&curves.some(c=>c.radius.trim())?curvedLine(route,curves):undefined} onPoint={pick}/>
+        <SiteMap province={province} names={drafting?brief.reply?.names:undefined} area={area} points={drafting?ends:route} line={drafting?brief.line:mode==="pdf"?pdf?.line??[]:mode==="file"&&dxf?dxf.chosen?.line??[]:mode==="map"&&curves.some(c=>c.radius.trim())?curvedLine(route,curves):undefined} onPoint={pick}/>
         <p className="muted">{drafting?"Kéo để di chuyển, chụm hai ngón hoặc cuộn để phóng to.":id?"Kéo để di chuyển, cuộn để phóng to. Vùng cam tự khép từ 3 điểm. Tim tuyến màu xanh.":"Chọn khu vực để xem bản đồ. Kiểm tra lại mã EPSG của hồ sơ trước khi tạo dự án."}</p>
       </div>
       {drafting&&<BriefBuild brief={brief} busy={!!busy} points={ends} onClear={()=>setEnds([])} onUndo={()=>setEnds(a=>a.slice(0,-1))} onBuild={plan=>void buildBrief(plan)}/>}

@@ -6,3 +6,5 @@
 - Tìm ra khi viết test: với tốc độ 80 và 100 km/h, bước nâng đỉnh cầu tăng vô hạn khi dốc còn quá lớn; giờ kéo dài đoạn dốc trước.
 - CI bắt được khe hở: vừa sửa số thì dấu xác nhận cũ còn hiệu lực trong chốc lát. Giờ dấu xác nhận gắn với đúng bộ số đã xem.
 - Tuyến có chỗ ngoặt: tự chọn bán kính theo chỗ trống và bộ luật, báo lỗi ngay cạnh bản đồ khi không vừa.
+- Tìm địa điểm theo tên trên bản đồ (OpenStreetMap Nominatim), điền sẵn tên đã nói trong câu. Bài kiểm dùng dữ liệu giả lập.
+- Thử với dịch vụ thật: "Nguyễn Trãi" ra tận Hải Dương nên tự thêm "đường"; Láng gặp Nguyễn Trãi ra đúng Ngã Tư Sở.

@@ -12,13 +12,22 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
   const page = await browser.newPage({ ...(phone ? devices['iPhone 13'] : { viewport: { width: 1180, height: 800 } }), serviceWorkers: 'block' });
   page.setDefaultTimeout(30000);
-  const unexpected = [], errors = [];
+  const unexpected = [], errors = [], asked = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.route(/^https?:/, route => {
     const host = new URL(route.request().url()).origin;
     if (host === origin) return route.continue();
     if (host === 'https://tile.openstreetmap.org')
       return route.fulfill({ contentType: 'image/png', body: tile, headers: { 'Access-Control-Allow-Origin': '*' } });
+    if (host === 'https://nominatim.openstreetmap.org') {
+      const q = new URL(route.request().url()).searchParams;
+      asked.push(q.get('q'));
+      assert.equal(q.get('countrycodes'), 'vn');
+      return route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' }, json: q.has('polygon_geojson') ? [{ place_id: 9, lat: '21', lon: '105.8', display_name: q.get('q'), boundingbox: ['20.9', '21.1', '105.7', '105.9'],
+          geojson: { type: 'LineString', coordinates: q.get('q') === 'đường Láng' ? [[105.80, 21.013], [105.83, 20.998]] : [[105.80, 20.988], [105.83, 21.013]] } }]
+        : q.get('q') === 'đường Nguyễn Trãi' ? [{ place_id: 1, lat: '20.995', lon: '105.81',
+        display_name: 'Đường Nguyễn Trãi, Thanh Xuân, Hà Nội, Việt Nam', boundingbox: ['20.95', '21.04', '105.75', '105.87'] }] : [] });
+    }
     unexpected.push(host);
     return route.abort();
   });
@@ -64,7 +73,33 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
       await (phone ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
     };
     await page.waitForTimeout(1000);
+    // Tìm theo tên: chỉ gọi khi bấm, không thấy thì nói rõ, chọn kết quả thì bản đồ chuyển tới đó.
+    const finder = page.getByTestId('place-search');
+    assert.equal(await finder.getByLabel('Tìm địa điểm trên bản đồ').inputValue(), 'đường Láng');
+    assert.deepEqual(asked, []);
+    await finder.getByRole('button', { name: 'Tìm', exact: true }).click();
+    await finder.getByText('Không thấy “đường Láng” quanh Hà Nội').waitFor();
+    await finder.getByRole('button', { name: 'Tìm đường Nguyễn Trãi' }).click();
+    await finder.getByRole('button', { name: /^Đường Nguyễn Trãi, Thanh Xuân/ }).click();
+    assert.deepEqual(asked, ['đường Láng', 'đường Nguyễn Trãi']);
+    await fits();
+    await shot('1b-tim');
+    // Hai đường giả cắt nhau tại 105,81875; 21,003625.
+    await finder.getByRole('button', { name: 'Tới chỗ đường Láng gặp đường Nguyễn Trãi' }).click();
+    await finder.getByText('Hãy đối chiếu trước khi đặt cầu.', { exact: false }).waitFor();
+    await canvas.scrollIntoViewIfNeeded();
+    const met = page.waitForRequest(r => r.url().endsWith('/drawing/brief/plan') && r.postDataJSON().points.length === 1);
     await tap(0, 0);
+    const spot = (await met).postDataJSON().points[0];
+    assert.ok(Math.abs(spot[0] - 105.81875) < .0003 && Math.abs(spot[1] - 21.003625) < .0003, `Phải tới chỗ hai đường gặp nhau: ${spot}`);
+    await page.getByRole('button', { name: 'Chọn lại từ đầu' }).click();
+    await finder.getByRole('button', { name: 'Tìm đường Nguyễn Trãi' }).click();
+    await finder.getByRole('button', { name: /^Đường Nguyễn Trãi, Thanh Xuân/ }).click();
+    await canvas.scrollIntoViewIfNeeded();
+    const placed = page.waitForRequest(r => r.url().endsWith('/drawing/brief/plan') && r.postDataJSON().points.length === 1);
+    await tap(0, 0);
+    const [lon, lat] = (await placed).postDataJSON().points[0];
+    assert.ok(Math.abs(lon - 105.81) < .005 && Math.abs(lat - 20.995) < .005, `Bản đồ phải tới nơi đã chọn: ${lon}, ${lat}`);
     await page.getByRole('button', { name: 'Chọn lại từ đầu' }).waitFor();
     await page.waitForTimeout(400);
     await canvas.scrollIntoViewIfNeeded();

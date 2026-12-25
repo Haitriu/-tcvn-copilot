@@ -7,7 +7,7 @@ import type { XY } from "./trace";
 
 type Fields = { spans: number[]; lanes: number; lane_width: number; shoulder_width: number; median_width: number; speed: number; radius: number | null;
   clearance: number | null; deck_depth: number; grade_pct: number; ground_m: number };
-type Reply = { fields: Fields; said: string[]; place: string; unread: string[]; by: "rules" | "ai" };
+type Reply = { fields: Fields; said: string[]; place: string; names: string[]; unread: string[]; by: "rules" | "ai" };
 export type BriefPlan = { needed_m: number; length_m: number | null; grade_pct: number; crest_m: number; sketch: unknown; notes: string[];
   curves: { point: number; radius: number; spiral: number }[]; bridge: BridgeDeclaration | null };
 type Preset = { id: string; label: string; value_m: number; source: string; verified_by: string | null };
@@ -119,7 +119,7 @@ export function BriefForm({ brief, busy, provinces, province, onProvince }: { br
 export function BriefBuild({ brief, busy, points, onClear, onUndo, onBuild }: { brief: BriefState; busy: boolean; points: XY[]; onClear: () => void; onUndo: () => void; onBuild: (plan: BriefPlan) => void }) {
   const { plan, reply } = brief, ready = !!plan?.sketch && !!plan.bridge;
   return <fieldset disabled={busy} className="site-form"><h2>Chọn vị trí</h2>
-    {reply?.place && <p>Bạn muốn đặt cầu <strong>{reply.place}</strong>. Hệ thống chưa tự tìm được địa điểm theo tên, nên hãy kéo bản đồ tới đó.</p>}
+    {reply?.place && <p>Bạn muốn đặt cầu <strong>{reply.place}</strong>. Tìm tên ở ô phía trên bản đồ, hoặc tự kéo bản đồ tới đó.</p>}
     <p>Chạm điểm đầu, từng chỗ đường ngoặt (nếu có), rồi điểm cuối. Cầu nằm giữa tuyến. Hệ thống tự bo cong ở chỗ ngoặt.</p>
     <div data-testid="brief-length">
       {!plan ? <p className="muted">{brief.values?.clearance.trim() ? "Đang chờ số liệu hợp lệ." : "Chọn tĩnh không trước để biết đoạn đường cần dài bao nhiêu."}</p> :

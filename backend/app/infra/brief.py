@@ -62,7 +62,8 @@ class BriefFields(BaseModel):
 class Brief(BaseModel):
     fields: BriefFields
     said: list[str]  # trường lấy từ câu; các trường còn lại là giả định
-    place: str  # địa điểm người dùng nhắc tới, hệ thống không tự tìm
+    place: str  # địa điểm người dùng nhắc tới, nguyên văn
+    names: list[str] = []  # từng tên trong `place`, để người dùng tìm trên bản đồ
     unread: list[str]
     by: Literal["rules", "ai"]
 
@@ -78,6 +79,25 @@ _FILLER = re.compile(
 )
 _OTHER = re.compile(r"\b(?:nha pho|biet thu|chung cu|ham|cong hop|cau vom|day vang|day vong|cau di bo)\b")
 _PLACE = re.compile(r"(?:^|\s)((?:tại|ở|gần|bắc qua|đoạn|từ|qua|tai|gan|bac qua|doan)\s+(?:(?:1|một|mot)\s+)?(?=\D).+)$", re.IGNORECASE)
+
+# Từ nối giữa các tên chỉ nhận chữ thường, vì "Từ Liêm", "Bắc Ninh" là tên riêng.
+_JOIN = re.compile(r"(?:^|(?<!nút)(?<!nut)\s)(?:giao với|giao|cắt|từ|qua|đến|tới|với|và|tại|ở|gần|cat|tu|den|toi|voi|va|tai|gan)(?=\s)")
+_NOT_NAMES = {"", "bac", "doan", "duong", "doan duong", "con duong", "1 doan duong", "mot doan duong"}
+_KIND = re.compile(r"(?:duong|pho|ngo|nga|nut|giao lo|vanh dai|dai lo|quoc lo|tinh lo|cao toc|cau|ham|song|kenh|phuong|xa|quan|huyen|khu|ga|cho|ho|san bay)\b")
+
+
+def place_names(place: str) -> list[str]:
+    """Tách "bắc qua 1 đoạn đường từ Láng qua Nguyễn Trãi" thành "đường Láng" và "đường Nguyễn Trãi".
+
+    Nói tới hai nơi, hoặc cầu bắc qua một nơi, thì đó là tên đường. Thiếu chữ "đường" thì bản đồ tìm ra phường, xã trùng tên.
+    """
+    text = re.sub(r"^(?:tại|ở|gần|bắc qua|đoạn|từ|qua|tai|gan|bac qua|doan)\s+", "", place.strip(), flags=re.IGNORECASE)
+    names = [n for part in _JOIN.split(text) if _plain(n := part.strip()) not in _NOT_NAMES]
+    if len(names) > 1:
+        names = [re.sub(r"^(?:nút giao|giao lộ|ngã tư|ngã ba)\s+", "", n, flags=re.IGNORECASE) for n in names]
+    if len(names) > 1 or re.match(r"(?:bac )?qua\s", _plain(place.strip())):
+        names = [n if _KIND.match(_plain(n)) else f"đường {n}" for n in names]
+    return list(dict.fromkeys(names))[:4]
 
 
 def _number(text: str, unit: str | None = None) -> float:
@@ -198,7 +218,7 @@ def _complete(said: dict[str, Any], place: str, unread: list[str], by: Literal["
         "deck_depth": min(8.0, max(1.2, ceil(max(spans) / 2.2) / 10)), "grade_pct": min(4.0, limits["grade_max"]), "ground_m": 6.0, **said,
     }
     try:
-        return Brief(fields=BriefFields.model_validate(values), said=sorted(said), place=place, unread=unread, by=by)
+        return Brief(fields=BriefFields.model_validate(values), said=sorted(said), place=place, names=place_names(place), unread=unread, by=by)
     except ValidationError as exc:
         raise CommandError(problems(exc)) from exc
 
