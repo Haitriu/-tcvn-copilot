@@ -26,11 +26,15 @@ export function useBrief(crs: string, points: XY[]) {
   const [reply, setReply] = useState<Reply>();
   const [values, setValues] = useState<Record<Key, string>>();
   const [edited, setEdited] = useState<Set<Key>>(new Set());
-  const [plan, setPlan] = useState<BriefPlan>();
+  const [made, setMade] = useState<{ key: string; plan: BriefPlan }>();
   const [error, setError] = useState("");
   const [reading, setReading] = useState(false);
-  const [confirmed, setConfirmed] = useState(false);
+  const [agreed, setAgreed] = useState("");
   const turn = useRef(0);
+  // Bản tính và lời xác nhận chỉ có giá trị với đúng bộ số liệu và vị trí này, đổi một số là hết hiệu lực ngay.
+  const key = JSON.stringify([values, crs, points]);
+  const plan = made?.key === key ? made.plan : undefined, confirmed = agreed === key;
+  const setConfirmed = (yes: boolean) => setAgreed(yes ? key : "");
 
   async function read(sentence = text) {
     if (!sentence.trim()) return;
@@ -46,11 +50,9 @@ export function useBrief(crs: string, points: XY[]) {
     finally { if (mine === turn.current) setReading(false); }
   }
   function set(key: Key, value: string) { setValues(v => v && { ...v, [key]: value }); setEdited(s => new Set(s).add(key)); }
-  function close() { turn.current++; setReply(undefined); setValues(undefined); setPlan(undefined); setError(""); setReading(false); setConfirmed(false); setText(""); }
+  function close() { turn.current++; setReply(undefined); setValues(undefined); setMade(undefined); setError(""); setReading(false); setConfirmed(false); setText(""); }
 
-  // Mỗi thay đổi số liệu hoặc vị trí đều tính lại và phải xác nhận lại.
   useEffect(() => {
-    setConfirmed(false); setPlan(undefined);
     if (!values) return;
     const spans = values.spans.split(/[+;\s]+/).filter(Boolean).map(num);
     const fields = Object.fromEntries(labels.map(([k]) => [k, k === "spans" ? spans : num(values[k])])) as unknown as Fields;
@@ -60,10 +62,10 @@ export function useBrief(crs: string, points: XY[]) {
     const abort = new AbortController(), timer = setTimeout(() => {
       request<BriefPlan>("/drawing/brief/plan", { method: "POST", headers: { "Content-Type": "application/json" }, signal: abort.signal,
         body: JSON.stringify({ fields, crs, points }) })
-        .then(p => { setPlan(p); setError(""); }).catch(e => { if (!abort.signal.aborted) setError(problem(e)); });
+        .then(p => { setMade({ key, plan: p }); setError(""); }).catch(e => { if (!abort.signal.aborted) setError(problem(e)); });
     }, 300);
     return () => { clearTimeout(timer); abort.abort(); };
-  }, [values, crs, points]);
+  }, [key]);
 
   return { text, setText, reply, values, edited, plan, error, reading, confirmed, setConfirmed, read, set, close, open: !!values };
 }
