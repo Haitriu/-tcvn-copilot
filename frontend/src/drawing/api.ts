@@ -218,6 +218,9 @@ export interface PdfConfirmation {
   toward: PdfPoint;
   lanes: number;
   lane_width: number;
+  shoulder_width: number;
+  median_width: number;
+  crown_pct: number;
   profile: { sta: number; elev: number; curve_length?: number }[];
   confirmed: boolean;
 }

@@ -26,7 +26,7 @@ from app.drawing.parsers.pdf import (
     heading,
     read_pdf_plan,
 )
-from app.drawing.section_input import SectionInput, section_of
+from app.drawing.section_input import SectionInput, section_of, section_text
 from app.drawing.sketch import require_metric_crs
 from app.infra.models import Provenance
 from app.infra.placement import Placement, apply_placement
@@ -68,6 +68,10 @@ class PdfConfirmation(BaseModel):
     toward: LonLat  # điểm chỉ hướng về cuối tuyến
     lanes: int = Field(ge=1, le=10)  # mỗi chiều
     lane_width: FiniteFloat = Field(gt=0, le=12)
+    # Ba số này bằng 0 là chưa khai.
+    shoulder_width: FiniteFloat = Field(0, ge=0, le=10)
+    median_width: FiniteFloat = Field(0, ge=0, le=50)
+    crown_pct: FiniteFloat = Field(0, ge=0, le=10)
     profile: list[ProfilePoint] = Field(min_length=2, max_length=500)
     confirmed: Literal[True]
 
@@ -180,7 +184,7 @@ def build_confirmed(
             vertical=_profile(request.profile, length),
             superelevation=[],
         ),
-        typical_sections=[section_of(SectionInput(lanes=request.lanes, lane_width=request.lane_width), 0, length)],
+        typical_sections=[section_of(_section(request), 0, length)],
         source=Source(file=filename, format="pdf", warnings=[]),
     )
 
@@ -221,6 +225,10 @@ def build_confirmed(
     return model, placed, plan, confirmed
 
 
+def _section(request: PdfConfirmation) -> SectionInput:
+    return SectionInput(**request.model_dump(include=set(SectionInput.model_fields)))
+
+
 def _warnings(
     plan: PdfPlanResult,
     chosen: PdfCandidate,
@@ -252,8 +260,8 @@ def _warnings(
             "thành đoạn thẳng hoặc cung tròn. Lý trình tính từ 0 tại đầu nét, không theo nhãn Km."
         ),
         (
-            f"Mặt cắt sơ bộ {request.lanes} làn mỗi chiều × {request.lane_width:g} m, mặt đường phẳng, "
-            "mái đào 1:1 và đắp 1:1,5 là giả định minh họa. Chưa có lề, dải phân cách."
+            f"Mặt cắt do người dùng nhập: {section_text(_section(request))}, dùng cho cả tuyến. "
+            "Mái đào 1:1 và đắp 1:1,5 là giả định minh họa."
         ),
         f"Tuyến dựng lại lệch nét vẽ tối đa {placed.rebuild_deviation_m:.2f} m tại đầu các yếu tố.",
         *(

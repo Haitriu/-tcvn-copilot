@@ -96,6 +96,9 @@ trailer<</Root 1 0 R>>
     assert.equal(await confirm.isDisabled(), true);
     await page.getByLabel('Số làn mỗi chiều').fill('2');
     await page.getByLabel('Bề rộng làn (m)').fill('3,75');
+    await page.getByLabel('Lề mỗi bên (m)').fill('99');
+    await page.getByTestId('pdf-missing').filter({ hasText: 'Lề mỗi bên (m) từ 0 đến 10' }).waitFor();
+    await page.getByLabel('Lề mỗi bên (m)').fill('2,5');
     await page.getByRole('button', { name: 'Thêm đỉnh trắc dọc' }).click();
     await page.getByLabel('Cao độ đỉnh 1').fill('4');
     await page.getByLabel('Lý trình đỉnh 2').fill('400');
@@ -123,6 +126,7 @@ trailer<</Root 1 0 R>>
     await shot('4-vi-pham');
     await page.getByText('Cảnh báo khác', { exact: false }).click();
     await page.getByText('Tuyến đọc từ PDF trang 1', { exact: false }).waitFor();
+    await page.getByText('lề 2,5 m, không khai dải phân cách', { exact: false }).waitFor();
     assert.deepEqual(unexpected, []);
     assert.deepEqual(errors, []);
     console.log('PASS PDF: bản quét được báo rõ, đọc cung tròn, đặt hai điểm không co giãn, xác nhận rồi bắt đúng cung R=300.');

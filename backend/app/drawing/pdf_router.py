@@ -99,7 +99,8 @@ class PdfPlanConfirmed(BaseModel):
 _FIELDS = {
     "page": "trang", "scale": "tỉ lệ", "layer": "lớp", "color": "màu nét", "width": "bề rộng nét",
     "fit_tolerance_pt": "dung sai khớp", "candidate": "ứng viên", "start": "điểm đầu tuyến",
-    "toward": "điểm chỉ hướng", "lanes": "số làn", "lane_width": "bề rộng làn", "profile": "trắc dọc",
+    "toward": "điểm chỉ hướng", "lanes": "số làn", "lane_width": "bề rộng làn",
+    "shoulder_width": "bề rộng lề", "median_width": "dải phân cách", "crown_pct": "dốc ngang", "profile": "trắc dọc",
 }  # fmt: skip
 
 
