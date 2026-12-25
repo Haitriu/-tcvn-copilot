@@ -117,12 +117,37 @@ const out = process.env.E2E_OUT;
     await houses.getByText('Bản đang xem', {exact:true}).waitFor({timeout:60000});
     assert.ok(Number(wide.match(/around:(\d+)/)[1]) > 200, 'Vùng hỏi phải gồm cả khoảng dời');
     assert.equal(asked, 2, 'Đã có danh sách nhà thì không hỏi bản đồ lần nữa');
+    // Chi phí: chỉ tính khoản đã nhập, không có đơn giá gợi ý sẵn.
+    const cost = page.getByTestId('cost-compare');
+    await cost.getByText('So chi phí sơ bộ').click();
+    assert.deepEqual(await cost.locator('input').evaluateAll(l => l.map(i => i.value)), ['', '', '', '', '']);
+    assert.equal(await cost.locator('table').count(), 0);
+    await cost.getByLabel('Bồi thường một nhà bị chạm').fill('2500000000');
+    await cost.getByLabel('Nguồn đơn giá').fill('Số thử');
+    assert.equal(await cost.getByLabel('Bồi thường một nhà bị chạm').inputValue(), '2.500.000.000');
+    const touched = async () => (await houses.locator('tbody tr').allInnerTexts()).map(t => Number(t.split('\t')[1]));
+    const [nowTouched, thenTouched] = await touched();
+    const costRow = async i => (await cost.locator('tbody tr').nth(i).innerText()).replace(/\u00a0/g, ' ');
+    const billions = n => n ? `${String(n * 2.5).replace('.', ',')} tỷ đồng` : '0 triệu đồng';
+    assert.ok((await costRow(0)).includes(billions(nowTouched)), await costRow(0));
+    assert.ok((await costRow(1)).includes(billions(thenTouched)), await costRow(1));
+    await cost.getByLabel('Đào đất').fill('abc');
+    await cost.getByRole('alert').getByText('phải là số không âm').waitFor();
+    assert.equal(await cost.locator('table').count(), 0);
+    await cost.getByLabel('Đào đất').fill('0');
+    await cost.getByLabel('Mặt đường').fill('1.000.000');
+    await cost.getByText('Gồm: đào đất, mặt đường, bồi thường một nhà bị chạm. Nguồn đơn giá: Số thử.').waitFor();
     await page.setViewportSize({width:390, height:760});
+    assert.ok(await cost.locator('.clearance-table').evaluate(e => e.scrollWidth <= e.clientWidth + 1), 'Bảng chi phí bị khuất cột');
+    if (out) { await cost.scrollIntoViewIfNeeded(); await page.screenshot({path:path.join(out, 'chi-phi-390.png')}); }
     if (out) { await shift.scrollIntoViewIfNeeded(); await page.screenshot({path:path.join(out, 'tranh-nha-390.png')}); }
     await page.setViewportSize({width:1180, height:760});
     await shift.uncheck();
     await page.getByTestId('variants-search').click();
     await result.getByText(/^đỉnh tuyến tại/).waitFor({state:'detached'});
+    // Không lấy nhà thì khoản nhà bị bỏ ở mọi phương án và nói rõ.
+    await cost.getByText('So chi phí sơ bộ').click();
+    await cost.getByText('Chưa tính bồi thường một nhà bị chạm vì thiếu khối lượng.').waitFor();
     const summary = await page.getByTestId('variant-count').innerText();
     const [, from, to] = summary.match(/(\d+) → (\d+) vi phạm/).map(Number);
     assert.ok(to < from && shifted < to, `${summary}; dời đỉnh: ${shifted}`);
