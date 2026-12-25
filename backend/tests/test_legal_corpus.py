@@ -62,6 +62,31 @@ def test_footnotes_found_by_position_size_and_number() -> None:
     assert _notes_from(page[:2] + [("Nơi nhận:", 10.0)]) == 3  # không đánh số
 
 
+def test_page_filled_by_a_long_footnote_is_not_law_text(tmp_path: Path) -> None:
+    """Chú thích trích điều của luật khác, tràn kín trang sau, không được thành điều của luật này."""
+    import pymupdf
+
+    pages = [[("Article 85. Effect", 14), ("1. This law takes effect in January.", 14), ("7 Article 85 of the Water Law says:", 11)],
+             [("Article 86. Transition", 11), ("1. Drilling permits stay valid.", 11)],
+             [("2. The former law ceases to have effect.", 14), ("3. Contracts signed earlier continue.", 14)],
+             [("Annex set in small type", 11), ("1. First entry of the annex.", 11)]]
+    pdf = pymupdf.open()
+    for lines in pages:
+        page = pdf.new_page()
+        for i, (text, size) in enumerate(lines):
+            page.insert_text((72, 72 + 24 * i), text, fontsize=size)
+    path = tmp_path / "luat.pdf"
+    pdf.save(path)
+    found = [(e.page, e.note) for e in extract(path).elements if isinstance(e, Line)]
+    assert found == [(1, False), (1, False), (1, True), (2, True), (2, True), (3, False), (3, False), (4, False), (4, False)]
+
+
+def test_note_continued_on_the_next_page_keeps_its_number() -> None:
+    parsed = parse(_raw("Điều 1. Hiệu lực", "1. Luật này có hiệu lực từ năm 2021.", Line("7 Điều 85 của Luật Tài nguyên nước quy định:", 1, True),
+                        Line("Điều 86. Quy định chuyển tiếp", 2, True)), min_chars=0)
+    assert [c.label for c in parsed.chunks] == ["Điều 1 Khoản 1", "Chú thích 7", "Chú thích 7"]
+
+
 def test_consolidated_law_keeps_clause_numbers_and_notes_apart() -> None:
     parsed = parse(_raw(
         "Điều 27. Tải trọng, khổ giới hạn của đường bộ",
@@ -134,7 +159,7 @@ def test_shipped_files_agree(db: Session) -> None:
             assert load(db, stream).errors == []
     sources = json.loads((official.DATA / "nguon.json").read_text(encoding="utf-8"))
     cases = load_golden((official.DATA / "cau-hoi.jsonl").read_text(encoding="utf-8"))
-    assert len(cases) == 92 and {d for c in cases for d, _ in c.expected} == {s["doc_number"] for s in sources}
+    assert len(cases) == 116 and {d for c in cases for d, _ in c.expected} == {s["doc_number"] for s in sources}
     assert all(resolve(db, s["doc_number"], date(2026, 12, 22)).found for s in sources)
 
     def status(ref: str, at: date) -> str:
@@ -156,6 +181,9 @@ def test_shipped_files_agree(db: Session) -> None:
         assert status(old, date(2026, 7, 1)) == "expired" and status(new, date(2026, 7, 1)) == "in_force"
         assert resolve(db, old, date(2026, 12, 24)).current_doc_key == new
     assert status("91/2026/VBHN-NĐ-BXD", date(2026, 12, 24)) == "in_force"
+    # Bản hợp nhất Luật Đất đai chưa gồm Nghị quyết 254 (thời hạn báo trước khi thu hồi đất), nên phải có lời nhắc.
+    land = resolve(db, "133/VBHN-VPQH", date(2026, 12, 26))
+    assert land.severity == "warning" and "254/2025/QH15" in land.message
     assert resolve(db, "QCVN 115:2024/BGTVT", date(2025, 1, 1)).current_doc_key == "QCVN 117:2024/BGTVT"
 
 

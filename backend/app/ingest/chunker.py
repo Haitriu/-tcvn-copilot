@@ -277,9 +277,11 @@ def parse(raw: RawDocument, overrides: dict | None = None, *, max_chars: int = 2
         else:
             cur = start(_Unit([prefix], "Mở đầu", (prefix,)), text, page)
 
+    label = "Chú thích"
     for note in notes:
-        m = NOTE.match(note.text)
-        label = f"Chú thích {m.group(1)}" if m else "Chú thích"
+        # Dòng không mở đầu bằng số là phần còn lại của chú thích ở trang trước.
+        if m := NOTE.match(note.text):
+            label = f"Chú thích {m.group(1)}"
         start(_Unit([prefix, label], label, (prefix, label), heading_lines=0), note.text, note.page)
 
     return ParsedDocument(doc_type, number, title, "\n".join(full), _finalize(units, max_chars, min_chars))

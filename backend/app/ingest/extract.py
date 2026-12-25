@@ -141,6 +141,7 @@ def _extract_pdf(path: Path, read_scans: PageReader | None = None) -> RawDocumen
 
     doc = RawDocument()
     pages: list[list[tuple[float, Element]]] = []
+    body_size = 0.0  # cỡ chữ thân bài ở trang trước, chỉ giữ khi trang đó kết thúc bằng chú thích
     with path.open("rb") as stream, ExitStack() as stack:
         pdf = pdfplumber.open(stream)
         # Chỉ duyệt đến trang đầu tiên vượt giới hạn trước khi tạo danh sách pdf.pages.
@@ -157,7 +158,13 @@ def _extract_pdf(path: Path, read_scans: PageReader | None = None) -> RawDocumen
                      for ln in body.extract_text_lines() if (text := clean(ln["text"]))]
             broken = _is_broken([text for _, text, _ in lines])
             if not broken:
-                notes = _notes_from([(text, size) for _, text, size in lines])
+                sized = [(text, size) for _, text, size in lines]
+                # Chú thích dài chiếm trọn trang sau thì trang đó không có thân bài để so cỡ chữ.
+                if body_size and sized and all(size < 0.93 * body_size or text.isdigit() for text, size in sized):
+                    notes = 0
+                else:
+                    notes = _notes_from(sized)
+                    body_size = median(size for _, size in sized[:notes]) if notes < len(sized) else 0.0
                 items += [(top, Line(text, number, i >= notes)) for i, (top, text, _) in enumerate(lines)]
                 for t, cells in tables:
                     rows = [[clean(c or "") for c in row] for row in cells if any((c or "").strip() for c in row)]

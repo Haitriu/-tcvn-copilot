@@ -90,3 +90,27 @@
 {"question": "Trạm xử lý nước thải có bắt buộc lắp song chắn rác không?", "expected": [{"doc_number": "QCVN 07-2:2023/BXD", "label": "Mục 2.3.2.1 – Mục 2.3.2.2"}], "at_date": "2026-12-25"}
 {"question": "Hầm cho người đi bộ và xe đạp cần sáng bao nhiêu lux?", "expected": [{"doc_number": "QCVN 07-7:2023/BXD", "label": "Bảng 9"}], "at_date": "2026-12-25"}
 {"question": "Dự án duyệt trước khi quy chuẩn chiếu sáng có hiệu lực thì áp dụng quy định nào?", "expected": [{"doc_number": "QCVN 07-7:2023/BXD", "label": "Mục 3.1.1"}], "at_date": "2026-12-25"}
+{"question": "Nhà thầu xây cầu phải nộp bảo đảm dự thầu bằng bao nhiêu phần trăm giá gói thầu?", "expected": [{"doc_number": "74/VBHN-VPQH", "label": "Điều 14 Khoản 4"}], "at_date": "2026-12-26"}
+{"question": "Khi nào nhà thầu bị mất tiền bảo đảm dự thầu?", "expected": [{"doc_number": "74/VBHN-VPQH", "label": "Điều 14 Khoản 9"}], "at_date": "2026-12-26"}
+{"question": "Mức bảo đảm thực hiện hợp đồng xây lắp là mấy phần trăm?", "expected": [{"doc_number": "74/VBHN-VPQH", "label": "Điều 68 Khoản 4"}], "at_date": "2026-12-26"}
+{"question": "Trường hợp nào được chỉ định thầu mà không phải đấu thầu rộng rãi?", "expected": [{"doc_number": "74/VBHN-VPQH", "label": "Điều 23 Khoản 1"}], "at_date": "2026-12-26"}
+{"question": "Có những hình thức lựa chọn nhà thầu nào?", "expected": [{"doc_number": "74/VBHN-VPQH", "label": "Điều 20 Khoản 1"}], "at_date": "2026-12-26"}
+{"question": "Người trong tổ chuyên gia chấm thầu cần bao nhiêu năm kinh nghiệm?", "expected": [{"doc_number": "74/VBHN-VPQH", "label": "Điều 19 Khoản 3"}], "at_date": "2026-12-26"}
+{"question": "Hợp đồng trọn gói dùng cho gói thầu nào?", "expected": [{"doc_number": "74/VBHN-VPQH", "label": "Điều 64 Khoản 1"}], "at_date": "2026-12-26"}
+{"question": "Lập kế hoạch lựa chọn nhà thầu cho dự án phải dựa vào giấy tờ gì?", "expected": [{"doc_number": "74/VBHN-VPQH", "label": "Điều 38 Khoản 1"}], "at_date": "2026-12-26"}
+{"question": "Nhà nước được góp tối đa bao nhiêu phần trăm vốn vào dự án PPP?", "expected": [{"doc_number": "193/2026/VBHN-LQ-VPQH", "label": "Điều 69 Khoản 2"}], "at_date": "2026-12-26"}
+{"question": "Làm đường BOT mà thu phí thấp hơn dự kiến thì Nhà nước chia sẻ bao nhiêu?", "expected": [{"doc_number": "193/2026/VBHN-LQ-VPQH", "label": "Điều 82 Khoản 2"}], "at_date": "2026-12-26"}
+{"question": "Doanh thu dự án PPP vượt phương án tài chính thì phải chia cho Nhà nước thế nào?", "expected": [{"doc_number": "193/2026/VBHN-LQ-VPQH", "label": "Điều 82 Khoản 1"}], "at_date": "2026-12-26"}
+{"question": "Các loại hợp đồng PPP có thu phí trực tiếp của người đi đường gồm những loại nào?", "expected": [{"doc_number": "193/2026/VBHN-LQ-VPQH", "label": "Điều 45 Khoản 1"}], "at_date": "2026-12-26"}
+{"question": "Chọn nhà đầu tư PPP phải qua những bước nào?", "expected": [{"doc_number": "193/2026/VBHN-LQ-VPQH", "label": "Điều 28 Khoản 1"}], "at_date": "2026-12-26"}
+{"question": "Được kéo dài thời hạn hợp đồng PPP trong trường hợp nào?", "expected": [{"doc_number": "193/2026/VBHN-LQ-VPQH", "label": "Điều 51 Khoản 3"}], "at_date": "2026-12-26"}
+{"question": "Khi nào phải điều chỉnh chủ trương đầu tư dự án PPP?", "expected": [{"doc_number": "193/2026/VBHN-LQ-VPQH", "label": "Điều 18 Khoản 1"}], "at_date": "2026-12-26"}
+{"question": "Nhà nước có được thu hồi đất để làm cầu và đường không?", "expected": [{"doc_number": "133/VBHN-VPQH", "label": "Điều 79 Khoản 1"}], "at_date": "2026-12-26"}
+{"question": "Phải thông báo thu hồi đất trước bao nhiêu ngày?", "expected": [{"doc_number": "133/VBHN-VPQH", "label": "Điều 85 Khoản 1"}], "at_date": "2026-12-26"}
+{"question": "Bao lâu sau khi duyệt phương án thì người dân được trả tiền bồi thường đất?", "expected": [{"doc_number": "133/VBHN-VPQH", "label": "Điều 94 Khoản 3"}], "at_date": "2026-12-26"}
+{"question": "Người dân không chịu nhận tiền bồi thường thì tiền đó để ở đâu?", "expected": [{"doc_number": "133/VBHN-VPQH", "label": "Điều 94 Khoản 4"}], "at_date": "2026-12-26"}
+{"question": "Bị thu hồi đất ở thì được đền bù bằng gì?", "expected": [{"doc_number": "133/VBHN-VPQH", "label": "Điều 98 Khoản 1"}], "at_date": "2026-12-26"}
+{"question": "Trước khi ra thông báo thu hồi đất có phải họp với dân không?", "expected": [{"doc_number": "133/VBHN-VPQH", "label": "Điều 87 Khoản 1"}], "at_date": "2026-12-26"}
+{"question": "Điều kiện để cưỡng chế thu hồi đất là gì?", "expected": [{"doc_number": "133/VBHN-VPQH", "label": "Điều 89 Khoản 2"}], "at_date": "2026-12-26"}
+{"question": "Tiền đền bù không đủ mua suất tái định cư tối thiểu thì có được hỗ trợ không?", "expected": [{"doc_number": "133/VBHN-VPQH", "label": "Điều 111 Khoản 8"}], "at_date": "2026-12-26"}
+{"question": "Đất nằm trong hành lang an toàn đường bộ nhưng không bị thu hồi thì có được bồi thường không?", "expected": [{"doc_number": "133/VBHN-VPQH", "label": "Điều 106"}], "at_date": "2026-12-26"}
