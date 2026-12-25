@@ -13,7 +13,7 @@ Hệ thống chạy trên máy của GitHub (GitHub Codespaces) bằng tài kho�
 
 - **Duyệt bản vẽ**, bấm **Mở mẫu** ở mẫu cầu vượt: một ngón để xoay, hai ngón để dịch và thu phóng.
 - **Mở Xưởng 3D** (sau khi mở mẫu): chạm một bộ phận để sửa số đo, kéo chấm cam để dời mép nhịp, hoặc gõ câu như `nhịp 3 dài 55 m`. Xem thêm hướng dẫn ở [XUONG_3D.md](XUONG_3D.md).
-- **Chỉ mục & Eval**, bấm **Dùng kho văn bản này** một lần, sau đó mục **Hỏi đáp** tra được Luật Đường bộ, Luật Xây dựng 2025, hai nghị định hướng dẫn, thông tư về cấp công trình, quy chuẩn đường đô thị, thoát nước, chiếu sáng và quy chuẩn đường cao tốc.
+- **Chỉ mục & Eval**, bấm **Dùng kho văn bản này** một lần, sau đó mục **Hỏi đáp** tra được Luật Đường bộ, Luật Xây dựng 2025, Luật Đất đai, Luật Đấu thầu, Luật PPP, hai nghị định hướng dẫn, thông tư về cấp công trình, quy chuẩn đường đô thị, thoát nước, chiếu sáng và quy chuẩn đường cao tốc.
 - Bản vẽ của bạn: tải tệp LandXML, DXF, IFC 4.3 hoặc PDF từ bộ nhớ điện thoại.
 
 ## Những lần sau

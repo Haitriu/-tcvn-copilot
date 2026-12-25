@@ -233,5 +233,29 @@
       {"page": 104, "read": "2.12 Bảo tri", "printed": "2.12 Bảo trì"},
       {"page": 105, "read": "3 TỎ CHỨC", "printed": "3 TỔ CHỨC"}
     ]
+  },
+  {
+    "doc_number": "74/VBHN-VPQH",
+    "doc_type": "LUAT",
+    "title": "Luật Đấu thầu (hợp nhất, gồm sửa đổi tới Luật 142/2025/QH15)",
+    "url": "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/3/74-vbhn-vpqh.pdf",
+    "sha256": "7c48b8871bad397280d831231815f6959dc4d228cbaacb222487ef908dcc16d9",
+    "license": "Văn bản nhà nước công bố; Luật Sở hữu trí tuệ, Điều 15 khoản 2"
+  },
+  {
+    "doc_number": "193/2026/VBHN-LQ-VPQH",
+    "doc_type": "LUAT",
+    "title": "Luật Đầu tư theo phương thức đối tác công tư, PPP (hợp nhất)",
+    "url": "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/12/193-vbhn-vpqh.signed.pdf",
+    "sha256": "6b85efa900070c2853f24a63cd3c7032994990a07422a4c702f8eb0407633611",
+    "license": "Văn bản nhà nước công bố; Luật Sở hữu trí tuệ, Điều 15 khoản 2"
+  },
+  {
+    "doc_number": "133/VBHN-VPQH",
+    "doc_type": "LUAT",
+    "title": "Luật Đất đai (hợp nhất, chưa gồm Nghị quyết 254/2025/QH15)",
+    "url": "https://datafiles.chinhphu.vn/cpp/files/vbpq/2025/9/133-vbhn-vpqh.pdf",
+    "sha256": "0e0987da290483be644457f136d2647eed75e328d3de71ad4cd7d0075e36f298",
+    "license": "Văn bản nhà nước công bố; Luật Sở hữu trí tuệ, Điều 15 khoản 2"
   }
 ]
