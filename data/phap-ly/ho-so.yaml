@@ -1,4 +1,4 @@
-# Danh mục giấy tờ và bước pháp lý của dự án đường, cầu. Duet soạn 23/12/2026, bổ sung nghị định hướng dẫn 24/12/2026, môi trường, phòng cháy, thu hồi đất, đấu thầu và PPP 25/12/2026, chưa có luật sư hay kỹ sư duyệt.
+# Danh mục giấy tờ và bước pháp lý của dự án đường, cầu. Duet soạn 23/12/2026, bổ sung nghị định hướng dẫn 24/12/2026, môi trường, phòng cháy, thu hồi đất, đấu thầu, PPP và đầu tư công 25/12/2026, chưa có luật sư hay kỹ sư duyệt.
 # `quote` chép theo ảnh trang gốc (chữ OCR có lỗi dấu và số khoản), "…" là phần lược bớt. `page` là trang của tệp PDF.
 # `when`: danh sách trường hợp (chỉ cần đúng một). Trong một trường hợp mọi điều kiện phải đúng.
 #   need: câu trả lời làm mục này cần có; check: câu trả lời chưa đủ để biết; until: ngày cuối còn áp dụng trường hợp đó.
@@ -23,6 +23,7 @@ sources:
   "49/2026/NĐ-CP, Phụ lục": {title: Trình tự thu hồi đất theo Nghị quyết 254/2025/QH15, url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/01/49-ndcp.signed.pdf"}
   193/2026/VBHN-LQ-VPQH: {title: Luật Đầu tư theo phương thức đối tác công tư (văn bản hợp nhất), url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/12/193-vbhn-vpqh.signed.pdf"}
   74/VBHN-VPQH: {title: Luật Đấu thầu (văn bản hợp nhất), url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/3/74-vbhn-vpqh.pdf"}
+  03/VBHN-VPQH: {title: Luật Đầu tư công (văn bản hợp nhất), url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/02/03-vbhn-vpqh.pdf"}
 
 questions:
   - id: invest
@@ -98,6 +99,23 @@ items:
     note: Hệ thống không có dữ liệu quy hoạch, nên bạn cần đối chiếu với cơ quan quản lý.
     cites:
       - {doc: 135/2025/QH15, at: điểm a khoản 1 Điều 18, page: 12, quote: "Phù hợp với quy hoạch được sử dụng làm căn cứ lập dự án (nếu có), trừ các dự án duy tu, bảo dưỡng công trình hoặc dự án sửa chữa, cải tạo nhưng không làm thay đổi mục tiêu, quy mô, chức năng hiện hữu của các công trình xây dựng;"}
+  - id: chu-truong-cong
+    stage: Chuẩn bị dự án
+    title: Quyết định chủ trương đầu tư dự án đầu tư công
+    note: "Một số dự án được miễn, ví dụ dự án khẩn cấp hoặc dự án thành phần. Việc sửa chữa dùng chi thường xuyên theo quy định khác, hãy hỏi cơ quan quản lý vốn."
+    when: [{invest: {check: [cong, unknown]}}]
+    cites:
+      - {doc: 03/VBHN-VPQH, at: khoản 2 Điều 55, page: 39, quote: "Chương trình, dự án đã được cấp có thẩm quyền quyết định chủ trương đầu tư;"}
+      - {doc: 03/VBHN-VPQH, at: khoản 1 Điều 4, page: 2, quote: "Báo cáo đề xuất chủ trương đầu tư là tài liệu trình bày các nội dung nghiên cứu sơ bộ về sự cần thiết, tính khả thi, tính hiệu quả, dự kiến nguồn vốn và mức vốn của chương trình đầu tư công, dự án nhóm B, nhóm C làm cơ sở để cấp có thẩm quyền quyết định chủ trương đầu tư."}
+      - {doc: 03/VBHN-VPQH, at: khoản 2 Điều 4, page: 2, quote: "Báo cáo nghiên cứu tiền khả thi là tài liệu trình bày các nội dung nghiên cứu sơ bộ về sự cần thiết, tính khả thi, tính hiệu quả, tổng mức đầu tư, dự kiến nguồn vốn và mức vốn của dự án quan trọng quốc gia và dự án nhóm A làm cơ sở để cấp có thẩm quyền quyết định chủ trương đầu tư."}
+      - {doc: 03/VBHN-VPQH, at: khoản 6 Điều 19, page: 16, quote: "Các nhiệm vụ, dự án không phải quyết định chủ trương đầu tư bao gồm: … c) Dự án đầu tư công khẩn cấp; c1) Dự án đầu tư công đặc biệt; … d) Dự án thuộc chương trình mục tiêu quốc gia; đ) Dự án thành phần thuộc dự án đã được cấp có thẩm quyền quyết định chủ trương đầu tư;"}
+  - id: ke-hoach-von-cong
+    stage: Chuẩn bị dự án
+    title: Dự án có trong kế hoạch đầu tư công trung hạn
+    note: "Dùng chi thường xuyên thì không theo mục này, hãy hỏi cơ quan quản lý vốn."
+    when: [{invest: {check: [cong, unknown]}}]
+    cites:
+      - {doc: 03/VBHN-VPQH, at: khoản 1 Điều 56, page: 39, quote: "Chương trình, dự án, nhiệm vụ và đối tượng đầu tư công khác phải có trong kế hoạch đầu tư công trung hạn, trừ dự án đầu tư công khẩn cấp, dự án đầu tư công đặc biệt, dự án đầu tư sử dụng vốn ODA không hoàn lại."}
   - id: chu-truong-ppp
     stage: Chuẩn bị dự án
     title: Quyết định chủ trương đầu tư dự án PPP
@@ -423,5 +441,5 @@ items:
 no_basis:
   - "Môi trường: dự án nào phải xin giấy phép hoặc đăng ký môi trường."
   - "Đất đai: chuyển mục đích đất lúa, đất rừng; giá đất và mức bồi thường; trường hợp chủ đầu tư tự thỏa thuận với người dân; nội dung Nghị quyết 254/2025/QH15 và Luật Đất đai 47/2026/QH16 (áp dụng từ 01/07/2027)."
-  - "Chủ trương đầu tư của dự án đầu tư công và dự án kinh doanh; cách chọn nhà thầu, nhà đầu tư cho từng gói (đấu thầu rộng rãi, chỉ định thầu…); nội dung Luật Đấu thầu 60/2026/QH16."
+  - "Chủ trương đầu tư của dự án kinh doanh; cấp nào quyết định chủ trương; cách chọn nhà thầu, nhà đầu tư cho từng gói (đấu thầu rộng rãi, chỉ định thầu…); nội dung Luật Đấu thầu 60/2026/QH16."
   - "Cơ quan giải quyết, thời hạn và mẫu biểu của từng thủ tục."

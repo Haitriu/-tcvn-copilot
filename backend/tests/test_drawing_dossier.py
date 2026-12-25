@@ -32,6 +32,7 @@ RESETTLE = {"bo-tri-tai-dinh-cu"}
 BIDDING = {"ke-hoach-nha-thau", "ket-qua-nha-thau"}
 PPP = {"ket-qua-nha-dau-tu", "hop-dong-ppp", "quy-dinh-nha-thau-ppp"}
 PPP_POLICY = {"chu-truong-ppp"}
+PUBLIC_POLICY = {"chu-truong-cong", "ke-hoach-von-cong"}
 NOT_DECLARED = {"danh-gia-moi-truong", "phong-chay", "nghiem-thu-phong-chay"} | LAND | RESETTLE
 
 
@@ -56,7 +57,7 @@ def test_public_project_with_appraised_feasibility_study() -> None:
         "bcnckt", "tham-tra-thiet-ke", "an-toan-giao-thong", "tham-dinh-chuyen-mon", "thiet-ke-sau",
         "ho-so-kem-thong-bao", "kiem-tra-nghiem-thu", "ho-so-trinh-tham-dinh", "giay-to-dat", "ban-ve-giay-phep"}
     # Điều 32 khoản 3 miễn giấy phép thi công cho nhiều dự án, nên không khẳng định là bắt buộc.
-    assert needs["check"] == OPEN | {"giay-phep-thi-cong", "bim"}
+    assert needs["check"] == OPEN | PUBLIC_POLICY | {"giay-phep-thi-cong", "bim"}
     assert needs["not_applicable"] == NOT_DECLARED | PPP | PPP_POLICY | {"bcktkt", "giay-phep"}
 
 
@@ -64,7 +65,7 @@ def test_small_private_project_needs_a_permit_but_no_agency_appraisal() -> None:
     needs = _needs(SMALL)
     assert needs["required"] == ALWAYS | {"bcktkt", "giay-phep", "giay-to-dat", "ban-ve-giay-phep"}
     assert needs["check"] == OPEN
-    assert needs["not_applicable"] >= NOT_DECLARED | BIDDING | PPP | PPP_POLICY
+    assert needs["not_applicable"] >= NOT_DECLARED | BIDDING | PPP | PPP_POLICY | PUBLIC_POLICY
 
 
 @pytest.mark.parametrize(("changes", "expected"), [
@@ -143,6 +144,17 @@ def test_outdated_notice_periods_are_not_quoted_as_the_rule() -> None:
 def test_bidding_and_ppp_steps_follow_the_funding(invest: str, at: date, bidding: str, ppp: str, policy: str) -> None:
     got = {i.id: need(i, PUBLIC | {"invest": invest}, at) for i in catalog().items if i.id in BIDDING | PPP | PPP_POLICY}
     assert got == dict.fromkeys(BIDDING, bidding) | dict.fromkeys(PPP, ppp) | dict.fromkeys(PPP_POLICY, policy)
+
+
+@pytest.mark.parametrize(("invest", "expected"), [
+    ("cong", "check"),  # khoản 6 Điều 19 miễn cho một số dự án; chi thường xuyên không theo Luật Đầu tư công
+    ("unknown", "check"),
+    ("ppp", "not_applicable"),
+    ("kinh_doanh", "not_applicable"),
+])
+def test_public_investment_policy_is_never_asserted(invest: str, expected: str) -> None:
+    got = {i.id: need(i, PUBLIC | {"invest": invest}, AT) for i in catalog().items if i.id in PUBLIC_POLICY}
+    assert got == dict.fromkeys(PUBLIC_POLICY, expected)
 
 
 def test_nothing_is_dropped_when_nothing_is_declared() -> None:
