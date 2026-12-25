@@ -88,8 +88,7 @@ def _surface(road: RoadModel, sta: float) -> list[Strip]:
             if element.side not in ("center", "both", side) or element.name not in _GROUPS:
                 continue
             slope = pct if pct is not None else element.slope_pct or 0
-            for _ in range(element.count or 1):
-                width = element.width / 2 if element.side == "center" else element.width
+            for width in element.steps():
                 if not width:
                     continue  # đầu đoạn vuốt nối
                 end = (at[0] + sign * width, at[1] + width * slope / 100)

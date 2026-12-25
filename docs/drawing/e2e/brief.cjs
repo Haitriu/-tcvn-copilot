@@ -49,6 +49,17 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     await sentence.fill('vẽ nhà phố 2 tầng');
     await page.getByRole('button', { name: 'Đọc câu' }).click();
     await brief.getByRole('alert').getByText('mới dựng được cầu vượt').waitFor();
+    // Cầu một chiều: đếm tổng số làn, bỏ ô dải phân cách; bỏ dấu thì về lại hai chiều.
+    await sentence.fill('Cầu vượt một chiều 3 làn, 3 nhịp 30 m');
+    await page.getByRole('button', { name: 'Đọc câu' }).click();
+    assert.equal(await brief.getByLabel('Tổng số làn').inputValue(), '3');
+    assert.ok(await brief.getByLabel('Cầu một chiều').isChecked());
+    assert.equal(await brief.getByLabel('Dải phân cách (m)').count(), 0);
+    await fits();
+    await shot('0-mot-chieu');
+    await brief.getByLabel('Cầu một chiều').uncheck();
+    await brief.getByLabel('Số làn mỗi chiều').waitFor();
+    await brief.getByLabel('Dải phân cách (m)').waitFor();
     await sentence.fill('Cầu vượt 3 nhịp 30 m, 4 làn xe, sơn màu xanh, bắc qua 1 đoạn đường từ Láng qua Nguyễn Trãi, Hà Nội');
     await page.getByRole('button', { name: 'Đọc câu' }).click();
     await page.getByTestId('brief-unread').getByText('sơn màu xanh').waitFor();

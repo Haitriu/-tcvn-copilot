@@ -102,7 +102,7 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
   const brief=useBrief(provinces[province],ends);
   const drafting=!id&&brief.open;
   // Tới từ trang Giao thông thì mở sẵn bản nháp; mọi số trong đó vẫn là giả định để người dùng xem lại.
-  useEffect(()=>{if(handoff&&canWrite)void brief.read("Cầu vượt");},[]);
+  useEffect(()=>{if(handoff&&canWrite)void brief.read(handoff.oneWay?"Cầu vượt một chiều":"Cầu vượt");},[]);
   const wasDrafting=useRef(false);
   useEffect(()=>{if(wasDrafting.current&&!drafting)onHandoffDone();wasDrafting.current=drafting;},[drafting]);
   // Câu có tên tỉnh thì chuyển bản đồ tới đó, người dùng vẫn đổi được.

@@ -203,7 +203,9 @@ def _profile(road: RoadModel, required: float, given: SightRequest) -> ProfileSi
         return ProfileSight(status="insufficient_data", reason=f"Trắc dọc ngắn hơn tầm nhìn yêu cầu {required:g} m.")
     z = np.array([elev_at(road, float(min(s, points[-1].sta))) for s in sta])
     lowest, stretches = required, []
-    for direction, heights, at in (("forward", z, sta), ("backward", z[::-1], sta[::-1])):
+    one_way = bool(road.typical_sections) and all(s.one_way() for s in road.typical_sections)
+    views = [("forward", z, sta), ("backward", z[::-1], sta[::-1])]
+    for direction, heights, at in views[:1] if one_way else views:
         seen = _available(heights, count, step, given.eye_m, given.object_m)
         lowest = min(lowest, float(seen.min()))
         for a, b in _runs(seen < required - _TOUCH):
@@ -212,7 +214,7 @@ def _profile(road: RoadModel, required: float, given: SightRequest) -> ProfileSi
     if stretches:
         return ProfileSight(status="short", reason="Có đoạn người lái không thấy đủ xa vì đỉnh dốc che.", available_min_m=lowest,
                             stretches=stretches)
-    return ProfileSight(status="met", reason="Mặt đường không che tầm nhìn yêu cầu ở cả hai chiều.", available_min_m=lowest)
+    return ProfileSight(status="met", reason=f"Mặt đường không che tầm nhìn yêu cầu {'theo chiều xe đi' if one_way else 'ở cả hai chiều'}.", available_min_m=lowest)
 
 
 def _lanes(section: TypicalSection, side: str) -> tuple[float | None, float | None, float]:
@@ -221,10 +223,10 @@ def _lanes(section: TypicalSection, side: str) -> tuple[float | None, float | No
     for element in sorted(section.elements, key=lambda e: e.side != "center"):
         if element.side not in ("center", "both", side) or element.name not in _GROUPS:
             continue
-        for _ in range(element.count or 1):
-            width = element.width / 2 if element.side == "center" else element.width
+        for width in element.steps():
             if element.name == "lan_xe":
-                middles.append(at + (0 if element.side == "center" else width / 2))
+                # Làn nằm giữa tim chỉ có một nửa ở phía này, tim làn trùng tim đường.
+                middles.append(at + (width / 2 if width == element.width else 0))
             at += width
     return (middles[0], middles[-1], at) if middles else (None, None, at)
 

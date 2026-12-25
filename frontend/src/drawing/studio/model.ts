@@ -12,7 +12,7 @@ export type Layer = Mesh & { name: "mat_duong" | "le" | "dai_phan_cach" | "vach"
 export type PathPoint = { sta: number; at: XYZ; bearing: number };
 export type StudioModel = {
   id: string; pieces: Piece[]; layers: Layer[]; path: PathPoint[]; joints: PathPoint[];
-  width: [number, number]; ground: number | null; origin: XYZ; convergence: number; warnings: string[];
+  one_way: boolean; width: [number, number]; ground: number | null; origin: XYZ; convergence: number; warnings: string[];
 };
 export type StrengthInput = {
   scheme: "simple" | "continuous"; e_mpa: number; density_kn_m3: number; dead_kn_m: number; live_kn_m: number; truck_kn: number;

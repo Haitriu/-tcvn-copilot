@@ -74,6 +74,7 @@ class Sketch(BaseModel):
     median_width: FiniteFloat = Field(default=0, ge=0, le=50)
     crown_pct: FiniteFloat = Field(default=0, ge=0, le=10)
     right: SideWidths | None = None  # bên phải khác bên trái
+    one_way: bool = False  # xe đi từ điểm đầu tới điểm cuối, `lanes` là tổng số làn
     section_changes: list[SectionChange] = Field(default=[], max_length=MAX_CHANGES)
     z_start: FiniteFloat = Field(ge=-100, le=5000)
     z_end: FiniteFloat = Field(ge=-100, le=5000)
@@ -242,7 +243,7 @@ def build_sketch(sketch: Sketch, project: Project) -> RoadModel:
     parts = [section, *sketch.section_changes]
     unknown = [] if superelevation else ["siêu cao"]
     unknown += [name for name, width in (
-        ("lề", min(s.shoulder_width for p in parts for s in p.sides(True).values())), ("dải phân cách", min(p.median_width for p in parts))) if not width]
+        ("lề", min(s.shoulder_width for p in parts for s in p.sides(True).values())), ("dải phân cách", sketch.one_way or min(p.median_width for p in parts))) if not width]
     missing = f"{', '.join(unknown)} hoặc kết cấu cầu" if unknown else "kết cấu cầu"
     surface = f"dốc ngang {sketch.crown_pct:g} % ra hai mép".replace(".", ",") if sketch.crown_pct else "mặt đường phẳng"
     source.warnings = [
@@ -258,7 +259,7 @@ def build_sketch(sketch: Sketch, project: Project) -> RoadModel:
         (f"Tuyến còn gãy góc ở {kinks} đỉnh vì chưa có bán kính. Chưa xác định {missing}. " if kinks
          else f"Chưa xác định {missing}. ") + "Không dùng để thi công.",
     ]
-    if sketch.section_changes or section.shoulder_width or section.median_width or section.crown_pct:
+    if sketch.section_changes or section.shoulder_width or section.median_width or section.crown_pct or section.one_way:
         source.warnings.append(f"Mặt cắt do người dùng nhập: {section_text(section, sketch.section_changes)}")
     if superelevation:
         source.warnings.append(
@@ -281,14 +282,14 @@ def _lane_edges(model: RoadModel, section: TypicalSection, stations: list[float]
         rows = []
         for sta in stations:
             now = section.at(sta).elements
-            at = sum(e.width for e in now if e.side == "center") / 2
+            at = sum(e.width for e in now if e.side == "center" and e.name != "lan_xe") / 2
             offsets = [at]
             for e in now:
-                if e.side in ("both", side) and e.name in ("lan_xe", "vuot_noi_lan"):
-                    offsets += [at := at + e.width for _ in range(e.count or 1)]
+                if e.side in ("center", "both", side) and e.name in ("lan_xe", "vuot_noi_lan"):
+                    offsets += [at := at + width for width in e.steps()]
             (x, y), b = point_at(model, sta), radians(tangent_at(model, sta))
             rows.append([(x + sign * d * cos(b), y - sign * d * sin(b)) for d in offsets])
-        median = any(e.side == "center" for e in section.elements)
+        median = any(e.side == "center" and e.name != "lan_xe" for e in section.elements)
         edges += [list(edge) for edge in zip(*rows, strict=True)][0 if median else 1:]
     return edges
 
@@ -324,7 +325,7 @@ def plan_dxf(model: RoadModel, issues: list[Violation]) -> bytes:
         for section in model.typical_sections:
             a, b = section.sta_from, section.sta_to
             line = LineString([point_at(model, s) for s in (a, *(s for s in stations if a + 1e-6 < s < b - 1e-6), b)])
-            if section.tapered() or any(e.side in ("left", "right") for e in section.elements):
+            if section.tapered() or section.one_way() or any(e.side in ("left", "right") for e in section.elements):
                 samples = sorted({a, b, *(s for s in stations if a < s < b), *(a + (b - a) * i / 10 for i in range(1, 10))})
                 for edge in _lane_edges(model, section, samples):
                     space.add_lwpolyline(edge, dxfattribs={"layer": "MEP_LAN"})

@@ -251,6 +251,8 @@ section.section-changes fieldset { margin: 0 0 10px; padding: 8px 10px 10px; bor
 .brief-line button { min-height: 44px; }
 .brief-examples { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
 .brief-examples button { text-align: left; white-space: normal; min-height: 44px; }
+.brief-one-way { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 600; }
+.brief-one-way input { width: 20px; height: 20px; }
 .brief-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; margin: 12px 0; }
 .brief-fields label { display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; }
 .brief-fields input, .brief-fields select { width: 100%; min-height: 44px; box-sizing: border-box; }

@@ -300,7 +300,7 @@ def _undeclared_stretch(model: RoadModel, rule: Rule) -> str | None:
         if any(e.name == name and e.side == "center" for e in s.elements):
             continue
         for side, text in (("left", "trái"), ("right", "phải")):
-            here = {e.name for e in s.elements if e.side in ("both", side)}
+            here = {e.name for e in s.elements if e.side in ("center", "both", side)}  # làn một chiều nằm giữa, thuộc cả hai bên
             if "lan_xe" in here and name not in here:
                 return f"{where} chưa khai {label} ở bên {text}."
     return None

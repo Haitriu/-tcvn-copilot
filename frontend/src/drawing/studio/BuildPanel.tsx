@@ -17,7 +17,7 @@ export function BuildPanel({ model, active, station, drive, onBuilt, onDrive }: 
     const timer = setInterval(() => setStep(s => { const next = (s ?? 0) + 1; if (next >= count) setPlaying(false); return Math.min(next, count); }), 900);
     return () => clearInterval(timer);
   }, [playing, count]);
-  const lanes = Math.max(1, Math.floor(model.width[1] / 3.2));
+  const lanes = Math.max(1, Math.floor((model.width[1] + (model.one_way ? model.width[0] : 0)) / 3.2));
   return <>
     <Group title="Trình tự dựng cầu">
       <label className="studio-range"><span data-testid="studio-step">{at === 0 ? "Chưa xây" : steps[at - 1].label}</span> <output>{at}/{count}</output>

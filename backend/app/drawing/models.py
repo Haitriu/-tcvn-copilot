@@ -68,6 +68,13 @@ class SectionElement(BaseModel):
     def narrowest(self) -> float:
         return self.width if self.width_end is None else min(self.width, self.width_end)
 
+    def steps(self) -> list[float]:
+        """Bề rộng từng dải của MỘT phía, từ trong ra. Làn nằm giữa tim thì làn trong cùng chỉ góp một nửa khi số làn lẻ."""
+        count = self.count or 1
+        if self.side != "center":
+            return [self.width] * count
+        return ([self.width / 2] if count % 2 else []) + [self.width] * (count // 2)
+
 
 class TypicalSection(BaseModel):
     sta_from: FiniteFloat
@@ -75,6 +82,11 @@ class TypicalSection(BaseModel):
     elements: list[SectionElement]
     cut_slope: str
     fill_slope: str
+
+    def one_way(self) -> bool:
+        """Mọi làn đi một chiều, chia đều hai bên tim đường."""
+        lanes = [e for e in self.elements if e.name == "lan_xe"]
+        return bool(lanes) and all(e.side == "center" for e in lanes)
 
     def tapered(self) -> bool:
         return any(e.width_end is not None for e in self.elements)

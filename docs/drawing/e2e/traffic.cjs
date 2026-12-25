@@ -199,7 +199,15 @@ const vi = (v, d) => v.toLocaleString('vi-VN', { minimumFractionDigits: d, maxim
     // Dựng 3D hướng đã chọn: mở bản nháp với tên hướng, không tự điền tĩnh không, trả chiều dài thật về trang này.
     await page.getByRole('button', { name: 'Nạp ví dụ giả' }).click();
     assert.equal((await findOptions()).status(), 200);
-    assert.equal(await options.getByRole('button', { name: /^Dựng 3D .*một chiều/ }).count(), 0, 'Phần dựng cầu chưa có cầu một chiều');
+    // Cầu một chiều: bản nháp hiểu đúng, không hỏi dải phân cách.
+    await options.getByRole('button', { name: /^Dựng 3D .*một chiều/ }).first().click();
+    await page.getByTestId('from-traffic').getByText(/^Cầu vượt Nhánh . → Nhánh ., một chiều$/).waitFor();
+    assert.match(await page.getByTestId('from-traffic').innerText(), /1800 xe\/giờ\. [\s\S]*đầu xe đi vào trước/);
+    assert.ok(await page.getByLabel('Cầu một chiều').isChecked());
+    await page.getByTestId('brief').getByLabel('Tổng số làn').waitFor();
+    assert.equal(await page.getByTestId('brief').getByLabel('Dải phân cách (m)').count(), 0);
+    await page.getByRole('button', { name: 'Giao thông', exact: true }).click();
+    assert.equal((await findOptions()).status(), 200);
     await page.setViewportSize({ width: 390, height: 800 });
     const build3d = options.getByRole('button', { name: 'Dựng 3D Nhánh A ↔ Nhánh C, hai chiều' });
     if (process.env.E2E_OUT) await options.screenshot({ path: path.join(process.env.E2E_OUT, 'dung-3d-390.png') });
