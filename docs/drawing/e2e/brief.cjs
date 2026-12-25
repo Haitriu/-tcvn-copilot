@@ -1,4 +1,4 @@
-// Dựng cầu vượt từ một câu: đọc câu, chọn tĩnh không, chọn hai điểm trên bản đồ, dựng 3D và có kết quả kiểm.
+// Dựng cầu vượt từ một câu: đọc câu, chọn tĩnh không, chọn tuyến trên bản đồ, dựng 3D và có kết quả kiểm.
 const { chromium, devices } = require(process.env.PLAYWRIGHT || 'playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -56,7 +56,7 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     await page.getByTestId('brief-clearance').getByRole('button', { name: /đường cấp đô thị/ }).click();
     assert.equal(await brief.getByLabel('Khu vực').inputValue(), 'Hà Nội');
     const length = page.getByTestId('brief-length'), build = page.getByTestId('brief-build'), confirm = page.getByLabel('Tôi đã xem lại số liệu và vị trí.');
-    await length.getByText('Hai điểm cần cách nhau ít nhất').waitFor();
+    await length.getByText('Tuyến cần dài ít nhất').waitFor();
     const canvas = page.locator('.site-map canvas');
     await canvas.scrollIntoViewIfNeeded();
     const tap = async (dx, dy) => {
@@ -65,18 +65,27 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     };
     await page.waitForTimeout(1000);
     await tap(0, 0);
-    await page.getByRole('button', { name: 'Chọn lại hai điểm' }).waitFor();
+    await page.getByRole('button', { name: 'Chọn lại từ đầu' }).waitFor();
     await page.waitForTimeout(400);
     await canvas.scrollIntoViewIfNeeded();
     await tap(4, 0);
-    await length.getByText('Hãy chọn lại xa hơn', { exact: false }).waitFor();
+    await length.getByText('Hãy chọn tuyến dài hơn', { exact: false }).waitFor();
     assert.equal(await confirm.isDisabled(), true, 'Đoạn quá ngắn thì chưa dựng được');
-    await page.getByRole('button', { name: 'Chọn lại hai điểm' }).click();
+    await page.getByRole('button', { name: 'Chọn lại từ đầu' }).click();
     await canvas.scrollIntoViewIfNeeded();
     await tap(-40, 20);
     await page.waitForTimeout(400);
     await canvas.scrollIntoViewIfNeeded();
+    await tap(10, 30);
+    await page.waitForTimeout(400);
+    await canvas.scrollIntoViewIfNeeded();
+    await tap(-30, 25); // quay đầu: phải báo cạnh bản đồ, bỏ điểm cuối là sửa được
+    await length.getByText('quay đầu').waitFor();
+    await page.getByRole('button', { name: 'Bỏ điểm cuối' }).click();
+    await page.waitForTimeout(400);
+    await canvas.scrollIntoViewIfNeeded();
     await tap(50, -20);
+    await length.getByText('Bán kính cong: 600 m.').waitFor();
     await length.getByText('Dốc lên cầu').waitFor();
     assert.equal(await build.isDisabled(), true);
     await confirm.check();
@@ -99,7 +108,7 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     await shot('4-xuong');
     assert.deepEqual(unexpected, []);
     assert.deepEqual(errors, []);
-    console.log(`PASS câu lệnh${phone ? ' trên điện thoại' : ''}: đọc câu, chọn tĩnh không và hai điểm, dựng cầu 3D, mở được Xưởng.`);
+    console.log(`PASS câu lệnh${phone ? ' trên điện thoại' : ''}: đọc câu, chọn tĩnh không và tuyến có chỗ ngoặt, dựng cầu 3D, mở được Xưởng.`);
   } catch (error) { await shot('loi'); throw error; }
   finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });
