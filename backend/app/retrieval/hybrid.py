@@ -4,13 +4,14 @@ Thứ hạng thứ hai là vector khi embedder hiểu nghĩa. Embedder băm từ
 câu hỏi mẫu), nên khi đó dùng BM25 theo cả từ và cặp từ.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from math import log
 
 import numpy as np
 from rank_bm25 import BM25Okapi
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 
 from app.ingest.models import Chunk, SourceDocument
@@ -49,12 +50,14 @@ def _ranks(scores: np.ndarray, pool: int, *, positive: bool = False) -> dict[int
 
 
 class Retriever:
-    def __init__(self, db: Session, version: IndexVersion, embedder: Embedder, reranker: Reranker | None = None) -> None:
+    def __init__(self, db: Session, version: IndexVersion, embedder: Embedder, reranker: Reranker | None = None,
+                 corpus: Callable[[], Select] = public_corpus_chunks) -> None:
+        """`corpus` là câu chọn các đoạn được phép dùng; mặc định là kho pháp lý."""
         if version.embedder != embedder.name:
             raise ValueError(f"Chỉ mục dùng embedder {version.embedder}, không khớp {embedder.name}")
         self.db, self.embedder, self.reranker = db, embedder, reranker or NoopReranker()
         matrix, ids = load_index(version)
-        rows = {r.id: r for r in db.execute(public_corpus_chunks().where(Chunk.id.in_(ids)))}
+        rows = {r.id: r for r in db.execute(corpus().where(Chunk.id.in_(ids)))}
         # Chỉ mục cũ có thể còn chứa các đoạn đã bị loại khỏi kho tham chiếu.
         positions = [i for i, chunk_id in enumerate(ids) if chunk_id in rows]
         self.matrix = matrix if len(positions) == len(ids) else matrix[positions]

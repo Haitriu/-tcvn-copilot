@@ -38,3 +38,13 @@ th { color:var(--muted); font-weight:600; }
   td,th { overflow-wrap:break-word; } .scroll td, .scroll th { min-width:64px; }
 }
 .passage { margin:8px 0; } .passage table { width:max-content; min-width:100%; } .passage :is(th,td) { max-width:170px; }
+label.check { display:flex; gap:8px; align-items:center; min-height:44px; }
+.technical-store summary { min-height:44px; display:flex; align-items:center; cursor:pointer; font-weight:600; color:var(--brand); }
+.technical-store summary::before { content:"＋"; margin-right:6px; }
+.technical-store details[open] summary::before { content:"－"; }
+.technical-store button { min-height:44px; }
+.technical-store :is(select,input:not([type=checkbox])) { min-height:44px; }
+.technical-store .tools { display:flex; flex-wrap:wrap; gap:8px; }
+.technical-list { list-style:none; margin:10px 0; padding:0; }
+.technical-list li { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; padding:10px 0; border-top:1px solid var(--line); overflow-wrap:anywhere; }
+.technical-list li > div:first-child { flex:1 1 240px; }

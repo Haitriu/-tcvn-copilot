@@ -30,20 +30,26 @@ def public_corpus_chunks() -> Select[tuple[int, str, int]]:
 
 
 def build_index(db: Session, embedder: Embedder, *, root: Path | None = None) -> IndexVersion:
-    chunks = db.execute(public_corpus_chunks().order_by(Chunk.id)).all()
+    version = IndexVersion(embedder=embedder.name, n_chunks=0, path="", status="ready")
+    write_index(db, version, public_corpus_chunks(), embedder, root or get_settings().data_dir / "index")
+    return version
+
+
+def write_index(db: Session, version: IndexVersion, corpus: Select, embedder: Embedder, root: Path) -> None:
+    """Ghi vector và danh sách đoạn của `corpus` vào thư mục riêng của `version`."""
+    chunks = db.execute(corpus.order_by(Chunk.id)).all()
     ids = [c.id for c in chunks]
     parts = [embedder.embed([c.text for c in chunks[i:i + BATCH]]) for i in range(0, len(chunks), BATCH)]
     matrix = np.vstack(parts) if parts else np.zeros((0, embedder.dim), dtype=np.float32)
-    version = IndexVersion(embedder=embedder.name, n_chunks=len(ids), path="", status="ready")
+    version.n_chunks = len(ids)
     db.add(version)
     db.flush()
-    directory = (root or get_settings().data_dir / "index") / str(version.id)
+    directory = root / str(version.id)
     directory.mkdir(parents=True, exist_ok=True)
     np.save(directory / "vectors.npy", matrix)
     (directory / "ids.json").write_text(json.dumps(ids))
     version.path = str(directory)
     db.flush()
-    return version
 
 
 def load_index(version: IndexVersion) -> tuple[np.ndarray, list[int]]:

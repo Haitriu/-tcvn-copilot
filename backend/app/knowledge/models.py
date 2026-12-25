@@ -55,3 +55,19 @@ class KnowledgeRecord(Base):
     values: Mapped[dict[str, Any]] = mapped_column(JSON)
     units: Mapped[dict[str, str | None]] = mapped_column(JSON)
     group_key: Mapped[str] = mapped_column(String(64), index=True)
+
+
+class KnowledgeIndexVersion(Base):
+    """Chỉ mục đoạn văn của riêng kho kỹ thuật, cùng cách dùng với `IndexVersion` của kho pháp lý."""
+
+    __tablename__ = "knowledge_index_versions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    embedder: Mapped[str] = mapped_column(String(64))
+    n_chunks: Mapped[int] = mapped_column(default=0)
+    path: Mapped[str]
+    status: Mapped[str] = mapped_column(
+        Enum("ready", "active", "archived", name="knowledge_index_status", native_enum=False, create_constraint=True),
+        default="ready",
+    )
