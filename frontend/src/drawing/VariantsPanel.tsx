@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { postJson, request } from "../api";
 import type { Position, RuleMode } from "./api";
 import type { Obstacle } from "./ClearancePanel";
-import { CostCompare } from "./CostCompare";
+import { CostCompare, price, PriceFields, usePrices } from "./CostCompare";
 import { ProfileCompare, type Pvi } from "./ProfileCompare";
 import { askMap, RouteHouses, type Known } from "./RouteHouses";
 
@@ -83,7 +83,9 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onHo
   const base = "/drawing/projects/" + encodeURIComponent(id);
   const [keep, setKeep] = useState({ horizontal: true, vertical: true });
   const [shift, setShift] = useState({ on: false, limit: "100", avoid: true });
-  const [found, setFound] = useState<{ data: Found; request: unknown; known?: Known }>();
+  const [cheap, setCheap] = useState({ on: false, limit: "5" });
+  const [prices, savePrices] = usePrices();
+  const [found, setFound] = useState<{ data: Found; request: { prices?: { cut?: number; fill?: number; surface: number } }; known?: Known }>();
   const [chosen, setChosen] = useState(1);
   const [revisions, setRevisions] = useState<Revision[]>([]);
   const [status, setStatus] = useState("");
@@ -117,7 +119,13 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onHo
   function search() {
     const limit = shift.on && keep.horizontal ? Number(shift.limit.trim().replace(",", ".") || NaN) : 0;
     if (!(limit >= 0 && limit <= 500) || (shift.on && keep.horizontal && !limit)) { setError("Khoảng dời đỉnh tuyến phải là số từ trên 0 đến 500 m."); return; }
-    return run("Đang tìm phương án…", async () => {
+    const [cut, fill, surface] = [price(prices.cut), price(prices.fill), price(prices.surface) ?? 0];
+    if (cheap.on && !(cut! >= 0 && fill! >= 0 && surface >= 0 && cut! + fill! > 0)) {
+      setError("Muốn ưu tiên rẻ hơn, hãy nhập đơn giá cả đào đất và đắp đất. Đơn giá mặt đường để trống cũng được."); return;
+    }
+    const height = Number(cheap.limit.trim().replace(",", ".") || NaN);
+    if (cheap.on && keep.vertical && !(height > 0 && height <= 15)) { setError("Mức đổi cao độ phải là số từ trên 0 đến 15 m."); return; }
+    return run(cheap.on ? "Đang tìm phương án, có thể mất đến một phút…" : "Đang tìm phương án…", async () => {
       setFound(undefined); onPreview(null);
       let known: Known | undefined, houses;
       if (limit && shift.avoid) {
@@ -126,7 +134,9 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onHo
         houses = { reach_m: area.reach_m, buildings: known.list };
       }
       if (!alive.current) return;
-      const body = { budget: limit ? 800 : 400, mode, bounds: { ...keep, ip_shift_max_m: limit }, houses };
+      const body = { budget: limit ? 800 : 400, mode, houses,
+        bounds: { ...keep, ip_shift_max_m: limit, ...(cheap.on && keep.vertical && { pvi_elev_delta_max_m: height }) },
+        prices: cheap.on ? { cut, fill, surface } : undefined };
       const data = await postJson<Found>(base + "/variants", body);
       if (!alive.current) return;
       setFound({ data, request: body, known }); setChosen(1);
@@ -155,6 +165,8 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onHo
 
   const variant = found?.data.variants.find(v => v.rank === chosen);
   const disabled = !!status || busy;
+  const used = found?.request.prices;
+  const stale = !!found && (cheap.on !== !!used || (!!used && (used.cut !== price(prices.cut) || used.fill !== price(prices.fill) || used.surface !== (price(prices.surface) ?? 0))));
   return <div className="variants-panel">
     <h3>Phương án giảm vi phạm</h3>
     <p>Hệ thống thử đổi bán kính, chuyển tiếp, cao độ đỉnh trắc dọc và cong đứng rồi chạy lại bộ luật.
@@ -165,11 +177,18 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onHo
       <label><input type="checkbox" checked={shift.on} disabled={!keep.horizontal} onChange={e => setShift({ ...shift, on: e.target.checked })}/> Cho dời đỉnh tuyến</label>
       {shift.on && keep.horizontal && <label>Dời tối đa (m) <input className="shift-limit" inputMode="decimal" value={shift.limit} onChange={e => setShift({ ...shift, limit: e.target.value })}/></label>}
       {shift.on && keep.horizontal && <label><input type="checkbox" checked={shift.avoid} onChange={e => setShift({ ...shift, avoid: e.target.checked })}/> Ưu tiên ít chạm nhà</label>}
+      <label><input type="checkbox" checked={cheap.on} onChange={e => setCheap({ ...cheap, on: e.target.checked })}/> Ưu tiên rẻ hơn</label>
+      {cheap.on && keep.vertical && <label>Đổi cao độ tối đa (m) <input className="shift-limit" inputMode="decimal" value={cheap.limit} onChange={e => setCheap({ ...cheap, limit: e.target.value })}/></label>}
       <button type="button" className="p" data-testid="variants-search" onClick={() => void search()}>Tìm phương án</button>
     </fieldset>
     {shift.on && keep.horizontal && <p className="msg warning">Dời đỉnh là đổi vị trí đường. {shift.avoid
       ? "Hệ thống lấy nhà từ OpenStreetMap để chọn phương án chạm ít nhà hơn khi số vi phạm như nhau. Khi bấm tìm, vị trí tuyến được gửi tới máy chủ bản đồ đó. Dữ liệu còn thiếu nhiều nhà, và chưa xét đất đai."
       : "Hệ thống chưa tránh nhà cửa và đất đai. Tìm xong, bạn có thể bấm “Đếm nhà trên tuyến” để xem sơ bộ."}</p>}
+    {cheap.on && <>
+      <PriceFields prices={prices} save={savePrices}/>
+      <p className="msg warning">Khi số vi phạm như nhau, hệ thống chọn phương án rẻ hơn theo đơn giá đào, đắp và mặt đường bạn nhập. Đơn giá được gửi tới máy chủ để tính, không lưu lại ở đó.
+        Hệ thống chưa biết mực nước lũ và nền đất yếu, nên hãy đặt mức đổi cao độ mà bạn chấp nhận được. Mức nhỏ quá có thể không sửa hết lỗi độ dốc. Dự án có cầu thì chưa dùng được.</p>
+    </>}
     {status && <p role="status">{status}</p>}
     {error && <p className="msg bad" role="alert">{error}</p>}
     {found && <div data-testid="variants-result">
@@ -199,7 +218,9 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onHo
           lines={found!.data.search_lines.map(l => l.coordinates)} reach={found!.data.search_reach_m} known={found!.known} disabled={disabled} onHouses={onHouses}/>
         {variant.houses_after != null && variant.houses_before != null && variant.houses_after > variant.houses_before &&
           <p className="msg warning">Phương án này ít vi phạm hơn nhưng chạm nhiều nhà hơn bản đang xem ({variant.houses_before} → {variant.houses_after}). Hãy so với các phương án khác.</p>}
-        <CostCompare rows={quantities(found!.data)} chosen={found!.data.variants.indexOf(variant) + 1}/>
+        <CostCompare rows={quantities(found!.data)} chosen={found!.data.variants.indexOf(variant) + 1}
+          prices={prices} save={savePrices} ranked={cheap.on}/>
+        {stale && <p className="msg warning">Bạn đã đổi lựa chọn hoặc đơn giá sau khi tìm. Hãy bấm “Tìm phương án” lại để xếp hạng theo số mới.</p>}
         <Rules label="Hết vi phạm" items={variant.resolved}/>
         <Rules label="Còn lại" items={variant.remaining}/>
         <Rules label="Mới phát sinh" items={variant.new}/>

@@ -148,6 +148,37 @@ const out = process.env.E2E_OUT;
     // Không lấy nhà thì khoản nhà bị bỏ ở mọi phương án và nói rõ.
     await cost.getByText('So chi phí sơ bộ').click();
     await cost.getByText('Chưa tính bồi thường một nhà bị chạm vì thiếu khối lượng.').waitFor();
+    // Ưu tiên rẻ hơn: phải có đơn giá đào và đắp do người dùng nhập; phương án 1 vẫn giảm vi phạm và rẻ hơn bản đang xem.
+    const panel = page.locator('.variants-panel');
+    const cheap = page.getByLabel('Ưu tiên rẻ hơn');
+    assert.equal(await cheap.isChecked(), false);
+    await cheap.check();
+    await page.getByTestId('variants-search').click();
+    await page.getByRole('alert').getByText('hãy nhập đơn giá cả đào đất và đắp đất').waitFor();
+    const field = name => panel.locator('.cost-fields').first().getByLabel(name);
+    await field('Đào đất').fill('80000');
+    await field('Đắp đất').fill('120000');
+    await page.getByLabel('Đổi cao độ tối đa (m)').fill('20');
+    await page.getByTestId('variants-search').click();
+    await page.getByRole('alert').getByText('từ trên 0 đến 15 m').waitFor();
+    await page.getByLabel('Đổi cao độ tối đa (m)').fill('5');
+    const [reply] = await Promise.all([page.waitForResponse(r => r.url().endsWith('/variants') && r.request().method() === 'POST', {timeout:90000}),
+      page.getByTestId('variants-search').click()]);
+    assert.deepEqual(reply.request().postDataJSON().prices, {cut:80000, fill:120000, surface:1000000});
+    const priced = await reply.json();
+    const total = (e, area) => e.cut_m3 * 80000 + e.fill_m3 * 120000 + area * 1e6;
+    assert.ok(total(priced.variant_earthworks[0], priced.variant_surfaces[0]) < total(priced.earthwork, priced.surface_m2));
+    await cost.getByText(/^Gồm: đào đất, đắp đất, mặt đường/).waitFor();
+    assert.equal(await cost.locator('tbody tr').count(), priced.variants.length + 1);
+    // Đổi đơn giá sau khi tìm thì nhắc tìm lại, vì thứ hạng theo giá cũ.
+    await field('Đắp đất').fill('130000');
+    await result.getByText('Bạn đã đổi lựa chọn hoặc đơn giá sau khi tìm.').waitFor();
+    await field('Đắp đất').fill('120000');
+    await result.getByText('Bạn đã đổi lựa chọn hoặc đơn giá sau khi tìm.').waitFor({state:'detached'});
+    await page.setViewportSize({width:390, height:760});
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Trang tràn ngang trên điện thoại');
+    if (out) { await cheap.scrollIntoViewIfNeeded(); await page.screenshot({path:path.join(out, 're-hon-390.png')}); }
+    await page.setViewportSize({width:1180, height:760});
     const summary = await page.getByTestId('variant-count').innerText();
     const [, from, to] = summary.match(/(\d+) → (\d+) vi phạm/).map(Number);
     assert.ok(to < from && shifted < to, `${summary}; dời đỉnh: ${shifted}`);

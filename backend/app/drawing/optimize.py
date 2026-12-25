@@ -5,8 +5,9 @@ cuối), cao độ PVI và chiều dài đường cong đứng. Khi người dù
 chỉ sau khi các biến kia không giảm thêm được vi phạm. Cấp đường, tốc độ thiết kế, mặt cắt ngang, điểm đầu và điểm
 cuối tuyến không đổi.
 
-Mục tiêu so sánh theo thứ tự: (1) tổng trọng số vi phạm `fail` theo mức độ, (2) độ lệch chuẩn hóa so với
-thiết kế gốc. Khối lượng đào đắp không tham gia xếp hạng, chỉ ước tính riêng trong `earthwork.py`.
+Mục tiêu so sánh theo thứ tự: (1) tổng trọng số vi phạm `fail` theo mức độ, (2) số nhà bị chạm, (3) chi phí, (4) độ
+lệch chuẩn hóa so với thiết kế gốc. Số nhà và chi phí chỉ tham gia khi người gọi truyền `houses`, `cost`; không
+truyền thì khối lượng đào đắp chỉ được ước tính riêng trong `earthwork.py`.
 
 Tìm kiếm: coordinate descent tất định trên lưới ứng viên, mỗi lần chạy bộ luật tính một đơn vị `budget`.
 Ứng viên lấy từ bội số của giá trị hiện tại và từ chính ngưỡng của bộ luật đang dùng (chỉ đọc, không đặt
@@ -64,6 +65,10 @@ LABEL = "Đề xuất dựa trên bộ luật demo chưa duyệt; cần kỹ sư
 EARTHWORK_NOTE = (
     "Khối lượng đào đắp không tham gia xếp hạng phương án, chỉ được ước tính riêng để tham khảo."
 )
+COST_NOTE = (
+    "Khi số vi phạm và số nhà phải chạm như nhau, hệ thống chọn phương án rẻ hơn theo đơn giá bạn nhập. Khối lượng tính "
+    "trên mô hình bề mặt khoảng 30 m (gồm cả nhà và cây). Chưa xét mực nước lũ, thoát nước, nền đất yếu, tĩnh không và công trình bên dưới."
+)
 GEO_NOTE = "Luật địa lý G-* (ranh giới, giao cắt, đào đắp) không được chạy lại cho biến thể; cần chạy xử lý lại."
 # Trọng số xếp hạng theo mức độ: giả định minh họa, chưa duyệt.
 WEIGHTS: dict[Severity, float] = {"high": 100.0, "medium": 10.0, "low": 1.0, "info": 0.0}
@@ -73,6 +78,9 @@ _ELEV_SCALE_M = 1.0
 _RADIUS_FACTORS = (0.5, 0.75, 0.9, 1.1, 1.25, 1.5, 2.0, 3.0)
 _LENGTH_FACTORS = (0.5, 1.5, 2.0, 3.0)
 _ELEV_STEPS = (0.25, 0.5, 1.0, 2.0, 5.0)
+# Chỉ đổi thiết kế để lấy phần rẻ hơn từ 1% trở lên, vì khối lượng trên địa hình 30 m không chính xác hơn mức đó (giả định).
+_COST_MIN_GAIN = 0.01
+_COST_ELEV_STEPS = (*_ELEV_STEPS, 10.0)
 
 # Dời IP: thử theo tỉ lệ của khoảng cho phép, tám hướng quanh phân giác; 50 m tính là một đơn vị độ lệch.
 _SHIFT_STEPS = (0.1, 0.25, 0.5, 1.0)
@@ -218,10 +226,11 @@ class _Scored:
     deviation: float
     mapping: Callable[[float], float]
     houses: int = 0
+    cost: float = 0.0
 
     @property
-    def key(self) -> tuple[float, int, float]:
-        return (round(self.score, 9), self.houses, round(self.deviation, 9))
+    def key(self) -> tuple[float, int, float, float]:
+        return (round(self.score, 9), self.houses, round(self.cost), round(self.deviation, 9))
 
 
 @dataclass
@@ -236,6 +245,7 @@ class _Search:
     notes: list[str]
     houses: Callable[[RoadModel], int | None] | None = None
     base_houses: int = 0
+    cost: Callable[[RoadModel], float | None] | None = None
     runs: int = 0
     statuses: dict[str, str] = field(default_factory=dict)
 
@@ -508,7 +518,8 @@ def _score(evaluation: Evaluation) -> float:
     return sum(WEIGHTS[v.severity] for v in evaluation.violations)
 
 
-def _run(search: _Search, state: dict[str, float]) -> _Scored | None:
+def _run(search: _Search, state: dict[str, float], current: _Scored) -> _Scored | None:
+    """None khi trạng thái không dựng được, hoặc chắc chắn không hơn `current` (khỏi tính chi phí)."""
     built = _build(search, state)
     if built is None:
         return None
@@ -525,7 +536,18 @@ def _run(search: _Search, state: dict[str, float]) -> _Scored | None:
         before = search.statuses.get(outcome.rule_id)
         if before in ("pass", "fail") and outcome.status not in ("pass", "fail"):
             return None
-    return _Scored(state, model, evaluation, _score(evaluation), _deviation(search.variables, state), mapping, houses)
+    scored = _Scored(state, model, evaluation, _score(evaluation), _deviation(search.variables, state), mapping, houses)
+    if search.cost:
+        if scored.key[:2] > current.key[:2]:
+            return None
+        cost = search.cost(model)
+        if cost is None:
+            return None
+        scored.cost = cost
+        # Rẻ hơn không đáng kể thì không đổi thiết kế.
+        if scored.key[:2] == current.key[:2] and 0 < current.cost - cost < _COST_MIN_GAIN * current.cost:
+            return None
+    return scored
 
 
 def _ceil(value: float, step: float) -> float:
@@ -573,6 +595,8 @@ def _candidates(search: _Search, var: _Var, state: dict[str, float], current: _S
                 for target in (a.elev + g / 100 * (sta - a.sta), b.elev - g / 100 * (b.sta - sta)):
                     raw.extend((_floor(target, 0.01), _ceil(target, 0.01)))
         raw.extend(var.original + s * d for d in _ELEV_STEPS for s in (1, -1))
+        if search.cost:
+            raw.extend(value + s * d for d in _COST_ELEV_STEPS for s in (1, -1))
     else:
         points = current.model.alignment.vertical
         before, after = _grades(points, var.index)
@@ -759,6 +783,9 @@ def _variant(search: _Search, rank: int, base: _Scored, best: _Scored) -> Varian
     parts.append(f"Vi phạm mới phát sinh: {_rules_text(new)}.")
     if search.houses:
         parts.append(f"Số nhà trên bản đồ chạm mặt đường: {base.houses} → {best.houses}.")
+    if search.cost and base.cost and round(base.cost) != round(best.cost):
+        percent = abs(best.cost - base.cost) / base.cost * 100
+        parts.append(f"Chi phí các khoản đã nhập {'giảm' if best.cost < base.cost else 'tăng'} khoảng {percent:.0f}%.")
     if shifts:
         ends = [text for i, text in ((0, "đầu"), (len(arcs) - 1, "cuối")) if i in shifts]
         if ends:
@@ -798,15 +825,17 @@ def search(
     mode: RuleMode = "demo",
     max_variants: int = 3,
     houses: Callable[[RoadModel], int | None] | None = None,
+    cost: Callable[[RoadModel], float | None] | None = None,
 ) -> Proposal:
     """Tìm biến thể theo coordinate descent tất định; mỗi lần chạy bộ luật tính một đơn vị `budget`.
 
     `houses` đếm nhà chạm mặt đường của một mô hình; chỉ dùng để phân hạng khi điểm vi phạm bằng nhau.
+    `cost` ước tính chi phí; chỉ dùng để phân hạng khi điểm vi phạm và số nhà bằng nhau.
     """
     if budget < 1:
         raise ValueError("budget phải ít nhất 1 lần chạy kiểm")
     bounds = bounds or Bounds()
-    notes = [GEO_NOTE, EARTHWORK_NOTE]
+    notes = [GEO_NOTE, COST_NOTE if cost else EARTHWORK_NOTE]
     frame = None
     if bounds.horizontal:
         try:
@@ -814,7 +843,7 @@ def search(
         except TangentError as exc:
             notes.append(f"Không tối ưu bình đồ: {exc}.")
     checked = [r for r in rules if not r.id.startswith("G-")]
-    run = _Search(model, checked, bounds, mode, budget, frame, [], notes, houses)
+    run = _Search(model, checked, bounds, mode, budget, frame, [], notes, houses, cost=cost)
     run.variables = _variables(model, frame, bounds)
     state = {v.id: v.original for v in run.variables}
     run.runs = 1
@@ -826,11 +855,16 @@ def search(
         if counted is None:
             raise ValueError("Vùng nhà đã lấy không phủ hết mặt đường hiện tại")
         base.houses = run.base_houses = counted
+    if cost:
+        priced = cost(model)
+        if priced is None:
+            raise ValueError("chưa tính được khối lượng trên toàn tuyến, nên chưa chọn được theo chi phí")
+        base.cost = priced
     current = base
     accepted = [base]
     movable = range(sum(c is not None for c in frame.curves)) if frame and bounds.ip_shift_max_m else range(0)
 
-    improved = bool(run.variables or movable) and (base.score > 0 or base.houses > 0)
+    improved = bool(run.variables or movable) and (base.score > 0 or base.houses > 0 or base.cost > 0)
 
     def step(candidates: list[dict[str, float]]) -> bool:
         """Nhận ứng viên tốt nhất nếu hơn phương án đang có."""
@@ -839,7 +873,7 @@ def search(
         for candidate in candidates:
             if run.runs >= budget:
                 break
-            scored = _run(run, candidate)
+            scored = _run(run, candidate, current)
             if scored is not None and scored.key < (best or current).key:
                 best = scored
         if best is not None:
@@ -854,11 +888,11 @@ def search(
         if not improved and (current.score > 0 or current.houses > 0 or _shifts(current.state)):
             for index in movable:
                 improved |= step(_shift_states(run, index, current))
-    # Giữ các phương án không bị trội theo (điểm vi phạm, số nhà, độ lệch), tốt nhất trước.
-    better = [s for s in accepted[1:] if s.key[:2] < base.key[:2]]
+    # Giữ các phương án không bị trội theo (điểm vi phạm, số nhà, chi phí, độ lệch), tốt nhất trước.
+    better = [s for s in accepted[1:] if s.key[:3] < base.key[:3]]
     frontier = []
     for s in sorted(better, key=lambda s: s.key):
-        if all(s.houses < f.houses or s.deviation < f.deviation - 1e-12 for f in frontier):
+        if all(s.houses < f.houses or round(s.cost) < round(f.cost) or s.deviation < f.deviation - 1e-12 for f in frontier):
             frontier.append(s)
     variants = [_variant(run, rank, base, s) for rank, s in enumerate(frontier[:max_variants], 1)]
     if not {"pass", "fail"} & set(run.statuses.values()):
@@ -867,12 +901,15 @@ def search(
         message = "Thiết kế gốc không có vi phạm theo bộ luật đang dùng; không đề xuất thay đổi."
         if base.houses:
             message = "Thiết kế gốc không có vi phạm. Chưa tìm được phương án chạm ít nhà hơn mà không gây vi phạm."
+        elif cost:
+            message = "Thiết kế gốc không có vi phạm. Chưa tìm được phương án rẻ hơn đáng kể mà không gây vi phạm."
     elif not run.variables and not movable:
         message = "Không có biến thiết kế nào được phép thay đổi trong giới hạn đã cho."
     elif not variants:
         message = "Không tìm được biến thể nào giảm vi phạm trong giới hạn và số lần chạy kiểm đã cho."
     else:
-        message = f"Tìm được {len(variants)} biến thể giảm vi phạm{' hoặc số nhà phải chạm' if houses else ''}. {LABEL}"
+        goals = ["vi phạm", *(["số nhà phải chạm"] if houses else []), *(["chi phí"] if cost else [])]
+        message = f"Tìm được {len(variants)} biến thể giảm {' hoặc '.join(goals)}. {LABEL}"
     if variants and frame is not None:
         h_before = sum(v.rule_id.startswith("H-") for v in base.evaluation.violations)
         h_after = sum(r.rule_id.startswith("H-") for r in variants[0].remaining + variants[0].new)

@@ -23,8 +23,11 @@ from app.drawing.geometry.tangents import (
 from app.drawing.models import Arc, Line, RoadModel, Spiral
 from app.drawing.optimize import LABEL, Bounds, propose_variants, search
 from app.drawing.parsers.landxml import parse_landxml
+from app.drawing.pipeline import LocalStorage
 from app.drawing.rules import load_rules
 from app.drawing.samples import DEFAULT_DIR
+from app.infra import store as infra_store
+from app.infra.models import InfraModel
 from fastapi.testclient import TestClient
 from scipy.integrate import quad
 from scipy.special import fresnel
@@ -33,6 +36,9 @@ from sqlalchemy.orm import Session
 from tests.conftest import login_headers, make_user
 
 RULES = load_rules(allow_unverified=True)
+
+
+BRIDGE = DEFAULT_DIR / "s2-05-ngatu-so" / "bridge.infra.json"
 
 
 def _sample(name: str = "tuyen_mau.xml") -> RoadModel:
@@ -422,7 +428,7 @@ def test_corner_shift_limit_is_respected(limit: float) -> None:
 def test_every_tried_shift_is_within_the_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     tried = []
     real = optimize._run
-    monkeypatch.setattr(optimize, "_run", lambda run, state: tried.append(state) or real(run, state))
+    monkeypatch.setattr(optimize, "_run", lambda run, state, best: tried.append(state) or real(run, state, best))
     search(_sample(), RULES, budget=300, bounds=Bounds(ip_shift_max_m=5))
     sizes = [abs(d) for state in tried for d in optimize._shifts(state).values()]
     assert 4.8 < max(sizes) <= 5
@@ -465,6 +471,78 @@ def test_split_straight_stays_straight_after_a_shift() -> None:
 
 
 # --- API ------------------------------------------------------------------------------------------------------
+
+
+def _fill_cost(model: RoadModel) -> float:
+    """Chi phí giả: cao độ thiết kế trung bình trên mặt đất phẳng ở cao độ 0."""
+    end = model.alignment.vertical[-1].sta
+    return sum(abs(elev_at(model, end * i / 50)) for i in range(51)) * 1e6
+
+
+def test_cheaper_variant_only_when_prices_are_given() -> None:
+    model, rules = _sample("tuyen_sach.xml"), load_rules(allow_unverified=True)
+    assert search(model, rules, budget=300).variants == []
+    found = search(model, rules, budget=300, cost=_fill_cost)
+    best = found.variants[0]
+    assert best.fail_count_after == 0 and not best.new
+    assert _fill_cost(best.model) < 0.99 * _fill_cost(model)
+    costs = [_fill_cost(v.model) for v in found.variants]
+    assert costs == sorted(costs)
+    assert "Chi phí các khoản đã nhập giảm khoảng" in best.explanation
+    assert optimize.COST_NOTE in found.notes and optimize.EARTHWORK_NOTE not in found.notes
+    ends = model.alignment.vertical
+    assert [best.model.alignment.vertical[i].elev for i in (0, -1)] == [ends[0].elev, ends[-1].elev]
+
+
+def test_violations_still_come_before_cost() -> None:
+    model, rules = _sample(), load_rules(allow_unverified=True)
+    plain = search(model, rules, budget=400).variants[0]
+    # Chi phí giả khiến mọi thay đổi đều đắt hơn: vẫn phải giảm vi phạm như khi không xét chi phí.
+    dear = search(model, rules, budget=400, cost=lambda m: 1e9 if m is model else 2e9).variants[0]
+    assert dear.score_after == plain.score_after < dear.score_before
+    assert "Chi phí các khoản đã nhập tăng khoảng 100%" in dear.explanation
+
+
+def test_small_savings_do_not_change_the_design() -> None:
+    model, rules = _sample("tuyen_sach.xml"), load_rules(allow_unverified=True)
+    base = _fill_cost(model)
+    found = search(model, rules, budget=300, cost=lambda m: 1e9 + 5e6 * _fill_cost(m) / base)
+    assert not found.found and "rẻ hơn đáng kể" in found.message
+
+
+def test_unknown_cost_is_rejected() -> None:
+    model, rules = _sample("tuyen_sach.xml"), load_rules(allow_unverified=True)
+    with pytest.raises(ValueError, match="chưa tính được khối lượng"):
+        search(model, rules, budget=10, cost=lambda m: None)
+    # Phương án không tính được chi phí thì bị loại, không coi là miễn phí.
+    assert search(model, rules, budget=100, cost=lambda m: 1e9 if m is model else None).variants == []
+
+
+def test_prices_endpoint(settings: Settings, db: Session) -> None:
+    make_user(db, "designer-gia", "contributor")
+    prices = {"cut": 80_000, "fill": 120_000}
+    with TestClient(create_app(settings)) as client:
+        headers = login_headers(client, "designer-gia")
+        key = client.post("/drawing/projects", headers=headers, json=_sample().project.model_dump()).json()["id"]
+        root = f"/drawing/projects/{key}"
+        data = (DEFAULT_DIR / "tuyen_sach.xml").read_bytes()
+        client.post(f"{root}/files", headers=headers, files={"file": ("tuyen_sach.xml", data)})
+        request = {"budget": 60, "prices": prices, "bounds": {"pvi_elev_delta_max_m": 3}}
+        found = client.post(f"{root}/variants", headers=headers, json=request).json()
+        volumes = [found["earthwork"], found["variant_earthworks"][0]]
+        spent = [v["cut_m3"] * prices["cut"] + v["fill_m3"] * prices["fill"] for v in volumes]
+        assert spent[1] < spent[0] and found["variants"][0]["fail_count_after"] == 0
+        assert all(abs(c["after"] - c["before"]) <= 3 for c in found["variants"][0]["changes"] if c["parameter"] == "pvi_elev")
+        for bad in ({"cut": 1}, {"cut": 0, "fill": 0}, {"cut": -1, "fill": 1}, {**prices, "house": 1}):
+            assert client.post(f"{root}/variants", headers=headers, json={"prices": bad}).status_code == 422
+        applied = client.post(f"{root}/variants/apply", headers=headers, json={"revision": found["revision"], "rank": 1, "request": request})
+        assert applied.status_code == 201, applied.text
+        store = LocalStorage(settings.data_dir / "drawing")
+        infra_store.save_design(store, key, InfraModel.model_validate_json(BRIDGE.read_bytes()))
+        refused = client.post(f"{root}/variants", headers=headers, json=request)
+        assert refused.status_code == 422 and "có cầu" in refused.json()["detail"]
+        request.pop("prices")
+        assert client.post(f"{root}/variants", headers=headers, json=request).status_code == 200
 
 
 def test_variants_endpoint(settings: Settings, db: Session) -> None:
