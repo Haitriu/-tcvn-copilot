@@ -14,6 +14,7 @@ import { ReviewSummary } from "./ReviewSummary";
 import { LegalPanel } from "./LegalPanel";
 import { VariantsPanel } from "./VariantsPanel";
 import type { Pvi } from "./ProfileCompare";
+import { SupplementPanel } from "./SupplementPanel";
 import { ViolationPanel } from "./ViolationPanel";
 import { SightPanel } from "./SightPanel";
 import {SiteMap} from "./SiteMap";
@@ -342,6 +343,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
     </div>}
     {result && <ReviewSummary id={id} version={result} violations={result.violations} coverage={result.coverage} bridgePlaced={!!bridge}
       findings={findings} applied={/^phuong-an-\d+\.json$/.test(result.drawing.model.source.file ?? "")} onOpen={setTab}/>}
+    {result && <SupplementPanel id={id} version={result} busy={!!busy} onSaved={()=>void reload(false)}/>}
     {result && <div className="drawing-results">
       <MapViewer area={area} onSelect={id=>{setSelection({id});setTab("rules");}} id={id} drawing={result.drawing} violations={result.violations} selection={selection}
         onOverview={() => setSelection({})} picker={picker} anchor={anchor} bridge={bridge} obstacles={obstacles} findings={findings} compare={preview} />

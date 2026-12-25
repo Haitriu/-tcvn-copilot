@@ -7,3 +7,4 @@
 - CCR-011: đọc LandXML 1.1, đơn vị feet, clothoid nối hai cung, và so vị trí dựng lại với tọa độ trong tệp. Đọc được 8 trên 9 tệp đã thử.
 - Chọn tuyến khi LandXML có nhiều tuyến; đã thử tệp thật có 111 tuyến. Tệp hỏng được báo ngay khi tải lên.
 - Sửa ô chọn tệp tràn khung trên điện thoại, dòng chọn tuyến cao tối thiểu 44 px.
+- CCR-012: khai thêm mặt cắt ngang, trắc dọc cho bản vẽ chỉ có bình đồ. Sửa lỗi báo đạt khi mặt cắt không khai lề hoặc dải phân cách.

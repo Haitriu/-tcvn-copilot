@@ -1,0 +1,71 @@
+// Luồng: LandXML chỉ có bình đồ → khai mặt cắt và trắc dọc → có thân đường 3D → tải lại vẫn thấy số đã khai.
+const { chromium, devices } = require(process.env.PLAYWRIGHT || 'playwright');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const origin = process.env.E2E_BASE_URL || 'http://127.0.0.1:5173';
+const out = process.env.E2E_OUT;
+const phone = !!process.env.E2E_PHONE;
+const full = fs.readFileSync(path.join(__dirname, '../../../samples/drawing/tuyen_sach.xml'), 'utf8');
+const bare = full.replace(/<Profile[\s\S]*?<\/Profile>/, '').replace(/<Feature code="TypicalSection">[\s\S]*?<\/Feature>/g, '');
+(async () => {
+  assert.ok(!/<Profile|TypicalSection/.test(bare));
+  const browser = await chromium.launch({ executablePath: process.env.E2E_CHROMIUM,
+    args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  const page = await browser.newPage({ ...(phone ? devices['iPhone 13'] : { viewport: { width: 1440, height: 900 } }), serviceWorkers: 'block' });
+  page.setDefaultTimeout(20000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route(/^https?:/, route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  if (out) fs.mkdirSync(out, { recursive: true });
+  const shot = async name => { if (out) await page.screenshot({ path: path.join(out, `${name}${phone ? '-dt' : ''}.png`) }); };
+  try {
+    await page.goto(origin);
+    await page.locator('input').first().fill(process.env.E2E_USER || 'admin');
+    await page.locator('input[type=password]').fill(process.env.E2E_PASSWORD);
+    await page.getByRole('button', { name: 'Đăng nhập' }).click();
+    await page.getByRole('button', { name: 'Duyệt bản vẽ' }).click();
+    await page.getByPlaceholder('Tên tuyến đường').fill('Chỉ có bình đồ');
+    await page.getByTestId('drawing-new-project').click();
+    await page.getByTestId('drawing-upload').waitFor({ state: 'attached' });
+    await page.getByTestId('drawing-upload').setInputFiles({ name: 'binh_do.xml', mimeType: 'text/xml', buffer: Buffer.from(bare) });
+    await page.getByTestId('drawing-process').click();
+
+    const panel = page.getByTestId('supplement');
+    await panel.waitFor({ timeout: 60000 });
+    assert.match(await panel.locator('summary').innerText(), /không có mặt cắt ngang và trắc dọc/);
+    const save = page.getByTestId('supplement-save');
+    assert.equal(await save.isDisabled(), true);
+    const fill = (label, value) => panel.getByLabel(label).fill(value);
+    await fill('Số làn mỗi chiều', '2');
+    await fill('Bề rộng làn (m)', '3.75');
+    await fill('Dốc ngang ra hai mép (%)', '2');
+    await fill('Cao độ đầu (m)', '5');
+    await panel.getByText('Nhập cao độ đầu và cuối tuyến.').waitFor();
+    await fill('Cao độ cuối (m)', '9');
+    await panel.getByLabel('Tôi đã đối chiếu').check();
+    if (phone) {
+      const size = await save.boundingBox();
+      assert.ok(size.height >= 44, `nút cao ${size.height}`);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'tràn ngang');
+    }
+    await panel.scrollIntoViewIfNeeded();
+    await shot('khai-them');
+    await save.click();
+
+    await panel.getByText('Sửa mặt cắt ngang và trắc dọc đã khai').waitFor({ timeout: 60000 });
+    await page.getByText(/Mặt cắt do người dùng khai/).first().waitFor({ state: 'attached' });
+    await panel.locator('summary').click();
+    assert.equal(await panel.getByLabel('Bề rộng làn (m)').inputValue(), '3.75');
+    assert.equal(await panel.getByLabel(/^Lề mỗi bên/).inputValue(), ''); // không khai thì để trống
+    assert.equal(await page.getByText('Thiếu trắc dọc hoặc mặt cắt ngang để dựng thân đường 3D.').count(), 0);
+    await page.waitForTimeout(2500);
+    await shot('da-khai');
+    assert.deepEqual(errors, []);
+    console.log(`PASS khai thêm${phone ? ' (điện thoại)' : ''}: bản vẽ chỉ có bình đồ dựng được 3D sau khi khai.`);
+  } catch (error) {
+    await shot('loi');
+    console.error('Lỗi trang:', errors);
+    throw error;
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exit(1); });

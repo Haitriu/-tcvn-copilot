@@ -109,6 +109,8 @@ workflow_tests() {
   E2E_OUT="$(out report)" node docs/drawing/e2e/report.cjs
   .venv/bin/python docs/drawing/e2e/make_ifc_sample.py "$tmp/ifc"
   E2E_IFC="$tmp/ifc" E2E_OUT="$(out ifc)" node docs/drawing/e2e/ifc.cjs
+  E2E_OUT="$(out khai-them)" node docs/drawing/e2e/khai-them.cjs
+  E2E_PHONE=1 E2E_OUT="$(out khai-them)" node docs/drawing/e2e/khai-them.cjs
 }
 case "${E2E_GROUP:-all}" in
   workspace) workspace_tests ;;
