@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import licence from "occt-import-js/dist/license.occt-import-js.txt?url";
 import { download } from "../../api";
 import type { BridgeDeclaration } from "../bridge";
+import { BridgeCost } from "./BridgeCost";
 import { Check, Choice, Group, Num } from "./Fields";
 import { problem, studioApi, vn, type StudioModel, type Version, type XYZ } from "./model";
 import type { Stage } from "./stage";
@@ -104,6 +105,7 @@ export function DataPanel({ id, form, model, stage, saved, active, onRestore }: 
       <p className="studio-hint">Tính từ hình khối. Chưa có cốt thép, cáp, gối cầu và hao hụt. Chỗ các khối lồng nhau được tính hai lần.</p>
       <button type="button" onClick={csv}>Tải bảng CSV</button>
     </Group>
+    <BridgeCost model={model}/>
     <Group title="Tải mô hình">
       <Choice label="Tỉ lệ in 3D" value={scale} options={[["100", "1:100"], ["200", "1:200"], ["500", "1:500"]]} onChange={setScale}/>
       <div className="studio-actions">

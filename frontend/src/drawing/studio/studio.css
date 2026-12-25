@@ -69,6 +69,8 @@
 .studio-tree .name { flex: 1; text-align: left; } .studio-tree .name.on { border-color: #0b6079; background: #ddeff5; }
 .studio-tree small { margin-left: 7px; color: #4f6b7a; }
 .studio-file { display: block; margin: 8px 0; padding: 11px 12px; text-align: center; font-size: 14px; }
+.studio-prices { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 8px 0; align-items: end; }
+.studio-prices input { width: 100%; min-height: 44px; box-sizing: border-box; padding: 8px 10px; border: 1px solid #c3d0d8; border-radius: 7px; }
 .studio-file input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .studio-file:focus-within { outline: 3px solid #0f8fb0; }
 .studio-versions li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid #d5dfe5; }

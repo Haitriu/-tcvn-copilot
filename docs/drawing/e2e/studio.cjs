@@ -186,6 +186,37 @@ fs.mkdirSync(out, { recursive: true });
     // Tệp và khối lượng.
     await tab('Khối lượng & tệp');
     assert.ok(await studio.getByTestId('studio-quantities').locator('tbody tr').count() >= 8);
+    // Chi phí: không có đơn giá sẵn, tổng đúng bằng thể tích nhân đơn giá, sửa cầu thì tổng đổi theo.
+    await studio.getByText('Chi phí sơ bộ', { exact: true }).click();
+    const cost = studio.getByTestId('studio-cost'), rate = name => studio.getByLabel(name + ' (đồng/m³)');
+    for (const name of ['Kết cấu nhịp', 'Trụ, mố, bệ móng', 'Cọc', 'Lan can', 'Khối đắp cầu dẫn']) assert.equal(await rate(name).inputValue(), '');
+    assert.equal(await cost.count(), 0);
+    await rate('Kết cấu nhịp').fill('1.0x');
+    await studio.getByRole('alert').getByText('Đơn giá phải là số không âm', { exact: false }).waitFor();
+    await rate('Kết cấu nhịp').fill('10000000'); await rate('Kết cấu nhịp').blur();
+    assert.equal(await rate('Kết cấu nhịp').inputValue(), '10.000.000');
+    const cells = async (table, name) => Number((await table.locator('tr').filter({ hasText: name }).locator('td').last().innerText()).replace(/\./g, '').replace(',', '.').match(/[\d.]+/)[0]);
+    const deck = await cells(studio.getByTestId('studio-quantities'), 'Kết cấu nhịp');
+    const billions = async () => { const t = await studio.getByTestId('studio-cost-total').innerText(); assert.match(t, / tỷ đồng$/); return Number(t.replace(/[^\d,]/g, '').replace(',', '.')); };
+    const first = await billions();
+    assert.ok(Math.abs(first - deck / 100) < .01 * first, `${first} tỷ khác ${deck} m³ × 10 triệu`);
+    assert.match(await studio.getByTestId('studio-cost-change').innerText(), /lúc mở xưởng|vừa đặt/);
+    await cost.getByText('Chưa tính trụ, mố, bệ móng', { exact: false }).waitFor();
+    await button('Lấy bản này làm mốc so sánh').click();
+    assert.equal(await studio.getByTestId('studio-cost-change').innerText(), 'So với bản vừa đặt làm mốc: không đổi.');
+    await tab('Sửa');
+    if (await button('Về toàn cầu').count()) await button('Về toàn cầu').click();
+    await button('Nhịp 3').click();
+    await redraw(() => input('Chiều dài nhịp (m)').fill('40'));
+    await tab('Khối lượng & tệp');
+    assert.match(await studio.getByTestId('studio-cost-change').innerText(), /^So với bản vừa đặt làm mốc: giảm [\d.,]+ (tỷ|triệu) đồng\.$/);
+    assert.ok(await billions() < first);
+    await redraw(() => button('Hoàn tác').click());
+    assert.equal(await billions(), first);
+    await rate('Trụ, mố, bệ móng').fill('5.000.000');
+    assert.ok(await billions() > first);
+    await cost.scrollIntoViewIfNeeded();
+    await shot('10-chi-phi');
     let stepFile;
     for (const [name, file, head] of [['STL để in 3D', 'cau-1-200.stl', null], ['3MF để in 3D', 'cau-1-200.3mf', 'PK'], ['STEP mở bằng CAD', 'cau.step', 'ISO-10303-21;'], ['Ảnh góc nhìn này', 'cau.png', '\x89PNG']]) {
       const [saved] = await Promise.all([page.waitForEvent('download'), button(name).click()]);
