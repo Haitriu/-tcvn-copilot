@@ -1,23 +1,37 @@
-"""Mặt cắt ngang do người dùng khai: đối xứng, đổi được theo từng đoạn tuyến."""
+"""Mặt cắt ngang do người dùng khai: hai bên giống hoặc khác nhau, đổi được theo từng đoạn tuyến."""
 
 from collections.abc import Sequence
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 
 from app.drawing.models import SectionElement, TypicalSection
 
 MAX_CHANGES = 50
+type Side = Literal["left", "right", "both"]
 
 
-class _Widths(BaseModel):
-    """Mặt cắt đối xứng. Số làn và bề rộng lề tính cho mỗi chiều; lề, dải phân cách bằng 0 là chưa khai."""
+class SideWidths(BaseModel):
+    """Một phía của mặt cắt, tính từ dải phân cách ra. Lề bằng 0 là chưa khai."""
 
     model_config = ConfigDict(extra="forbid")
 
     lanes: int = Field(ge=1, le=10)
     lane_width: FiniteFloat = Field(gt=0, le=12)
     shoulder_width: FiniteFloat = Field(default=0, ge=0, le=10)
+
+
+class _Widths(SideWidths):
+    """Số làn, bề rộng làn và lề của mỗi bên. Có `right` thì các số ở ngoài chỉ là của bên trái.
+
+    Trái, phải nhìn theo chiều lý trình tăng. Dải phân cách nằm giữa, bằng 0 là chưa khai.
+    """
+
     median_width: FiniteFloat = Field(default=0, ge=0, le=50)
+    right: SideWidths | None = None
+
+    def sides(self, split: bool) -> dict[Side, SideWidths]:
+        return {"left": self, "right": self.right or self} if split else {"both": self}
 
 
 class SectionInput(_Widths):
@@ -38,43 +52,37 @@ class SectionChange(_Widths):
 
 def section_of(given: _Widths, crown_pct: float, start: float, end: float) -> TypicalSection:
     """Mái đào 1:1 và đắp 1:1,5 là giả định minh họa. Dốc ngang tính liền từ tim, kể cả qua dải phân cách."""
+    return _between(given, given, crown_pct, start, end)
+
+
+def _between(a: _Widths, b: _Widths, crown_pct: float, start: float, end: float) -> TypicalSection:
+    """Mặt cắt đổi đều từ `a` sang `b`.
+
+    Làn, lề hoặc dải phân cách chỉ có ở một đầu thì mang tên riêng, không tính là đã khai.
+    """
     slope = -crown_pct if crown_pct else None
-    elements = [SectionElement(name="lan_xe", side="both", count=given.lanes, width=given.lane_width, slope_pct=slope)]
-    if given.shoulder_width:
-        elements.append(
-            SectionElement(name="lan_dung_khan_cap", side="both", width=given.shoulder_width, slope_pct=slope)
-        )
-    if given.median_width:
-        elements.append(SectionElement(name="dai_phan_cach", side="center", width=given.median_width, slope_pct=slope))
+    elements: list[SectionElement] = []
+
+    def add(name: str, side: Side, first: float, last: float, count: int | None = None) -> None:
+        if first or last:
+            width_end = last if last != first else None
+            elements.append(
+                SectionElement(name=name, side=side, count=count, width=first, width_end=width_end, slope_pct=slope)
+            )
+
+    split = a.right is not None or b.right is not None
+    before, after = a.sides(split), b.sides(split)
+    for side, x in before.items():
+        y = after[side]
+        add("lan_xe", side, x.lane_width, y.lane_width, min(x.lanes, y.lanes))
+        if x.lanes != y.lanes:
+            closing = x.lanes > y.lanes
+            add("vuot_noi_lan", side, x.lane_width if closing else 0, 0 if closing else y.lane_width, abs(x.lanes - y.lanes))
+        name = "lan_dung_khan_cap" if bool(x.shoulder_width) == bool(y.shoulder_width) else "vuot_noi_le"
+        add(name, side, x.shoulder_width, y.shoulder_width)
+    name = "dai_phan_cach" if bool(a.median_width) == bool(b.median_width) else "vuot_noi_phan_cach"
+    add(name, "center", a.median_width, b.median_width)
     return TypicalSection(sta_from=start, sta_to=end, elements=elements, cut_slope="1:1", fill_slope="1:1.5")
-
-
-def _taper(a: _Widths, b: _Widths, crown_pct: float, start: float, end: float) -> TypicalSection:
-    """Đoạn vuốt nối. Làn, lề hoặc dải phân cách chỉ có ở một đầu thì mang tên riêng, không tính là đã khai."""
-    both = section_of(
-        a.model_copy(update={
-            "lanes": min(a.lanes, b.lanes),
-            "shoulder_width": a.shoulder_width if b.shoulder_width else 0,
-            "median_width": a.median_width if b.median_width else 0,
-        }),
-        crown_pct, start, end,
-    )
-    ends = {"lan_xe": b.lane_width, "lan_dung_khan_cap": b.shoulder_width, "dai_phan_cach": b.median_width}
-    elements = [e.model_copy(update={"width_end": ends[e.name] if ends[e.name] != e.width else None}) for e in both.elements]
-    slope = both.elements[0].slope_pct
-
-    def fade(name: str, side: str, first: float, last: float, count: int | None = None) -> None:
-        elements.append(SectionElement(name=name, side=side, count=count, width=first, width_end=last, slope_pct=slope))
-
-    if a.lanes != b.lanes:
-        wider = a.lanes > b.lanes
-        fade("vuot_noi_lan", "both", a.lane_width if wider else 0, 0 if wider else b.lane_width, abs(a.lanes - b.lanes))
-    if bool(a.shoulder_width) != bool(b.shoulder_width):
-        fade("vuot_noi_le", "both", a.shoulder_width, b.shoulder_width)
-    if bool(a.median_width) != bool(b.median_width):
-        fade("vuot_noi_phan_cach", "center", a.median_width, b.median_width)
-    order = ["lan_xe", "vuot_noi_lan", "lan_dung_khan_cap", "vuot_noi_le", "dai_phan_cach", "vuot_noi_phan_cach"]
-    return both.model_copy(update={"elements": sorted(elements, key=lambda e: order.index(e.name))})
 
 
 def sections_of(
@@ -100,7 +108,7 @@ def sections_of(
         at = start + c.sta
         sections.append(section_of(before, given.crown_pct, since, at))
         if c.taper:
-            sections.append(_taper(before, c, given.crown_pct, at, at + c.taper))
+            sections.append(_between(before, c, given.crown_pct, at, at + c.taper))
         before, since = c, at + c.taper
     return [*sections, section_of(before, given.crown_pct, since, end)]
 
@@ -109,11 +117,18 @@ def _num(value: float) -> str:
     return f"{value:.10g}".replace(".", ",")
 
 
+def _side_text(given: SideWidths) -> str:
+    shoulder = f"lề {_num(given.shoulder_width)} m" if given.shoulder_width else "không khai lề"
+    return f"{given.lanes} làn rộng {_num(given.lane_width)} m, {shoulder}"
+
+
 def _widths_text(given: _Widths) -> str:
-    parts = [f"mỗi chiều {given.lanes} làn rộng {_num(given.lane_width)} m"]
-    parts.append(f"lề {_num(given.shoulder_width)} m" if given.shoulder_width else "không khai lề")
-    parts.append(f"dải phân cách {_num(given.median_width)} m" if given.median_width else "không khai dải phân cách")
-    return ", ".join(parts)
+    if given.right:
+        lanes = f"bên trái {_side_text(given)}, bên phải {_side_text(given.right)}"
+    else:
+        lanes = f"mỗi chiều {_side_text(given)}"
+    median = f"dải phân cách {_num(given.median_width)} m" if given.median_width else "không khai dải phân cách"
+    return f"{lanes}, {median}"
 
 
 def section_text(given: SectionInput, changes: Sequence[SectionChange]) -> str:

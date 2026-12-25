@@ -131,6 +131,38 @@ def test_misplaced_section_changes_are_explained(stations: tuple, message: str) 
         apply_supplement(_bare(), Supplement(section=SECTION, section_changes=changes))
 
 
+RIGHT = {"lanes": 3, "lane_width": 3.25, "shoulder_width": 2}
+
+
+def test_two_sides_can_differ_and_blend_back() -> None:
+    change = {"sta": 300, "taper": 50, "lanes": 2, "lane_width": 3.5, "shoulder_width": 2.5, "median_width": 1}
+    road = apply_supplement(_bare(), Supplement(section={**SECTION, "right": RIGHT}, section_changes=[change]))
+    first, taper, last = road.typical_sections
+    assert [(e.name, e.side, e.count, e.width) for e in first.elements] == [
+        ("lan_xe", "left", 2, 3.5), ("lan_dung_khan_cap", "left", None, 2.5),
+        ("lan_xe", "right", 3, 3.25), ("lan_dung_khan_cap", "right", None, 2), ("dai_phan_cach", "center", None, 1),
+    ]
+    assert {e.side for e in last.elements} == {"both", "center"}
+    widths = [[_half_width(s.at(sta), side) for side in ("left", "right")] for s, sta in ((first, 0), (taper, 325), (last, 400))]
+    assert widths == [[10, 12.25], [10, pytest.approx(11.125)], [10, 10]]
+    note = " ".join(road.source.warnings)
+    assert "bên trái 2 làn rộng 3,5 m, lề 2,5 m, bên phải 3 làn rộng 3,25 m, lề 2 m" in note
+
+
+def test_each_side_is_checked_on_its_own() -> None:
+    rules = [r for r in load_rules(rules_path("cao_toc"), allow_unverified=True) if r.id in ("X-SHOULDER", "X-LANE")]
+
+    def outcomes(right: dict) -> dict:
+        given = Supplement(section={**SECTION, "lane_width": 4, "shoulder_width": 9, "right": right})
+        return {o.rule_id: o for o in evaluate(apply_supplement(_bare(), given), rules).outcomes}
+
+    good = {"lanes": 2, "lane_width": 4, "shoulder_width": 9}
+    assert {o.status for o in outcomes(good).values()} == {"pass"}
+    bare = outcomes({**good, "shoulder_width": 0})["X-SHOULDER"]
+    assert bare.status == "insufficient_data" and "chưa khai lề hoặc làn dừng khẩn cấp ở bên phải" in bare.reason
+    assert outcomes({**good, "lane_width": 2})["X-LANE"].status == "fail"
+
+
 def test_taper_widens_evenly_between_two_sections() -> None:
     change = {"sta": 300, "taper": 50, "lanes": 3, "lane_width": 3.75, "shoulder_width": 0, "median_width": 2}
     road = apply_supplement(_bare(400), Supplement(section=SECTION, section_changes=[change]))
@@ -153,6 +185,7 @@ def test_taper_widens_evenly_between_two_sections() -> None:
     {"lanes": 3, "lane_width": 3.5, "shoulder_width": 2.5, "median_width": 1},
     {"lanes": 1, "lane_width": 3.5},
     {"lanes": 2, "lane_width": 3.25, "shoulder_width": 1, "median_width": 3},
+    {"lanes": 1, "lane_width": 3.5, "right": {"lanes": 3, "lane_width": 3, "shoulder_width": 1}},
 ])
 @pytest.mark.parametrize("taper", [0, 37])
 @pytest.mark.parametrize("first", [SECTION, {"lanes": 2, "lane_width": 3.5}])

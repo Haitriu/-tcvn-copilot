@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { confirmPdfPlan, readPdfPlan, type PdfConfirmation, type PdfElement, type PdfPlanResult } from "./api";
 import type { XY } from "./trace";
+import { leftLabel, parseSide, RightSide, sideError, type Side } from "./RightSide";
 import { parseSections, SectionChanges, sectionsError, type SectionRow } from "./SectionChanges";
 
 /** Kết quả để trang mẹ vẽ lên bản đồ và gửi đi. `body` rỗng khi còn thiếu thông tin. */
@@ -142,6 +143,7 @@ export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft, onImage
     sta: i === 0 ? 0 : i === rows.length - 1 ? length ?? NaN : num(r.sta), elev: num(r.elev),
     ...(r.curve.trim() ? { curve_length: num(r.curve) } : {}),
   })), [rows, length]);
+  const [right, setRight] = useState<Side | null>(null);
   const [sections, setSections] = useState<SectionRow[]>([]);
   const dot = (v: string) => v.trim() && Number.isFinite(num(v)) ? String(num(v)) : ""; // ô số chỉ nhận dấu chấm
   const missing = useMemo(() => {
@@ -155,13 +157,15 @@ export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft, onImage
     if (!(num(laneWidth) > 0)) items.push("bề rộng làn");
     for (const [key, label, max] of extraFields)
       if (extra[key].trim() && !(num(extra[key]) >= 0 && num(extra[key]) <= max)) items.push(`${label} từ 0 đến ${max}`);
+    const wrongSide = sideError(right);
+    if (wrongSide) items.push(wrongSide.replace(/\.$/, ""));
     const wrongSection = sectionsError(sections, length);
     if (wrongSection) items.push(wrongSection.replace(/\.$/, ""));
     if (profile.some(p => !Number.isFinite(p.elev))) items.push("cao độ ở mọi đỉnh trắc dọc");
     if (length !== null && profile.some((p, i) => i > 0 && !(p.sta > profile[i - 1].sta))) items.push("lý trình trắc dọc tăng dần");
     if (profile.some(p => p.curve_length !== undefined && !(p.curve_length > 0))) items.push("chiều dài cong đứng là số dương");
     return items;
-  }, [plan, main, stale, length, anchors, placed, lanes, laneWidth, extra, sections, profile]);
+  }, [plan, main, stale, length, anchors, placed, lanes, laneWidth, extra, right, sections, profile]);
 
   const draft = useMemo((): PdfDraft | null => {
     if (!file || !plan || !main) return null;
@@ -173,10 +177,10 @@ export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft, onImage
         width: optional(applied.width), ...(applied.fit_tolerance_pt.trim() ? { fit_tolerance_pt: num(applied.fit_tolerance_pt) } : {}),
         candidate: main.id, start: anchors[0], toward: anchors[1], lanes: num(lanes), lane_width: num(laneWidth),
         shoulder_width: extra.shoulder_width.trim() ? num(extra.shoulder_width) : 0, median_width: extra.median_width.trim() ? num(extra.median_width) : 0,
-        crown_pct: extra.crown_pct.trim() ? num(extra.crown_pct) : 0, section_changes: parseSections(sections), profile,
+        crown_pct: extra.crown_pct.trim() ? num(extra.crown_pct) : 0, right: parseSide(right), section_changes: parseSections(sections), profile,
       },
     };
-  }, [file, plan, main, placed, missing, applied, anchors, lanes, laneWidth, extra, sections, profile]);
+  }, [file, plan, main, placed, missing, applied, anchors, lanes, laneWidth, extra, right, sections, profile]);
   useEffect(() => { onDraft(draft); }, [draft, onDraft]);
   useEffect(() => () => onDraft(null), [onDraft]);
 
@@ -234,11 +238,12 @@ export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft, onImage
 
       <h3>Mặt cắt và trắc dọc</h3>
       <div className="site-dims">
-        <label>Số làn mỗi chiều<input inputMode="numeric" value={lanes} onChange={e => setLanes(e.target.value)}/></label>
-        <label>Bề rộng làn (m)<input inputMode="decimal" value={laneWidth} onChange={e => setLaneWidth(e.target.value)}/></label>
-        {extraFields.map(([key, label]) => <label key={key}>{label}<input inputMode="decimal" placeholder="Chưa khai" value={extra[key]}
+        <label>{leftLabel("Số làn mỗi chiều", right)}<input inputMode="numeric" value={lanes} onChange={e => setLanes(e.target.value)}/></label>
+        <label>{leftLabel("Bề rộng làn (m)", right)}<input inputMode="decimal" value={laneWidth} onChange={e => setLaneWidth(e.target.value)}/></label>
+        {extraFields.map(([key, label]) => <label key={key}>{leftLabel(label, right)}<input inputMode="decimal" placeholder="Chưa khai" value={extra[key]}
           onChange={e => setExtra({ ...extra, [key]: e.target.value })}/></label>)}</div>
-      <SectionChanges first={{ lanes: dot(lanes), lane_width: dot(laneWidth), shoulder_width: dot(extra.shoulder_width), median_width: dot(extra.median_width) }}
+      <RightSide left={{ lanes: dot(lanes), lane_width: dot(laneWidth), shoulder_width: dot(extra.shoulder_width) }} right={right} onChange={setRight}/>
+      <SectionChanges first={{ lanes: dot(lanes), lane_width: dot(laneWidth), shoulder_width: dot(extra.shoulder_width), median_width: dot(extra.median_width), right }}
         length={length} rows={sections} onChange={setSections}/>
       <div className="pdf-table"><table className="pdf-profile" data-testid="pdf-profile"><thead><tr><th>Lý trình (m)</th><th>Cao độ (m)</th><th>Cong đứng, dài (m)</th><th/></tr></thead>
         <tbody>{rows.map((r, i) => { const edge = i === 0 || i === rows.length - 1; return <tr key={i}>

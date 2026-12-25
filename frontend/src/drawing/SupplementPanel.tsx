@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { postJson, request } from "../api";
 import { parseProfile, profileError, ProfileTable, type ProfileRow } from "./ProfileTable";
+import { leftLabel, parseSide, RightSide, sideError, type Side } from "./RightSide";
 import { parseSections, SectionChanges, sectionsError, type SectionRow } from "./SectionChanges";
 
-type Section = { lanes: number; lane_width: number; shoulder_width: number; median_width: number; crown_pct: number };
+type Section = { lanes: number; lane_width: number; shoulder_width: number; median_width: number; crown_pct: number; right?: { lanes: number; lane_width: number; shoulder_width: number } | null };
 type Profile = { z_start: number; z_end: number; points: { sta: number; elev: number; curve_length: number | null }[] };
 type Strip = { start: number; end: number; slope_pct: number };
 type Drawn = { sta: number; count: number; varies: boolean; outward: boolean; surfaces: { name: string; left: Strip[]; right: Strip[] }[] };
@@ -21,6 +22,7 @@ const sectionFields = [
 type SectionDraft = Record<(typeof sectionFields)[number][0], string>;
 const emptySection: SectionDraft = { lanes: "", lane_width: "", shoulder_width: "", median_width: "", crown_pct: "" };
 const text = (v: number | null | undefined) => v ? String(v) : "";
+const sideText = (r: Section["right"]): Side | null => r ? { lanes: String(r.lanes), lane_width: String(r.lane_width), shoulder_width: text(r.shoulder_width) } : null;
 const message = (e: unknown) => e instanceof Error && !(e instanceof TypeError) ? e.message : "Không kết nối được máy chủ.";
 
 const vn = (v: number) => v.toLocaleString("vi-VN", { maximumFractionDigits: 2 });
@@ -45,6 +47,7 @@ export function SupplementPanel({ id, version, busy, onSaved }: {
 }) {
   const [state, setState] = useState<State>();
   const [section, setSection] = useState(emptySection);
+  const [right, setRight] = useState<Side | null>(null);
   const [changes, setChanges] = useState<SectionRow[]>([]);
   const [ends, setEnds] = useState({ z_start: "", z_end: "" });
   const [rows, setRows] = useState<ProfileRow[]>([]);
@@ -62,8 +65,9 @@ export function SupplementPanel({ id, version, busy, onSaved }: {
       const { section: s, profile: p } = next.current ?? {};
       setSection(s ? { lanes: String(s.lanes), lane_width: String(s.lane_width), shoulder_width: text(s.shoulder_width),
         median_width: text(s.median_width), crown_pct: text(s.crown_pct) } : emptySection);
+      setRight(sideText(s?.right));
       setChanges((next.current?.section_changes ?? []).map(c => ({ sta: String(c.sta), lanes: String(c.lanes), lane_width: String(c.lane_width),
-        shoulder_width: text(c.shoulder_width), median_width: text(c.median_width), taper: text(c.taper) })));
+        shoulder_width: text(c.shoulder_width), median_width: text(c.median_width), taper: text(c.taper), right: sideText(c.right) })));
       setEnds(p ? { z_start: String(p.z_start), z_end: String(p.z_end) } : { z_start: "", z_end: "" });
       setRows(p ? p.points.map(r => ({ sta: String(r.sta), elev: String(r.elev), curve_length: text(r.curve_length) })) : []);
     }).catch(() => { if (!controller.signal.aborted) setState(undefined); });
@@ -76,6 +80,7 @@ export function SupplementPanel({ id, version, busy, onSaved }: {
   const useProfile = need("profile") && !!(ends.z_start.trim() || ends.z_end.trim() || rows.length);
   const problem = useSection && !(Number.isInteger(Number(section.lanes)) && Number(section.lanes) > 0 && Number(section.lane_width) > 0)
     ? "Nhập số làn mỗi chiều và bề rộng làn."
+    : useSection && sideError(right) ? "Sửa phần bên phải ở trên."
     : useSection && sectionsError(changes, state.length_m) ? "Sửa chỗ đổi mặt cắt ở trên."
     : useProfile && !(ends.z_start.trim() && ends.z_end.trim()) ? "Nhập cao độ đầu và cuối tuyến."
     : useProfile && rows.length ? profileError(rows, state.length_m) : "";
@@ -87,7 +92,7 @@ export function SupplementPanel({ id, version, busy, onSaved }: {
     try {
       await postJson(`/drawing/projects/${id}/supplement`, {
         revision: state!.revision, confirmed: true,
-        section: useSection ? Object.fromEntries(Object.entries(section).map(([k, v]) => [k, Number(v)])) : null,
+        section: useSection ? { ...Object.fromEntries(Object.entries(section).map(([k, v]) => [k, Number(v)])), right: parseSide(right) } : null,
         section_changes: useSection ? parseSections(changes) : [],
         profile: useProfile ? { z_start: Number(ends.z_start), z_end: Number(ends.z_end), points: parseProfile(rows) } : null,
       });
@@ -103,11 +108,12 @@ export function SupplementPanel({ id, version, busy, onSaved }: {
     {state.drawn && <DrawnSection drawn={state.drawn} />}
     <fieldset disabled={busy || saving}>
       {need("section") && <div className="site-dims" role="group" aria-label="Mặt cắt ngang">
-        {sectionFields.map(([key, label, step]) => <label key={key}>{label}
+        {sectionFields.map(([key, label, step]) => <label key={key}>{leftLabel(label, right)}
           <input type="number" min={0} step={step} value={section[key]} onChange={e => change(() => setSection({ ...section, [key]: e.target.value }))} />
         </label>)}
       </div>}
-      {need("section") && <SectionChanges first={section} length={state.length_m} rows={changes} onChange={next => change(() => setChanges(next))} />}
+      {need("section") && <RightSide left={section} right={right} onChange={next => change(() => setRight(next))} />}
+      {need("section") && <SectionChanges first={{ ...section, right }} length={state.length_m} rows={changes} onChange={next => change(() => setChanges(next))} />}
       {need("profile") && <>
         <div className="site-dims" role="group" aria-label="Cao độ hai đầu">
           {([["z_start", "Cao độ đầu (m)"], ["z_end", "Cao độ cuối (m)"]] as const).map(([key, label]) => <label key={key}>{label}

@@ -234,6 +234,15 @@ def test_lane_edges_follow_the_taper_in_the_plan() -> None:
     assert sum(e[0][0] == 150 and e[-1][0] == 190 for e in lines) == 8
 
 
+def test_plan_and_surface_keep_left_and_right_apart() -> None:
+    road = _road(_bend(0), [], **{**FULL, "right": {"lanes": 1, "lane_width": 4}})
+    surface = cross_section(road, 100).surface
+    assert (min(s.end[0] for s in surface), max(s.end[0] for s in surface)) == (pytest.approx(-9.5), pytest.approx(5))
+    lanes = ezdxf.read(io.StringIO(plan_dxf(road, []).decode())).modelspace().query('LWPOLYLINE[layer=="MEP_LAN"]')
+    y = from_wgs84(_PROJECT.crs, (105.90, 20.60))[1]
+    assert {round(e[0][1] - y, 2) for e in lanes} == {-5, -1, 1, 4.5, 8}  # tuyến đi về đông, bên phải là phía nam
+
+
 @pytest.mark.parametrize(("turn", "outer"), [(60, "right"), (-60, "left")])
 def test_crown_turns_into_superelevation_and_back(turn: float, outer: str) -> None:
     curve = {"point": 1, "radius": 100, "superelevation": 4, "runoff": 30}
