@@ -10,7 +10,7 @@ from statistics import median
 from typing import Any
 from zipfile import BadZipFile, ZipFile
 
-from app.ingest.ocr import PageReader
+from app.ingest.ocr import NOTES, PageReader
 
 MAX_DOCX_UNCOMPRESSED_BYTES = 200 * 1024 * 1024
 MAX_DOCX_ENTRIES = 5_000
@@ -177,8 +177,8 @@ def _extract_pdf(path: Path, read_scans: PageReader | None = None) -> RawDocumen
     # Chỉ khi cả tệp là bản quét: lời nhắc đối chiếu bản gốc gắn theo tệp, không gắn theo trang.
     if read_scans and doc.needs_ocr:
         for number, lines in read_scans(path, doc.ocr_pages).items():
-            texts = [text for line in lines if (text := clean(line))]
-            pages[number - 1] = [(float(i), Line(text, number)) for i, text in enumerate(texts)]
+            start = lines.index(NOTES) if NOTES in lines else len(lines)
+            pages[number - 1] = [(float(i), Line(text, number, i > start)) for i, line in enumerate(lines) if (text := clean(line))]
     doc.elements = _drop_running_headers(pages)
     return doc
 

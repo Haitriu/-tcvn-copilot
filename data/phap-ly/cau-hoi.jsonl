@@ -98,7 +98,7 @@
 {"question": "Người trong tổ chuyên gia chấm thầu cần bao nhiêu năm kinh nghiệm?", "expected": [{"doc_number": "74/VBHN-VPQH", "label": "Điều 19 Khoản 3"}], "at_date": "2026-12-26"}
 {"question": "Hợp đồng trọn gói dùng cho gói thầu nào?", "expected": [{"doc_number": "74/VBHN-VPQH", "label": "Điều 64 Khoản 1"}], "at_date": "2026-12-26"}
 {"question": "Lập kế hoạch lựa chọn nhà thầu cho dự án phải dựa vào giấy tờ gì?", "expected": [{"doc_number": "74/VBHN-VPQH", "label": "Điều 38 Khoản 1"}], "at_date": "2026-12-26"}
-{"question": "Nhà nước được góp tối đa bao nhiêu phần trăm vốn vào dự án PPP?", "expected": [{"doc_number": "193/2026/VBHN-LQ-VPQH", "label": "Điều 69 Khoản 2"}], "at_date": "2026-12-26"}
+{"question": "Nhà nước được góp tối đa bao nhiêu phần trăm vốn vào dự án PPP?", "expected": [{"doc_number": "193/2026/VBHN-LQ-VPQH", "label": "Điều 69 Khoản 2"}, {"doc_number": "193/2026/VBHN-LQ-VPQH", "label": "Điều 69 Khoản 2a"}], "at_date": "2026-12-26"}
 {"question": "Làm đường BOT mà thu phí thấp hơn dự kiến thì Nhà nước chia sẻ bao nhiêu?", "expected": [{"doc_number": "193/2026/VBHN-LQ-VPQH", "label": "Điều 82 Khoản 2"}], "at_date": "2026-12-26"}
 {"question": "Doanh thu dự án PPP vượt phương án tài chính thì phải chia cho Nhà nước thế nào?", "expected": [{"doc_number": "193/2026/VBHN-LQ-VPQH", "label": "Điều 82 Khoản 1"}], "at_date": "2026-12-26"}
 {"question": "Các loại hợp đồng PPP có thu phí trực tiếp của người đi đường gồm những loại nào?", "expected": [{"doc_number": "193/2026/VBHN-LQ-VPQH", "label": "Điều 45 Khoản 1"}], "at_date": "2026-12-26"}
@@ -114,3 +114,11 @@
 {"question": "Điều kiện để cưỡng chế thu hồi đất là gì?", "expected": [{"doc_number": "133/VBHN-VPQH", "label": "Điều 89 Khoản 2"}], "at_date": "2026-12-26"}
 {"question": "Tiền đền bù không đủ mua suất tái định cư tối thiểu thì có được hỗ trợ không?", "expected": [{"doc_number": "133/VBHN-VPQH", "label": "Điều 111 Khoản 8"}], "at_date": "2026-12-26"}
 {"question": "Đất nằm trong hành lang an toàn đường bộ nhưng không bị thu hồi thì có được bồi thường không?", "expected": [{"doc_number": "133/VBHN-VPQH", "label": "Điều 106"}], "at_date": "2026-12-26"}
+{"question": "Dự án làm cầu đường từ bao nhiêu tỷ đồng thì thuộc nhóm A?", "expected": [{"doc_number": "03/VBHN-VPQH", "label": "Điều 9 Khoản 2"}], "at_date": "2026-12-26"}
+{"question": "Dự án giao thông nhóm B có tổng mức đầu tư từ bao nhiêu đến bao nhiêu?", "expected": [{"doc_number": "03/VBHN-VPQH", "label": "Điều 10 Khoản 1"}], "at_date": "2026-12-26"}
+{"question": "Dự án cầu đường dưới bao nhiêu tỷ đồng là nhóm C?", "expected": [{"doc_number": "03/VBHN-VPQH", "label": "Điều 11 Khoản 1"}], "at_date": "2026-12-26"}
+{"question": "Dự án dùng bao nhiêu vốn đầu tư công thì là dự án quan trọng quốc gia?", "expected": [{"doc_number": "03/VBHN-VPQH", "label": "Điều 8 Khoản 1"}], "at_date": "2026-12-26"}
+{"question": "Dự án nhóm B được bố trí vốn tối đa mấy năm?", "expected": [{"doc_number": "03/VBHN-VPQH", "label": "Điều 57 Khoản 2"}], "at_date": "2026-12-26"}
+{"question": "Hội đồng nhân dân tỉnh được quyết định chủ trương đầu tư những dự án nào?", "expected": [{"doc_number": "03/VBHN-VPQH", "label": "Điều 18 Khoản 5"}], "at_date": "2026-12-26"}
+{"question": "Chủ đầu tư thông đồng với nhà thầu gây thất thoát vốn thì vi phạm điều gì?", "expected": [{"doc_number": "03/VBHN-VPQH", "label": "Điều 17 Khoản 4"}], "at_date": "2026-12-26"}
+{"question": "Báo cáo nghiên cứu tiền khả thi dự án nhóm A phải có những nội dung gì?", "expected": [{"doc_number": "03/VBHN-VPQH", "label": "Điều 34 Khoản 2"}], "at_date": "2026-12-26"}

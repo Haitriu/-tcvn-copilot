@@ -9,17 +9,23 @@ import shutil
 import subprocess
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
 from typing import Any
 
 SCAN_NOTE = "Chữ đọc tự động từ bản quét, có thể sai dấu hoặc sai số. Hãy đối chiếu bản gốc trước khi dùng."
 DPI = 300
 PAGE_TIMEOUT = 120
+NOTES = "\f"  # dòng đánh dấu: từ đây tới hết trang là chú thích dưới vạch kẻ
 # Chữ I hoa trong số chương La Mã hay bị đọc thành T, l, | hoặc H.
 _CHAPTER = re.compile(r"^[\W_]*(Chương|CHƯƠNG|Phụ lục|PHỤ LỤC)\s+([IVXTHLl|1ÏỊÍ]{1,6})$")
 # Đầu khoản dính vết bẩn ("__ 6. Chủ đầu tư", "| 11. Tổ chức") hoặc dấu chấm đọc thành dấu phẩy.
 _CLAUSE = re.compile(r"^[\s\-–—_.|“\"]*(\d{1,2})[.,]\s+(?=[A-ZÀ-ỸĐ])")
+# Chỉ số chú thích nhỏ sau số điều, số khoản, chữ điểm ("5.”8 Người", "c)#° (được bãi bỏ)") thường đọc sai nên bỏ hẳn.
+_INDEX = re.compile(r"^[\s\-–—_|:]*(?:((?:Điều )?\d{1,3}[a-zđ]?)[.,]|([a-zđ]\)))\S{0,4}\s+(?=[A-ZÀ-ỸĐ(])")
+# Số 1 đọc thành ngoặc hoặc chữ: "khoản ] Điều này", "ngày 3] tháng 12".
+_ONE = re.compile(r"(?<=[Kk]hoản )[\]Il|](?=[\s,;.]|$)|(?<=\s[0-3])\](?=\s)")
+_EIGHT = re.compile(r"\b([Kk]hoản|Điều) §(?=[\s,;.]|$)")
 _KMH = re.compile(r"\bkm[ií]h\b")
 _ROMAN = str.maketrans({"T": "I", "l": "I", "|": "I", "1": "I", "L": "I", "Ï": "I", "Ị": "I", "Í": "I", "H": "II"})
 type PageReader = Callable[[Path, list[int]], dict[int, list[str]]]
@@ -33,7 +39,25 @@ def available() -> bool:
     return "vie" in found.stdout.split()
 
 
-def _images(path: Path, pages: Iterable[int]) -> Iterator[bytes]:
+def rule_at(page: Any) -> float | None:
+    """Vị trí vạch kẻ ngắn ngăn chú thích, theo tỷ lệ chiều cao trang. Văn bản hợp nhất kẻ vạch này sát lề trái."""
+    import numpy as np
+    import pymupdf
+
+    pix = page.get_pixmap(dpi=100, colorspace=pymupdf.csGRAY)
+    dark = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.stride)[:, :pix.width] < 140
+    for y in range(int(pix.height * 0.15), int(pix.height * 0.96)):
+        row = np.diff(np.concatenate(([0], dark[y - 1:y + 2].any(axis=0).astype(int), [0])))
+        starts, ends = np.flatnonzero(row == 1), np.flatnonzero(row == -1)
+        if len(starts):
+            i = int((ends - starts).argmax())
+            if 0.18 < (ends[i] - starts[i]) / pix.width < 0.3 and starts[i] < 0.25 * pix.width:
+                return y / pix.height
+    return None
+
+
+def _images(path: Path, pages: Iterable[int], notes: bool) -> Iterator[list[bytes]]:
+    """Ảnh từng trang. Có vạch chú thích thì tách thành hai ảnh, để chú thích không lẫn vào điều khoản."""
     import pymupdf
 
     with pymupdf.open(path) as pdf:
@@ -41,7 +65,11 @@ def _images(path: Path, pages: Iterable[int]) -> Iterator[bytes]:
             page = pdf[number - 1]
             # Giới hạn điểm ảnh để trang khổ lớn không chiếm hết bộ nhớ.
             dpi = min(DPI, int(72 * 6000 / max(page.rect.width, page.rect.height)))
-            yield page.get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY).tobytes("png")
+            cut = rule_at(page) if notes else None
+            r = page.rect
+            parts = [r] if cut is None else [pymupdf.Rect(r.x0, r.y0, r.x1, r.y0 + (cut - 0.002) * r.height),
+                                             pymupdf.Rect(r.x0, r.y0 + (cut + 0.004) * r.height, r.x1, r.y1)]
+            yield [page.get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY, clip=part).tobytes("png") for part in parts]
 
 
 def _read(image: bytes) -> list[str]:
@@ -52,6 +80,14 @@ def _read(image: bytes) -> list[str]:
     return keep(done.stdout.decode("utf-8").splitlines())
 
 
+def _read_page(images: list[bytes], has_notes: bool) -> list[str]:
+    body, *notes = map(_read, images)
+    if not has_notes:
+        return body
+    body = [_INDEX.sub(lambda m: f"{m[1]}. " if m[1] else f"{m[2]} ", line) for line in body]
+    return [*body, NOTES, *notes[0]] if notes else body
+
+
 def keep(lines: list[str]) -> list[str]:
     """Bỏ dòng rác từ con dấu, chữ ký: không có số và ít hơn hai chữ cái liền nhau, hoặc phần lớn là ký hiệu."""
     kept = []
@@ -60,7 +96,7 @@ def keep(lines: list[str]) -> list[str]:
         good = sum(c.isalnum() for c in solid)
         if solid and 2 * good >= len(solid) and (any(c.isdigit() for c in solid) or good >= 2):
             chapter = _CHAPTER.match(line.strip())
-            kept.append(f"{chapter[1]} {chapter[2].translate(_ROMAN)}" if chapter else _KMH.sub("km/h", _CLAUSE.sub(r"\1. ", line)))
+            kept.append(f"{chapter[1]} {chapter[2].translate(_ROMAN)}" if chapter else _KMH.sub("km/h", _EIGHT.sub(r"\1 8", _ONE.sub("1", _CLAUSE.sub(r"\1. ", line)))))
     return kept
 
 
@@ -97,12 +133,12 @@ def within(read: PageReader, first: int, last: int | None) -> PageReader:
     return lambda path, pages: read(path, [p for p in pages if first <= p and (last is None or p <= last)])
 
 
-def read_pages(path: Path, pages: list[int]) -> dict[int, list[str]]:
-    """Trả chữ theo từng trang. Chạy song song theo số lõi, mỗi lúc chỉ giữ ít ảnh trong bộ nhớ."""
+def read_pages(path: Path, pages: list[int], notes: bool = False) -> dict[int, list[str]]:
+    """Trả chữ theo từng trang; `notes` thì tách chú thích dưới vạch kẻ. Chạy song song theo số lõi, mỗi lúc chỉ giữ ít ảnh trong bộ nhớ."""
     workers = max(1, os.cpu_count() or 1)
     result: dict[int, list[str]] = {}
     with ThreadPoolExecutor(workers) as pool:
         for i in range(0, len(pages), 4 * workers):
             batch = pages[i:i + 4 * workers]
-            result.update(zip(batch, pool.map(_read, _images(path, batch)), strict=True))
+            result.update(zip(batch, pool.map(partial(_read_page, has_notes=notes), _images(path, batch, notes)), strict=True))
     return result

@@ -19,8 +19,8 @@ KIND = re.compile(rf"^({'|'.join(KINDS)})\b")
 ATTACHED = re.compile(r"^(?:QUY CHUẨN KỸ THUẬT QUỐC GIA|TIÊU CHUẨN QUỐC GIA)\b")
 CONTENTS = re.compile(r"\.{5,}\s*\d+$")  # dòng mục lục có dấu chấm dẫn
 NOTE = re.compile(r"^([1-9]\d{0,2})\s+\S")
-KHOAN = re.compile(r"^(\d{1,2})[.)]\s+(\S.*)$")
-KHOAN_NOTE = re.compile(r"^(\d{1,2})\.\d{1,3}\s+([A-ZÀ-ỸĐ].*)$")  # "3.13 Trách nhiệm": khoản 3, chỉ số chú thích 13
+KHOAN = re.compile(r"^(\d{1,2}[a-zđ]?)[.)]\s+(\S.*)$")  # luật sửa đổi chèn thêm khoản "2a", "14a"
+KHOAN_NOTE = re.compile(r"^(\d{1,2}[a-zđ]?)\.\d{1,3}\s+([A-ZÀ-ỸĐ].*)$")  # "3.13 Trách nhiệm": khoản 3, chỉ số chú thích 13
 DIEM = re.compile(r"^([a-zđ])\)\s+\S")
 PHULUC = re.compile(r"^(?:PHỤ LỤC|Phụ lục)\s+([A-ZĐ0-9]+)\b[.:]?\s*(.*)$")
 SECTION = re.compile(r"^(\d{1,2}(?:\.\d{1,2}){0,3})\.?\s+([A-ZÀ-ỸĐ][^\n]{2,150})$")
@@ -253,7 +253,7 @@ def parse(raw: RawDocument, overrides: dict | None = None, *, max_chars: int = 2
             path = base_path() + [state["dieu"], f"Khoản {m.group(1)}"]
             cur = start(_Unit(path, f"{state['dieu']} Khoản {m.group(1)}", tuple(base_path() + [state["dieu"]]), heading_lines=0,
                               titles=parent_titles()), text, page)
-            clause = int(m.group(1))
+            clause = _number(m.group(1))
         elif has_articles and cur is not None and state["dieu"] and (m := DIEM.match(text)):
             add_line(cur, text, page)
         elif not has_articles and (m := CLAUSE.match(text) or SECTION.match(text)) and _plausible(m.group(1), last_child, section_stack) \
@@ -297,7 +297,12 @@ def _clause(text: str, previous: int) -> re.Match[str] | None:
     if m := KHOAN.match(text):
         return m
     m = KHOAN_NOTE.match(text)
-    return m if m and int(m.group(1)) == previous + 1 else None
+    # Khoản chèn thêm ("2a") đứng sau khoản cùng số.
+    return m if m and _number(m.group(1)) == previous + m.group(1).isdigit() else None
+
+
+def _number(clause: str) -> int:
+    return int(clause if clause.isdigit() else clause[:-1])
 
 
 def _attached_number(elements: list) -> str | None:

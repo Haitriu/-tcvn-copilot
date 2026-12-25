@@ -1,5 +1,6 @@
 """Nạp tệp đã upload thành SourceDocument + Chunk; đăng ký job `ingest_document`."""
 
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +26,8 @@ def ingest_file(
     scans = ocr.read_pages if kind == "legal_corpus" and ocr.available() else None
     scan = scan or {}
     if scans and scan:
-        scans = ocr.corrected(ocr.within(scans, scan.get("first_page", 1), scan.get("last_page")),
+        reader = partial(scans, notes=True) if scan.get("footnotes") else scans
+        scans = ocr.corrected(ocr.within(reader, scan.get("first_page", 1), scan.get("last_page")),
                               scan.get("misreads", []), scan.get("words"))
     raw = extract(Path(stored_file.path), stored_file.content_type, scans)
     put_tables(raw, scan.get("tables", []))

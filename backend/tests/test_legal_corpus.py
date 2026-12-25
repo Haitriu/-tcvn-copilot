@@ -159,7 +159,7 @@ def test_shipped_files_agree(db: Session) -> None:
             assert load(db, stream).errors == []
     sources = json.loads((official.DATA / "nguon.json").read_text(encoding="utf-8"))
     cases = load_golden((official.DATA / "cau-hoi.jsonl").read_text(encoding="utf-8"))
-    assert len(cases) == 116 and {d for c in cases for d, _ in c.expected} == {s["doc_number"] for s in sources}
+    assert len(cases) == 124 and {d for c in cases for d, _ in c.expected} == {s["doc_number"] for s in sources}
     assert all(resolve(db, s["doc_number"], date(2026, 12, 22)).found for s in sources)
 
     def status(ref: str, at: date) -> str:
@@ -427,6 +427,67 @@ def test_real_tesseract_reads_an_image_page(tmp_path: Path) -> None:
     scan.new_page().insert_image((0, 0, 595, 842), pixmap=text[0].get_pixmap(dpi=200))
     scan.save(tmp_path / "anh.pdf")
     assert "3.75" in " ".join(ocr.read_pages(tmp_path / "anh.pdf", [1])[1])
+
+
+def test_scan_notes_are_split_at_the_printed_rule(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Vạch kẻ ngắn sát lề trái ngăn chú thích; vạch dưới quốc hiệu, viền bảng và gạch chân thì không."""
+    import pymupdf
+
+    pdf = pymupdf.open()
+    rules = [(110, 640, 250, 640), (300, 60, 460, 60), (60, 400, 540, 400), (250, 500, 390, 500)]
+    for x0, y0, x1, y1 in rules:
+        pdf.new_page().draw_line((x0, y0), (x1, y1), width=1)
+    path = tmp_path / "hop-nhat.pdf"
+    pdf.save(path)
+    found = [ocr.rule_at(page) for page in pdf]
+    assert found[0] == pytest.approx(640 / 842, abs=0.005) and found[1:] == [None, None, None]
+
+    heights = []
+
+    def read(image: bytes) -> list[str]:
+        heights.append(pymupdf.Pixmap(image).height)
+        return ["Điều 9. Tiêu chí", "5.”8 Người đứng đầu", "c)#° (được bãi bỏ)", "14a.* Dự án", "1.600 tỷ đồng"] if len(heights) % 2 else ["78 Khoản này"]
+
+    monkeypatch.setattr(ocr, "_read", read)
+    lines = ocr.read_pages(path, [1], notes=True)[1]
+    assert lines == ["Điều 9. Tiêu chí", "5. Người đứng đầu", "c) (được bãi bỏ)", "14a. Dự án", "1.600 tỷ đồng", ocr.NOTES, "78 Khoản này"]
+    assert sum(heights) == pytest.approx(842 / 72 * ocr.DPI, rel=0.01)
+    heights.clear()
+    assert ocr.NOTES not in ocr.read_pages(path, [1])[1] and len(heights) == 1
+    # Trang không có chú thích trong cùng văn bản vẫn được sửa đầu dòng.
+    heights.clear()
+    assert ocr.read_pages(path, [2], notes=True)[2] == lines[:5]
+
+    _scan(path, 1)
+    raw = extract(path, None, lambda *_: {1: lines})
+    assert [(e.text, e.note) for e in raw.elements][-2:] == [("1.600 tỷ đồng", False), ("78 Khoản này", True)]
+
+
+def test_loader_splits_notes_only_for_sources_that_ask(db: Session, shop, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder, user, client, _, body = shop
+    body[0] = _scan(tmp_path / "hop-nhat.pdf")
+    item = json.loads((folder / "nguon.json").read_text())[0] | {"scan": True, "sha256": hashlib.sha256(body[0]).hexdigest()}
+    monkeypatch.setattr(ocr, "available", lambda: True)
+    asked = []
+    monkeypatch.setattr(ocr, "read_pages", lambda _, pages, notes=False: asked.append(notes) or {
+        p: ["Điều 9. Tiêu chí phân loại", "1. Dự án từ 4.600 tỷ đồng trở lên.", ocr.NOTES, "Điều 86. Của luật khác"] for p in pages})
+    for number, extra in (("1/VBHN-VPQH", {"footnotes": True}), ("2/VBHN-VPQH", {"misreads": []})):
+        (folder / "nguon.json").write_text(json.dumps([item | extra | {"doc_number": number}]))
+        official.load(db, client, user, folder)
+    assert asked == [True, False]
+    assert not db.scalars(select(Chunk.label).where(Chunk.label.startswith("Điều 86"))).all()
+
+
+def test_misread_digits_in_references() -> None:
+    assert ocr.keep(["khoản ] Điều này, khoản I Điều 9 và khoản § Điều § của Luật", "Trước ngày 3] tháng 12", "xem [3] và khoản Is"]) == [
+        "khoản 1 Điều này, khoản 1 Điều 9 và khoản 8 Điều 8 của Luật", "Trước ngày 31 tháng 12", "xem [3] và khoản Is"]
+
+
+def test_inserted_clauses_have_their_own_label() -> None:
+    parsed = parse(_raw("Điều 69. Sử dụng vốn nhà nước", "1. Vốn nhà nước được dùng để hỗ trợ xây dựng công trình.",
+                        "2.105 Tỷ lệ vốn nhà nước không quá 50% tổng mức đầu tư.", "2a.106 Tỷ lệ cao hơn nhưng không quá 70% tổng mức đầu tư.",
+                        "3. Chính phủ quy định chi tiết."), min_chars=0)
+    assert [c.label for c in parsed.chunks if "Khoản" in c.label] == [f"Điều 69 Khoản {n}" for n in ("1", "2", "2a", "3")]
 
 
 def test_words_are_corrected_whole_and_keep_their_case() -> None:
