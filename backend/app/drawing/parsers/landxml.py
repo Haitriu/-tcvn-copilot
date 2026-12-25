@@ -12,6 +12,7 @@ from app.drawing.models import (
     RoadModel,
     Source,
     Spiral,
+    Superelevation,
     TypicalSection,
     VerticalPoint,
 )
@@ -162,6 +163,112 @@ def _section(feature: ET._Element) -> TypicalSection:
     )
 
 
+_SUPER_ORDER = ("BeginRunoutSta", "BeginRunoffSta", "FullSuperSta", "RunoffSta", "StartofRunoutSta", "EndofRunoutSta")
+
+
+def _super_groups(alignment: ET._Element) -> list[dict[str, str]]:
+    """Mỗi đường cong là một nhóm mốc. Lược đồ cho phép nhiều nhóm nối nhau trong một phần tử Superelevation."""
+    groups = []
+    for node in alignment.findall(_NS + "Superelevation"):
+        group: dict[str, str] = {}
+        for child in node:
+            name = ET.QName(child).localname
+            if name == "Feature":
+                continue
+            # Lặp lại một mốc, hoặc gặp mốc đứng trước mốc đã đọc, là sang đường cong mới.
+            later = _SUPER_ORDER[_SUPER_ORDER.index(name) :] if name in _SUPER_ORDER else (name,)
+            if any(n in group for n in later):
+                groups.append(group)
+                group = {}
+            group[name] = (child.text or "").strip()
+        if group:
+            groups.append(group)
+    return groups
+
+
+def _super_curve(group: dict[str, str], horizontal: list[Horizontal], crown: float) -> list[Superelevation]:
+    """Mép lưng bằng 0 tại BeginRunoffSta, đạt siêu cao tại FullSuperSta. Mép bụng đi thẳng từ dốc thường tới siêu cao."""
+    if group.get("AdverseSE", "non-adverse") != "non-adverse":
+        raise LandXMLError("ghi là siêu cao ngược (adverse)")
+    names = ("BeginRunoffSta", "FullSuperSta", "RunoffSta", "StartofRunoutSta")
+    missing = [n for n in (*names, "FullSuperelev") if not group.get(n)]
+    if missing:
+        raise LandXMLError("thiếu " + ", ".join(missing))
+    flat, full, leave, level = (_number(group[n], n) for n in names)
+    value = abs(_number(group["FullSuperelev"], "FullSuperelev"))
+    # Lược đồ ghi đơn vị là %. Trị số quá nhỏ thường là tỉ số (0.06), quá lớn là sai cột.
+    if not 0.2 <= value <= 15:
+        raise LandXMLError(f"trị số {value:g} không giống siêu cao tính bằng %")
+    sides = {
+        e.dir
+        for e in horizontal
+        if isinstance(e, Arc) and min(e.sta_start + e.length, leave) - max(e.sta_start, full) > 0.001
+    }
+    if len(sides) != 1:
+        raise LandXMLError("không nằm trên đúng một chiều đường cong")
+    outer_left = sides == {"right"}
+
+    def row(sta: float, outer: float, inner: float) -> Superelevation:
+        left, right = (outer, inner) if outer_left else (inner, outer)
+        return Superelevation(sta=sta, left_pct=left, right_pct=right)
+
+    rows = [row(flat, 0, crown), row(full, value, -value), row(leave, value, -value), row(level, 0, crown)]
+    # Không biết dốc thường thì đoạn vuốt dốc chỉ là mặt phẳng, không cần mốc.
+    if crown and group.get("BeginRunoutSta"):
+        rows.insert(0, row(_number(group["BeginRunoutSta"], "BeginRunoutSta"), crown, crown))
+    if crown and group.get("EndofRunoutSta"):
+        rows.append(row(_number(group["EndofRunoutSta"], "EndofRunoutSta"), crown, crown))
+    return rows
+
+
+def _superelevation(
+    alignment: ET._Element, horizontal: list[Horizontal], sections: list[TypicalSection], warnings: list[str]
+) -> list[Superelevation]:
+    """Đọc trọn bảng hoặc bỏ cả bảng: thiếu một đường cong sẽ bị luật hiểu nhầm là không có siêu cao."""
+    groups = _super_groups(alignment)
+    if not groups:
+        return []
+    slopes = {e.slope_pct for s in sections for e in s.elements if e.name == "lan_xe"} - {None}
+    crown = slopes.pop() if len(slopes) == 1 else 0.0
+    start, end = horizontal[0].sta_start, horizontal[-1].sta_start + horizontal[-1].length
+    rows: list[Superelevation] = []
+    for i, group in enumerate(groups, 1):
+        # Hai đường cong nối liền thì cả hai cùng bỏ trống mốc vuốt dốc. Chỉ thiếu một bên là không rõ vuốt từ đâu.
+        opens = bool(group.get("BeginRunoutSta"))
+        closed = i == 1 or bool(groups[i - 2].get("EndofRunoutSta"))
+        try:
+            if crown and opens != closed:
+                raise LandXMLError("thiếu BeginRunoutSta" if closed else "nối với đường cong trước thiếu EndofRunoutSta")
+            if crown and i == len(groups) and not group.get("EndofRunoutSta"):
+                raise LandXMLError("thiếu EndofRunoutSta")
+            curve = _super_curve(group, horizontal, crown)
+            for r in curve:
+                if not start - 0.001 <= r.sta <= end + 0.001:
+                    raise LandXMLError("có lý trình ngoài tuyến")
+                if rows and isclose(r.sta, rows[-1].sta, abs_tol=0.001):
+                    if (r.left_pct, r.right_pct) != (rows[-1].left_pct, rows[-1].right_pct):
+                        raise LandXMLError("có hai độ nghiêng tại cùng lý trình")
+                    continue
+                if rows and r.sta < rows[-1].sta:
+                    raise LandXMLError("có lý trình không tăng dần")
+                rows.append(r)
+        except LandXMLError as exc:
+            warnings.append(f"Không dùng bảng siêu cao trong tệp: đường cong thứ {i} {exc}.")
+            return []
+    if crown:
+        # Ngoài đường cong mặt đường giữ dốc ngang thường, không kéo dốc của mốc gần nhất.
+        if rows[0].sta - start > 0.001:
+            rows.insert(0, Superelevation(sta=start, left_pct=crown, right_pct=crown))
+        if end - rows[-1].sta > 0.001:
+            rows.append(Superelevation(sta=end, left_pct=crown, right_pct=crown))
+    else:
+        warnings.append("Tệp không cho biết dốc ngang thường, mặt đường ngoài đoạn siêu cao để phẳng.")
+    warnings.append(
+        f"Đã đọc siêu cao của {len(groups)} đường cong. Hướng nghiêng lấy theo hướng rẽ, không theo dấu ghi trong tệp."
+    )
+    return rows
+
+
 def parse_landxml(
     source: bytes | str | Path,
     project: Project | None = None,
@@ -199,6 +306,9 @@ def parse_landxml(
         horizontal = _horizontal(alignment, sta)
         vertical = _vertical(alignment)
         sections = [_section(f) for f in alignment.findall(f"{_NS}Feature[@code='TypicalSection']")]
+        superelevation = _superelevation(alignment, horizontal, sections, warnings)
+        if alignment.find(_NS + "StaEquation") is not None:
+            warnings.append("Tệp có lý trình gãy (StaEquation). Hệ thống dùng lý trình liên tục từ đầu tuyến, hãy đối chiếu.")
         if len(vertical) < 2:
             warnings.append("Thiếu dữ liệu trắc dọc (Profile)")
         if not sections:
@@ -219,7 +329,7 @@ def parse_landxml(
         return RoadModel(
             project=project,
             alignment=Alignment(
-                start_station=sta, horizontal=horizontal, vertical=vertical, superelevation=[]
+                start_station=sta, horizontal=horizontal, vertical=vertical, superelevation=superelevation
             ),
             typical_sections=sections,
             source=Source(file=path.name if path else "landxml.xml", format="landxml", warnings=warnings),

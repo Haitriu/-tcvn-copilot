@@ -359,6 +359,15 @@ def _move_superelevation(old: RoadModel, new: RoadModel, mapping: Callable[[floa
     rows = old.alignment.superelevation
     pairs = list(zip(_curve_edges(old), _curve_edges(new), strict=True))
 
+    def reach(i: int, way: int) -> int:
+        """Chỉ số điểm gần nhất nằm trong một đường cong, hoặc điểm mà sau đó độ nghiêng không đổi."""
+        while 0 <= i + way < len(rows) and not any(was[0] <= rows[i].sta <= was[3] for was, _ in pairs):
+            a, b = rows[i], rows[i + way]
+            if (a.left_pct, a.right_pct) == (b.left_pct, b.right_pct):
+                break
+            i += way
+        return i
+
     def moved(i: int) -> float:
         sta = rows[i].sta
         for was, now in pairs:
@@ -367,11 +376,11 @@ def _move_superelevation(old: RoadModel, new: RoadModel, mapping: Callable[[floa
                     return b
             if was[1] < sta < was[2]:
                 return sta + (now[1] - was[1] if sta - was[1] < was[2] - sta else now[2] - was[2])
-            # Điểm ngoài đường cong chỉ đi theo cung khi điểm kế bên đã nằm trong cung (đoạn nối vắt qua đầu cung).
-            if sta < was[0] and i + 1 < len(rows) and was[0] <= rows[i + 1].sta <= was[3]:
-                return sta + now[0] - was[0]
-            if sta > was[3] and i and was[0] <= rows[i - 1].sta <= was[3]:
-                return sta + now[3] - was[3]
+            # Điểm ngoài đường cong đi theo cung khi mặt đường còn đang xoay liên tục từ điểm đó tới đường cong.
+            if (sta < was[0] and was[0] <= rows[reach(i, 1)].sta <= was[3]) or (
+                sta > was[3] and was[0] <= rows[reach(i, -1)].sta <= was[3]
+            ):
+                return sta + (now[0] - was[0] if sta < was[0] else now[3] - was[3])
         return mapping(sta)
 
     return [r.model_copy(update={"sta": moved(i)}) for i, r in enumerate(rows)]
