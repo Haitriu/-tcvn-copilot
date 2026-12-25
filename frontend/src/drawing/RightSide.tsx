@@ -14,7 +14,15 @@ export function sideError(side: Side | null): string {
 }
 
 /** Khi hai bên khác nhau, các ô chung chỉ còn là số của bên trái. */
-export const leftLabel = (label: string, right: Side | null) => right ? label.replace(/mỗi (chiều|bên)/, "bên trái").replace(/^Bề rộng làn/, "Bề rộng làn bên trái") : label;
+export const leftLabel = (label: string, right: Side | null, oneWay = false) => oneWay ? label.replace("Số làn mỗi chiều", "Tổng số làn") : right ? label.replace(/mỗi (chiều|bên)/, "bên trái").replace(/^Bề rộng làn/, "Bề rộng làn bên trái") : label;
+
+/** Đường một chiều chưa đi cùng dải phân cách, hai bên khác nhau và chỗ đổi mặt cắt, nên các phần đó được ẩn và không gửi đi. */
+export function OneWay({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  return <div className="right-side">
+    <label className="check"><input type="checkbox" checked={on} onChange={e => onChange(e.target.checked)} /> Đường một chiều</label>
+    {on && <p className="muted">Xe đi từ đầu tuyến tới cuối tuyến. Số làn là tổng số làn, dùng cho cả tuyến.</p>}
+  </div>;
+}
 
 /** Bật khi hai bên khác nhau. Bật lên thì chép sẵn số của bên trái để chỉ sửa chỗ khác. `where` để phân biệt các ô cùng tên. */
 export function RightSide({ left, right, where = "", onChange }: {

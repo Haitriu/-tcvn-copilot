@@ -80,6 +80,7 @@ class PdfConfirmation(BaseModel):
     median_width: FiniteFloat = Field(0, ge=0, le=50)
     crown_pct: FiniteFloat = Field(0, ge=0, le=10)
     right: SideWidths | None = None  # bên phải khác bên trái
+    one_way: bool = False  # `lanes` là tổng số làn, xe đi từ đầu tới cuối tuyến
     section_changes: list[SectionChange] = Field(default=[], max_length=MAX_CHANGES)
     profile: list[ProfilePoint] = Field(min_length=2, max_length=500)
     confirmed: Literal[True]

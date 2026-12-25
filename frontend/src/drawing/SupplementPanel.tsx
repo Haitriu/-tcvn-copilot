@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { postJson, request } from "../api";
 import { parseProfile, profileError, ProfileTable, type ProfileRow } from "./ProfileTable";
-import { leftLabel, parseSide, RightSide, sideError, type Side } from "./RightSide";
+import { leftLabel, OneWay, parseSide, RightSide, sideError, type Side } from "./RightSide";
 import { parseSections, SectionChanges, sectionsError, type SectionRow } from "./SectionChanges";
 
-type Section = { lanes: number; lane_width: number; shoulder_width: number; median_width: number; crown_pct: number; right?: { lanes: number; lane_width: number; shoulder_width: number } | null };
+type Section = { lanes: number; lane_width: number; shoulder_width: number; median_width: number; crown_pct: number; one_way?: boolean; right?: { lanes: number; lane_width: number; shoulder_width: number } | null };
 type Profile = { z_start: number; z_end: number; points: { sta: number; elev: number; curve_length: number | null }[] };
 type Strip = { start: number; end: number; slope_pct: number };
 type Drawn = { sta: number; count: number; varies: boolean; outward: boolean; surfaces: { name: string; left: Strip[]; right: Strip[] }[] };
@@ -48,6 +48,7 @@ export function SupplementPanel({ id, version, busy, onSaved }: {
   const [state, setState] = useState<State>();
   const [section, setSection] = useState(emptySection);
   const [right, setRight] = useState<Side | null>(null);
+  const [oneWay, setOneWay] = useState(false);
   const [changes, setChanges] = useState<SectionRow[]>([]);
   const [ends, setEnds] = useState({ z_start: "", z_end: "" });
   const [rows, setRows] = useState<ProfileRow[]>([]);
@@ -66,6 +67,7 @@ export function SupplementPanel({ id, version, busy, onSaved }: {
       setSection(s ? { lanes: String(s.lanes), lane_width: String(s.lane_width), shoulder_width: text(s.shoulder_width),
         median_width: text(s.median_width), crown_pct: text(s.crown_pct) } : emptySection);
       setRight(sideText(s?.right));
+      setOneWay(!!s?.one_way);
       setChanges((next.current?.section_changes ?? []).map(c => ({ sta: String(c.sta), lanes: String(c.lanes), lane_width: String(c.lane_width),
         shoulder_width: text(c.shoulder_width), median_width: text(c.median_width), taper: text(c.taper), right: sideText(c.right) })));
       setEnds(p ? { z_start: String(p.z_start), z_end: String(p.z_end) } : { z_start: "", z_end: "" });
@@ -76,12 +78,12 @@ export function SupplementPanel({ id, version, busy, onSaved }: {
 
   if (!state?.missing.length) return null;
   const need = (part: "section" | "profile") => state.missing.includes(part);
-  const useSection = need("section") && (changes.length > 0 || Object.values(section).some(v => v.trim()));
+  const useSection = need("section") && (!oneWay && changes.length > 0 || Object.values(section).some(v => v.trim()));
   const useProfile = need("profile") && !!(ends.z_start.trim() || ends.z_end.trim() || rows.length);
   const problem = useSection && !(Number.isInteger(Number(section.lanes)) && Number(section.lanes) > 0 && Number(section.lane_width) > 0)
-    ? "Nhập số làn mỗi chiều và bề rộng làn."
-    : useSection && sideError(right) ? "Sửa phần bên phải ở trên."
-    : useSection && sectionsError(changes, state.length_m) ? "Sửa chỗ đổi mặt cắt ở trên."
+    ? `Nhập ${oneWay ? "tổng số làn" : "số làn mỗi chiều"} và bề rộng làn.`
+    : useSection && !oneWay && sideError(right) ? "Sửa phần bên phải ở trên."
+    : useSection && !oneWay && sectionsError(changes, state.length_m) ? "Sửa chỗ đổi mặt cắt ở trên."
     : useProfile && !(ends.z_start.trim() && ends.z_end.trim()) ? "Nhập cao độ đầu và cuối tuyến."
     : useProfile && rows.length ? profileError(rows, state.length_m) : "";
   const names = state.missing.map(p => p === "section" ? "mặt cắt ngang" : "trắc dọc").join(" và ");
@@ -92,8 +94,8 @@ export function SupplementPanel({ id, version, busy, onSaved }: {
     try {
       await postJson(`/drawing/projects/${id}/supplement`, {
         revision: state!.revision, confirmed: true,
-        section: useSection ? { ...Object.fromEntries(Object.entries(section).map(([k, v]) => [k, Number(v)])), right: parseSide(right) } : null,
-        section_changes: useSection ? parseSections(changes) : [],
+        section: useSection ? { ...Object.fromEntries(Object.entries(section).map(([k, v]) => [k, oneWay && k === "median_width" ? 0 : Number(v)])), one_way: oneWay, right: oneWay ? null : parseSide(right) } : null,
+        section_changes: useSection && !oneWay ? parseSections(changes) : [],
         profile: useProfile ? { z_start: Number(ends.z_start), z_end: Number(ends.z_end), points: parseProfile(rows) } : null,
       });
       onSaved();
@@ -107,13 +109,14 @@ export function SupplementPanel({ id, version, busy, onSaved }: {
     <p className="muted">Lấy số từ hồ sơ của bạn. Số liệu được ghi rõ trong báo cáo là do người dùng khai. Tệp gốc giữ nguyên.</p>
     {state.drawn && <DrawnSection drawn={state.drawn} />}
     <fieldset disabled={busy || saving}>
+      {need("section") && <OneWay on={oneWay} onChange={next => change(() => setOneWay(next))} />}
       {need("section") && <div className="site-dims" role="group" aria-label="Mặt cắt ngang">
-        {sectionFields.map(([key, label, step]) => <label key={key}>{leftLabel(label, right)}
+        {sectionFields.filter(([key]) => !(oneWay && key === "median_width")).map(([key, label, step]) => <label key={key}>{leftLabel(label, right, oneWay)}
           <input type="number" min={0} step={step} value={section[key]} onChange={e => change(() => setSection({ ...section, [key]: e.target.value }))} />
         </label>)}
       </div>}
-      {need("section") && <RightSide left={section} right={right} onChange={next => change(() => setRight(next))} />}
-      {need("section") && <SectionChanges first={{ ...section, right }} length={state.length_m} rows={changes} onChange={next => change(() => setChanges(next))} />}
+      {need("section") && !oneWay && <RightSide left={section} right={right} onChange={next => change(() => setRight(next))} />}
+      {need("section") && !oneWay && <SectionChanges first={{ ...section, right }} length={state.length_m} rows={changes} onChange={next => change(() => setChanges(next))} />}
       {need("profile") && <>
         <div className="site-dims" role="group" aria-label="Cao độ hai đầu">
           {([["z_start", "Cao độ đầu (m)"], ["z_end", "Cao độ cuối (m)"]] as const).map(([key, label]) => <label key={key}>{label}

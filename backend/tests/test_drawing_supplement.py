@@ -247,6 +247,17 @@ def test_undeclared_shoulder_and_median_are_unknown_not_passed() -> None:
     assert status({**given, "shoulder_width": 0.1, "median_width": 0.1})["X-SHOULDER"] == "fail"
 
 
+def test_one_way_road_is_declared_and_median_rule_says_why() -> None:
+    rules = [r for r in load_rules(rules_path("cao_toc"), allow_unverified=True) if r.id.startswith("X-")]
+    road = apply_supplement(_bare(), Supplement(section={"lanes": 2, "lane_width": 3.75, "shoulder_width": 3, "one_way": True}))
+    assert road.typical_sections[0].one_way() and "đường một chiều 2 làn" in " ".join(road.source.warnings)
+    found = {o.rule_id: o for o in evaluate(road, rules).outcomes}
+    assert found["X-LANE"].status == found["X-COUNT"].status == "pass"
+    assert found["X-MEDIAN"].status == "insufficient_data" and "Đường một chiều" in found["X-MEDIAN"].reason
+    with pytest.raises(ValueError, match="một chiều chưa dùng được"):
+        apply_supplement(_bare(), Supplement(section={**SECTION, "one_way": True}))
+
+
 @pytest.fixture
 def client(settings: Settings, db: Session) -> Iterator[TestClient]:
     make_user(db, "designer", "contributor")

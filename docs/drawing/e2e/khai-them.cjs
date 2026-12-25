@@ -86,6 +86,20 @@ const bare = full.replace(/<Profile[\s\S]*?<\/Profile>/, '').replace(/<Feature c
     assert.equal(await page.getByText('Thiếu trắc dọc hoặc mặt cắt ngang để dựng thân đường 3D.').count(), 0);
     await page.waitForTimeout(2500);
     await shot('da-khai');
+    // Đổi sang đường một chiều: ẩn các phần chưa dùng chung được, lưu rồi mở lại vẫn đúng.
+    await panel.getByLabel('Đường một chiều').check();
+    assert.equal(await panel.getByLabel('Tổng số làn', { exact: true }).inputValue(), '2');
+    assert.equal(await panel.getByRole('region', { name: 'Mặt cắt đổi theo đoạn' }).count() + await panel.getByLabel(/^Dải phân cách/).count()
+      + await panel.getByLabel('Hai bên khác nhau').count(), 0);
+    await fill('Tổng số làn', '3');
+    await panel.getByLabel('Tôi đã đối chiếu').check();
+    await panel.getByLabel('Đường một chiều').scrollIntoViewIfNeeded();
+    await shot('mot-chieu');
+    const [stored] = await Promise.all([page.waitForResponse(r => r.url().endsWith('/supplement') && r.request().method() === 'POST'), save.click()]);
+    assert.equal(stored.status(), 201, await stored.text());
+    await page.getByText(/đường một chiều 3 làn rộng 3,75 m/).first().waitFor({ state: 'attached', timeout: 60000 });
+    await panel.locator('summary').click();
+    assert.ok(await panel.getByLabel('Đường một chiều').isChecked());
     assert.deepEqual(errors, []);
     console.log(`PASS khai thêm${phone ? ' (điện thoại)' : ''}: bản vẽ chỉ có bình đồ dựng được 3D sau khi khai.`);
   } catch (error) {

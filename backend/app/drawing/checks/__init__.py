@@ -277,6 +277,8 @@ def _missing_input(model: RoadModel, rule: Rule) -> str | None:
     if rule.check in _SECTION_ELEMENTS:
         # Không khai thì chưa biết có hay không, khác với khai mà hẹp hơn ngưỡng.
         name, label = _SECTION_ELEMENTS[rule.check]
+        if name == "dai_phan_cach" and any(s.one_way() for s in model.typical_sections):
+            return "Đường một chiều không có dải phân cách giữa hai chiều xe, luật này chưa xét trường hợp đó."
         if not any(e.name == name for s in model.typical_sections for e in s.elements):
             return f"Mặt cắt chưa khai {label}."
     lines = [e for e in model.alignment.horizontal if isinstance(e, Line) and e.length > 0]
