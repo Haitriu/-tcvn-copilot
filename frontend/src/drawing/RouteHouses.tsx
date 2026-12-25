@@ -4,7 +4,8 @@ import { postJson } from "../api";
 import type { Position } from "./api";
 import type { Obstacle } from "./ClearancePanel";
 
-interface Building { id: string; name: string; ring: [number, number][] }
+export interface Building { id: string; name: string; ring: [number, number][] }
+export interface Known { list: Building[]; skipped: number }
 interface Hit { id: string; name: string; station: number; distance_m: number }
 interface Route { touched: Hit[]; near: Hit[]; width_missing_m: number }
 interface Result { current: Route; variants: Route[]; note: string }
@@ -33,7 +34,7 @@ function outlines(elements: Element[]) {
   return { list, skipped };
 }
 
-async function askMap(lines: Position[][], reach: number) {
+export async function askMap(lines: Position[][], reach: number): Promise<Known> {
   const around = [...new Set(lines.map(l => l.map(([lon, lat]) => `${lat.toFixed(6)},${lon.toFixed(6)}`).join(",")))];
   const parts = around.flatMap(a => ["way", "relation"].map(t => `${t}["building"](around:${Math.ceil(reach)},${a});`)).join("");
   const query = `[out:json][timeout:25];(${parts});out geom ${LIMIT + 1};`;
@@ -43,19 +44,21 @@ async function askMap(lines: Position[][], reach: number) {
   const data = reply?.ok ? await reply.json().catch(() => undefined) as { elements?: Element[]; remark?: string } | undefined : undefined;
   // Hết giờ giữa chừng thì dịch vụ vẫn trả 200 kèm `remark` và danh sách thiếu: không được đếm.
   if (!data?.elements || data.remark) throw new Error("Chưa lấy được nhà từ OpenStreetMap lúc này. Hãy thử lại sau ít phút.");
-  if (data.elements.length > LIMIT) throw new Error(`Quanh tuyến có hơn ${LIMIT} nhà, nhiều hơn mức đếm được một lần. Hãy chia tuyến thành đoạn ngắn hơn.`);
+  if (data.elements.length > LIMIT) throw new Error(`Quanh tuyến có hơn ${LIMIT} nhà, nhiều hơn mức đếm được một lần. Hãy giảm khoảng dời hoặc chia tuyến ngắn hơn.`);
   return outlines(data.elements);
 }
 
-export function RouteHouses({ url, revision, lines, reach, variants, rank, disabled, onHouses }: {
+export function RouteHouses({ url, revision, lines, reach, variants, rank, disabled, known, onHouses }: {
   url: string; revision: string; lines: Position[][]; reach: number; variants: { rank: number; model: unknown }[];
-  rank: number; disabled: boolean; onHouses: (items: Obstacle[]) => void;
+  rank: number; disabled: boolean; known?: Known; onHouses: (items: Obstacle[]) => void;
 }) {
-  const [found, setFound] = useState<{ list: Building[]; skipped: number; result: Result }>();
+  const [found, setFound] = useState<Known & { result: Result }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; onHouses([]); }; }, [onHouses]);
+  // Đã lấy nhà lúc tìm phương án thì đếm luôn, không hỏi bản đồ lần nữa.
+  useEffect(() => { if (known) void count(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [known]);
   const index = variants.findIndex(v => v.rank === rank);
   const chosen = found?.result.variants[index];
   useEffect(() => {
@@ -66,7 +69,7 @@ export function RouteHouses({ url, revision, lines, reach, variants, rank, disab
   async function count() {
     setBusy(true); setError("");
     try {
-      const { list, skipped } = await askMap(lines, reach);
+      const { list, skipped } = known ?? await askMap(lines, reach);
       const result = await postJson<Result>(url, { revision, variants: variants.map(v => v.model), buildings: list });
       if (alive.current) setFound({ list, skipped, result });
     } catch (e) {

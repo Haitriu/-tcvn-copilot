@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
@@ -15,8 +15,12 @@ from app.drawing.buildings import (
     MAX_BUILDINGS,
     NOTE,
     Building,
+    KnownBuildings,
     RouteBuildings,
+    SearchArea,
+    house_counter,
     route_buildings,
+    search_area,
     search_line,
     search_reach,
 )
@@ -39,6 +43,7 @@ class VariantRequest(BaseModel):
     bounds: Bounds = Field(default_factory=Bounds)
     mode: RuleMode = "demo"
     max_variants: int = Field(3, ge=1, le=10)
+    houses: KnownBuildings | None = Field(None, description="Nhà quanh tuyến, để ưu tiên phương án chạm ít nhà.")
 
 
 class VariantsResult(Proposal):
@@ -113,6 +118,7 @@ def _propose(model: RoadModel, request: VariantRequest) -> Proposal:
         bounds=request.bounds,
         mode=request.mode,
         max_variants=request.max_variants,
+        houses=house_counter(model, request.houses) if request.houses else None,
     )
 
 
@@ -138,7 +144,10 @@ def propose_variants(
     """Tìm biến thể giảm vi phạm trên phiên bản bản vẽ mới nhất. Đề xuất để kỹ sư quyết định."""
     request = request or VariantRequest()
     _, revision, model = _current(settings, id)
-    proposal = _propose(model, request)
+    try:
+        proposal = _propose(model, request)
+    except ValueError as exc:
+        raise HTTPException(422, f"Không tìm được phương án: {exc}") from exc
     lines = [alignment_geojson(v.model, _step(v.model))[0] for v in proposal.variants]
     before, after = _earthworks(settings, model, [v.model for v in proposal.variants])
     if before:
@@ -154,6 +163,12 @@ def propose_variants(
         search_reach_m=search_reach([model]),
         **proposal.model_dump(),
     )
+
+
+@router.get("/projects/{id}/variants/area", dependencies=[Depends(require_role("contributor"))])
+def buildings_area(id: str, settings: _SETTINGS, shift: Annotated[float, Query(ge=0, le=500)] = 0) -> SearchArea:
+    """Vùng cần hỏi bản đồ nhà trước khi tìm phương án dời đỉnh tới `shift` mét."""
+    return search_area(_current(settings, id)[2], shift)
 
 
 @router.post("/projects/{id}/variants/buildings", dependencies=[Depends(require_role("contributor"))])

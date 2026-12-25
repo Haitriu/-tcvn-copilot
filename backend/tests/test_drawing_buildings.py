@@ -1,15 +1,28 @@
 """Đếm nhà nằm trong hoặc sát mặt đường."""
 
 from math import cos, radians, sin
+from random import Random
 
 import pytest
 from app.api.main import create_app
 from app.core.config import Settings
-from app.drawing.buildings import REACH_M, Building, route_buildings, search_line, search_reach
+from app.drawing import optimize
+from app.drawing.buildings import (
+    REACH_M,
+    Building,
+    KnownBuildings,
+    house_counter,
+    route_buildings,
+    search_area,
+    search_line,
+    search_reach,
+)
 from app.drawing.geo import from_wgs84, to_wgs84
 from app.drawing.geometry import point_at, tangent_at
 from app.drawing.models import Line, RoadModel, SectionElement, TypicalSection
+from app.drawing.optimize import HOUSES_NOTE, Bounds, search
 from app.drawing.parsers.landxml import parse_landxml
+from app.drawing.rules import load_rules
 from app.drawing.samples import DEFAULT_DIR
 from fastapi.testclient import TestClient
 from shapely.geometry import LineString as Path
@@ -122,6 +135,84 @@ def test_search_area_covers_everything_that_is_counted(name: str) -> None:
     assert search_reach([_straight()]) == pytest.approx(11 + REACH_M + 2)
 
 
+RULES = load_rules(allow_unverified=True)
+
+
+def _known(model: RoadModel, houses: list[Building], reach: float = 260) -> KnownBuildings:
+    return KnownBuildings(reach_m=reach, buildings=houses)
+
+
+def test_violations_rank_before_houses_and_both_choices_are_shown() -> None:
+    model = parse_landxml(DEFAULT_DIR / "tuyen_mau.xml")
+    bounds = Bounds(ip_shift_max_m=150)
+    plain = search(model, RULES, budget=800, bounds=bounds)
+    x0, y0 = point_at(model, 0)
+    # Dãy nhà nằm đúng trên phương án ít vi phạm nhất. Nhích khỏi đó thì phát sinh vi phạm mới.
+    houses = []
+    for sta in range(500, 760, 20):
+        x, y = point_at(plain.variants[0].model, sta)
+        houses.append(_house(model, str(sta), x - x0, y - y0, 1))
+    found = search(model, RULES, budget=800, bounds=bounds, houses=house_counter(model, _known(model, houses)))
+    assert [(v.fail_count_after, v.houses_after) for v in found.variants[:2]] == [(3, 13), (6, 1)]
+    for v in found.variants:
+        assert v.houses_after == len(route_buildings(v.model, houses).touched)
+        assert v.houses_before == len(route_buildings(model, houses).touched)
+    assert HOUSES_NOTE in found.notes and "Số nhà trên bản đồ chạm mặt đường: 1 → 13" in found.variants[0].explanation
+    assert plain.variants[0].houses_after is None
+
+
+def test_search_touches_fewer_houses_when_violations_are_equal(monkeypatch: pytest.MonkeyPatch) -> None:
+    model = parse_landxml(DEFAULT_DIR / "tuyen_mau.xml")
+    pick, (x0, y0) = Random(1), point_at(model, 0)
+    houses = []
+    for i in range(300):
+        x, y = point_at(model, pick.uniform(0, 5000))
+        east, north = x - x0 + pick.uniform(-200, 200), y - y0 + pick.uniform(-200, 200)
+        houses.append(_house(model, str(i), east, north, 8))
+    bounds, count = Bounds(ip_shift_max_m=150), house_counter(model, _known(model, houses))
+    plain = search(model, RULES, budget=800, bounds=bounds).variants[0]
+    best = search(model, RULES, budget=800, bounds=bounds, houses=count).variants[0]
+    assert best.fail_count_after == plain.fail_count_after and best.houses_after < count(plain.model)
+    monkeypatch.setattr(optimize, "_SHIFT_NUDGE_M", ())
+    assert best.houses_after < search(model, RULES, budget=800, bounds=bounds, houses=count).variants[0].houses_after
+
+
+def test_search_moves_a_clean_route_away_from_a_house() -> None:
+    model = parse_landxml(DEFAULT_DIR / "tuyen_sach.xml")
+    bounds = Bounds(ip_shift_max_m=60)
+    assert search(model, RULES, budget=300, bounds=bounds).variants == []
+    arc = next(e for e in model.alignment.horizontal if e.type == "arc")
+    (x0, y0), (x, y) = point_at(model, 0), point_at(model, arc.sta_start + arc.length / 2)
+    known = _known(model, [_house(model, "nha", x - x0, y - y0, 2)])
+    found = search(model, RULES, budget=300, bounds=bounds, houses=house_counter(model, known))
+    assert found.fail_count == 0 and found.variants[0].fail_count_after == 0
+    assert (found.variants[0].houses_before, found.variants[0].houses_after) == (1, 0)
+
+
+def test_unknown_ground_is_never_counted_as_empty() -> None:
+    model = parse_landxml(DEFAULT_DIR / "tuyen_mau.xml")
+    count = house_counter(model, _known(model, [], reach=40))
+    assert count(model) == 0
+    moved = search(model, RULES, budget=300, bounds=Bounds(ip_shift_max_m=300)).variants[0].model
+    far = moved.model_copy(deep=True)
+    for e in far.alignment.horizontal:
+        if e.type == "line":
+            e.start = (e.start[0] + 100, e.start[1] + 100)
+    assert count(far) is None
+    found = search(model, RULES, budget=300, bounds=Bounds(ip_shift_max_m=300), houses=count)
+    assert all(count(v.model) == 0 for v in found.variants)
+    with pytest.raises(ValueError, match="không phủ hết"):
+        search(model, RULES, budget=300, houses=house_counter(model, _known(model, [], reach=1)))
+
+
+def test_area_covers_the_allowed_shift() -> None:
+    model = parse_landxml(DEFAULT_DIR / "tuyen_mau.xml")
+    area = search_area(model, 150)
+    count = house_counter(model, _known(model, [], reach=area.reach_m))
+    for v in search(model, RULES, budget=800, bounds=Bounds(ip_shift_max_m=150)).variants:
+        assert count(v.model) == 0
+
+
 def test_api_counts_current_and_variants_without_writing(db: Session, settings: Settings) -> None:
     make_user(db, "nguoi-dung", "contributor")
     with TestClient(create_app(settings)) as client:
@@ -151,4 +242,14 @@ def test_api_counts_current_and_variants_without_writing(db: Session, settings: 
         assert sorted(p.relative_to(folder) for p in folder.rglob("*")) == before
         assert client.post(url + "/buildings", headers=headers, json={**body, "revision": "0"}).status_code == 409
         assert client.post(url + "/buildings", headers=headers, json={**body, "buildings": [{"id": "a", "ring": []}]}).status_code == 422
+        area = client.get(url + "/area", headers=headers, params={"shift": 150}).json()
+        assert area["reach_m"] == pytest.approx(shifted["search_reach_m"] + 200)
+        assert area["line"] == shifted["search_lines"][0]
+        assert client.get(url + "/area", headers=headers, params={"shift": 501}).status_code == 422
+        wish = {"budget": 400, "bounds": {"ip_shift_max_m": 150}, "houses": {"reach_m": area["reach_m"], "buildings": houses}}
+        found = client.post(url, headers=headers, json=wish).json()
+        assert found["variants"][0]["houses_before"] == 1
+        applied = client.post(url + "/apply", headers=headers, json={"revision": found["revision"], "rank": 1, "request": wish})
+        assert applied.status_code == 201, applied.text
+        assert client.post(url, headers=headers, json={**wish, "houses": {"reach_m": 1, "buildings": []}}).status_code == 422
         assert client.post(url + "/buildings", json=body).status_code == 401

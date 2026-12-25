@@ -39,6 +39,9 @@ const out = process.env.E2E_OUT;
     const shift = page.getByLabel('Cho dời đỉnh tuyến');
     assert.equal(await shift.isChecked(), false);
     await shift.check();
+    const avoid = page.getByLabel('Ưu tiên ít chạm nhà');
+    assert.equal(await avoid.isChecked(), true);
+    await avoid.uncheck(); // phần đầu kiểm riêng nút đếm nhà
     await page.getByLabel('Dời tối đa (m)').fill('900');
     await page.getByTestId('variants-search').click();
     await page.getByRole('alert').getByText('từ trên 0 đến 500 m').waitFor();
@@ -93,6 +96,30 @@ const out = process.env.E2E_OUT;
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Trang bị tràn ngang');
       if (out) { fs.mkdirSync(out, {recursive:true}); await shift.scrollIntoViewIfNeeded(); await page.screenshot({path:path.join(out, `doi-dinh-${width}.png`)}); }
     }
+    // Ưu tiên ít chạm nhà: hỏi bản đồ trước khi tìm, bận thì báo và không tìm.
+    await page.unroute('https://overpass-api.de/**');
+    let wide = '';
+    busyMap = true; asked = 0;
+    await page.route('https://overpass-api.de/**', r => {
+      asked++;
+      wide = new URLSearchParams(r.request().postData()).get('data');
+      if (busyMap) return r.fulfill({status:504, body:'busy'});
+      const line = wide.match(/way\["building"\]\(around:\d+,([^)]*)\)/)[1].split(',').map(Number), d = .00003;
+      return r.fulfill({json:{elements:[{type:'way', id:9, tags:{building:'yes'},
+        geometry:[[-d,-d],[-d,d],[d,d],[d,-d],[-d,-d]].map(([a, b]) => ({lat:line[2] + a, lon:line[3] + b}))}]}});
+    });
+    await avoid.check();
+    await page.getByTestId('variants-search').click();
+    await page.getByRole('alert').getByText('Chưa lấy được nhà từ OpenStreetMap').waitFor();
+    assert.equal(await result.count(), 0);
+    busyMap = false;
+    await page.getByTestId('variants-search').click();
+    await houses.getByText('Bản đang xem', {exact:true}).waitFor({timeout:60000});
+    assert.ok(Number(wide.match(/around:(\d+)/)[1]) > 200, 'Vùng hỏi phải gồm cả khoảng dời');
+    assert.equal(asked, 2, 'Đã có danh sách nhà thì không hỏi bản đồ lần nữa');
+    await page.setViewportSize({width:390, height:760});
+    if (out) { await shift.scrollIntoViewIfNeeded(); await page.screenshot({path:path.join(out, 'tranh-nha-390.png')}); }
+    await page.setViewportSize({width:1180, height:760});
     await shift.uncheck();
     await page.getByTestId('variants-search').click();
     await result.getByText(/^đỉnh tuyến tại/).waitFor({state:'detached'});

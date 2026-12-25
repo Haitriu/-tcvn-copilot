@@ -3,11 +3,12 @@ import { postJson, request } from "../api";
 import type { Position, RuleMode } from "./api";
 import type { Obstacle } from "./ClearancePanel";
 import { ProfileCompare, type Pvi } from "./ProfileCompare";
-import { RouteHouses } from "./RouteHouses";
+import { askMap, RouteHouses, type Known } from "./RouteHouses";
 
 interface Ref { rule_id: string; title: string; sta_from: number; sta_to: number }
 interface Variant {
   rank: number; fail_count_before: number; fail_count_after: number;
+  houses_before?: number | null; houses_after?: number | null;
   length_before_m: number; length_after_m: number; explanation: string;
   changes: { variable: string; target: string; parameter: string; before: number; after: number; unit: string }[];
   resolved: Ref[]; remaining: Ref[]; new: Ref[];
@@ -69,8 +70,8 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onHo
 }) {
   const base = "/drawing/projects/" + encodeURIComponent(id);
   const [keep, setKeep] = useState({ horizontal: true, vertical: true });
-  const [shift, setShift] = useState({ on: false, limit: "100" });
-  const [found, setFound] = useState<{ data: Found; request: unknown }>();
+  const [shift, setShift] = useState({ on: false, limit: "100", avoid: true });
+  const [found, setFound] = useState<{ data: Found; request: unknown; known?: Known }>();
   const [chosen, setChosen] = useState(1);
   const [revisions, setRevisions] = useState<Revision[]>([]);
   const [status, setStatus] = useState("");
@@ -106,10 +107,17 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onHo
     if (!(limit >= 0 && limit <= 500) || (shift.on && keep.horizontal && !limit)) { setError("Khoảng dời đỉnh tuyến phải là số từ trên 0 đến 500 m."); return; }
     return run("Đang tìm phương án…", async () => {
       setFound(undefined); onPreview(null);
-      const body = { budget: limit ? 800 : 400, mode, bounds: { ...keep, ip_shift_max_m: limit } };
+      let known: Known | undefined, houses;
+      if (limit && shift.avoid) {
+        const area = await request<{ line: { coordinates: Position[] }; reach_m: number }>(`${base}/variants/area?shift=${limit}`);
+        known = await askMap([area.line.coordinates], area.reach_m);
+        houses = { reach_m: area.reach_m, buildings: known.list };
+      }
+      if (!alive.current) return;
+      const body = { budget: limit ? 800 : 400, mode, bounds: { ...keep, ip_shift_max_m: limit }, houses };
       const data = await postJson<Found>(base + "/variants", body);
       if (!alive.current) return;
-      setFound({ data, request: body }); setChosen(1);
+      setFound({ data, request: body, known }); setChosen(1);
       onPreview(planLine(data, 0));
     });
   }
@@ -144,9 +152,12 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onHo
       <label><input type="checkbox" checked={keep.vertical} onChange={e => setKeep({ ...keep, vertical: e.target.checked })}/> Cho đổi trắc dọc</label>
       <label><input type="checkbox" checked={shift.on} disabled={!keep.horizontal} onChange={e => setShift({ ...shift, on: e.target.checked })}/> Cho dời đỉnh tuyến</label>
       {shift.on && keep.horizontal && <label>Dời tối đa (m) <input className="shift-limit" inputMode="decimal" value={shift.limit} onChange={e => setShift({ ...shift, limit: e.target.value })}/></label>}
+      {shift.on && keep.horizontal && <label><input type="checkbox" checked={shift.avoid} onChange={e => setShift({ ...shift, avoid: e.target.checked })}/> Ưu tiên ít chạm nhà</label>}
       <button type="button" className="p" data-testid="variants-search" onClick={() => void search()}>Tìm phương án</button>
     </fieldset>
-    {shift.on && keep.horizontal && <p className="msg warning">Dời đỉnh là đổi vị trí đường. Khi tìm, hệ thống chưa tránh nhà cửa và đất đai. Tìm xong, hãy bấm “Đếm nhà trên tuyến” để xem sơ bộ.</p>}
+    {shift.on && keep.horizontal && <p className="msg warning">Dời đỉnh là đổi vị trí đường. {shift.avoid
+      ? "Hệ thống lấy nhà từ OpenStreetMap để chọn phương án chạm ít nhà hơn khi số vi phạm như nhau. Khi bấm tìm, vị trí tuyến được gửi tới máy chủ bản đồ đó. Dữ liệu còn thiếu nhiều nhà, và chưa xét đất đai."
+      : "Hệ thống chưa tránh nhà cửa và đất đai. Tìm xong, bạn có thể bấm “Đếm nhà trên tuyến” để xem sơ bộ."}</p>}
     {status && <p role="status">{status}</p>}
     {error && <p className="msg bad" role="alert">{error}</p>}
     {found && <div data-testid="variants-result">
@@ -155,7 +166,7 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onHo
         {found.data.variants.map((v, i) => <button key={v.rank} type="button" className={v.rank === chosen ? "p" : "s"}
           aria-pressed={v.rank === chosen}
           onClick={() => { setChosen(v.rank); onPreview(planLine(found.data, i)); }}>
-          Phương án {v.rank}: {v.fail_count_before} → {v.fail_count_after} vi phạm</button>)}
+          Phương án {v.rank}: {v.fail_count_before} → {v.fail_count_after} vi phạm{v.houses_after != null && `, chạm ${v.houses_after} nhà`}</button>)}
       </div>}
       {variant && <>
         <p data-testid="variant-count"><strong>{variant.fail_count_before} → {variant.fail_count_after} vi phạm</strong>
@@ -173,7 +184,9 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onHo
           <ProfileCompare before={profile} after={variant.model.alignment.vertical}/>}
         <Volumes before={found!.data.earthwork} after={found!.data.variant_earthworks[found!.data.variants.indexOf(variant)]}/>
         <RouteHouses url={base + "/variants/buildings"} revision={found!.data.revision} rank={variant.rank} variants={found!.data.variants}
-          lines={found!.data.search_lines.map(l => l.coordinates)} reach={found!.data.search_reach_m} disabled={disabled} onHouses={onHouses}/>
+          lines={found!.data.search_lines.map(l => l.coordinates)} reach={found!.data.search_reach_m} known={found!.known} disabled={disabled} onHouses={onHouses}/>
+        {variant.houses_after != null && variant.houses_before != null && variant.houses_after > variant.houses_before &&
+          <p className="msg warning">Phương án này ít vi phạm hơn nhưng chạm nhiều nhà hơn bản đang xem ({variant.houses_before} → {variant.houses_after}). Hãy so với các phương án khác.</p>}
         <Rules label="Hết vi phạm" items={variant.resolved}/>
         <Rules label="Còn lại" items={variant.remaining}/>
         <Rules label="Mới phát sinh" items={variant.new}/>

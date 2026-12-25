@@ -77,10 +77,16 @@ _ELEV_STEPS = (0.25, 0.5, 1.0, 2.0, 5.0)
 # Dời IP: thử theo tỉ lệ của khoảng cho phép, tám hướng quanh phân giác; 50 m tính là một đơn vị độ lệch.
 _SHIFT_STEPS = (0.1, 0.25, 0.5, 1.0)
 _SHIFT_SHRINK = (0.5, 0.75, 0.9)
+# Nhích quanh chỗ đã dời để tránh nhà (m).
+_SHIFT_NUDGE_M = (10.0, 25.0, 50.0)
 _SHIFT_SCALE_M = 50.0
 SHIFT_NOTE = (
     "Phương án dời đỉnh tuyến làm đổi vị trí đường. Chưa xét nhà cửa, đất đai, công trình ngầm và chi phí giải phóng "
     "mặt bằng dọc vị trí mới."
+)
+HOUSES_NOTE = (
+    "Khi số vi phạm như nhau, hệ thống chọn phương án chạm ít nhà hơn theo OpenStreetMap. Dữ liệu này còn thiếu nhiều "
+    "nhà. Chưa xét đất đai, công trình ngầm và chi phí giải phóng mặt bằng."
 )
 _COMPASS = ("Đông", "Đông Bắc", "Bắc", "Tây Bắc", "Tây", "Tây Nam", "Nam", "Đông Nam")
 
@@ -168,6 +174,8 @@ class Variant(BaseModel):
     score_before: float
     score_after: float
     deviation: float
+    houses_before: int | None = None  # nhà chạm mặt đường; None khi không xét nhà
+    houses_after: int | None = None
     length_before_m: float
     length_after_m: float
     resolved: list[ViolationRef]
@@ -209,10 +217,11 @@ class _Scored:
     score: float
     deviation: float
     mapping: Callable[[float], float]
+    houses: int = 0
 
     @property
-    def key(self) -> tuple[float, float]:
-        return (round(self.score, 9), round(self.deviation, 9))
+    def key(self) -> tuple[float, int, float]:
+        return (round(self.score, 9), self.houses, round(self.deviation, 9))
 
 
 @dataclass
@@ -225,6 +234,8 @@ class _Search:
     frame: TangentFrame | None
     variables: list[_Var]
     notes: list[str]
+    houses: Callable[[RoadModel], int | None] | None = None
+    base_houses: int = 0
     runs: int = 0
     statuses: dict[str, str] = field(default_factory=dict)
 
@@ -502,6 +513,11 @@ def _run(search: _Search, state: dict[str, float]) -> _Scored | None:
     if built is None:
         return None
     model, mapping = built
+    # Chỉ đổi trắc dọc thì mặt đường trên mặt bằng giữ nguyên, khỏi đếm lại.
+    same = model.alignment.horizontal is search.model.alignment.horizontal
+    houses = search.houses(model) if search.houses and not same else search.base_houses
+    if houses is None:
+        return None
     search.runs += 1
     evaluation = evaluate(model, search.rules, mode=search.mode)
     # Biến thể không được làm một luật đang đánh giá được trở thành thiếu dữ liệu hay lỗi (che vi phạm).
@@ -509,7 +525,7 @@ def _run(search: _Search, state: dict[str, float]) -> _Scored | None:
         before = search.statuses.get(outcome.rule_id)
         if before in ("pass", "fail") and outcome.status not in ("pass", "fail"):
             return None
-    return _Scored(state, model, evaluation, _score(evaluation), _deviation(search.variables, state), mapping)
+    return _Scored(state, model, evaluation, _score(evaluation), _deviation(search.variables, state), mapping, houses)
 
 
 def _ceil(value: float, step: float) -> float:
@@ -624,6 +640,9 @@ def _shift_states(search: _Search, index: int, current: _Scored) -> list[dict[st
     here = _shifts(state).get(index, 0j)
     moves = [0j] if here else []
     moves += [here * f for f in _SHIFT_SHRINK if here]
+    if here and current.houses:
+        nudges = [here + r * inward * exp(1j * pi / 4 * turn) for r in _SHIFT_NUDGE_M for turn in range(8)]
+        moves += [m for m in nudges if abs(m) <= limit]
     moves += [limit * f * inward * exp(1j * pi / 4 * turn) for f in _SHIFT_STEPS for turn in range(8)]
     by_id = {v.id: v for v in search.variables}
     radius, spiral = by_id.get(f"h{index}.radius"), by_id.get(f"h{index}.spiral")
@@ -738,11 +757,13 @@ def _variant(search: _Search, rank: int, base: _Scored, best: _Scored) -> Varian
     )
     parts.append(f"Hết vi phạm: {_rules_text(resolved)}. Còn lại: {_rules_text(remaining)}.")
     parts.append(f"Vi phạm mới phát sinh: {_rules_text(new)}.")
+    if search.houses:
+        parts.append(f"Số nhà trên bản đồ chạm mặt đường: {base.houses} → {best.houses}.")
     if shifts:
         ends = [text for i, text in ((0, "đầu"), (len(arcs) - 1, "cuối")) if i in shifts]
         if ends:
             parts.append(f"Hướng tuyến tại điểm {' và điểm '.join(ends)} thay đổi, cần kiểm lại chỗ nối với đường hiện có.")
-        parts.append(SHIFT_NOTE)
+        parts.append(HOUSES_NOTE if search.houses else SHIFT_NOTE)
     if any(c.parameter in ("radius", "spiral", "spiral_in", "spiral_out", "ip_shift") for c in changes) and (
         search.model.alignment.superelevation
     ):
@@ -756,6 +777,8 @@ def _variant(search: _Search, rank: int, base: _Scored, best: _Scored) -> Varian
         score_before=base.score,
         score_after=best.score,
         deviation=round(best.deviation, 6),
+        houses_before=base.houses if search.houses else None,
+        houses_after=best.houses if search.houses else None,
         length_before_m=length0,
         length_after_m=length1,
         resolved=[ViolationRef.of(v) for v in resolved],
@@ -774,8 +797,12 @@ def search(
     bounds: Bounds | None = None,
     mode: RuleMode = "demo",
     max_variants: int = 3,
+    houses: Callable[[RoadModel], int | None] | None = None,
 ) -> Proposal:
-    """Tìm biến thể theo coordinate descent tất định; mỗi lần chạy bộ luật tính một đơn vị `budget`."""
+    """Tìm biến thể theo coordinate descent tất định; mỗi lần chạy bộ luật tính một đơn vị `budget`.
+
+    `houses` đếm nhà chạm mặt đường của một mô hình; chỉ dùng để phân hạng khi điểm vi phạm bằng nhau.
+    """
     if budget < 1:
         raise ValueError("budget phải ít nhất 1 lần chạy kiểm")
     bounds = bounds or Bounds()
@@ -787,18 +814,23 @@ def search(
         except TangentError as exc:
             notes.append(f"Không tối ưu bình đồ: {exc}.")
     checked = [r for r in rules if not r.id.startswith("G-")]
-    run = _Search(model, checked, bounds, mode, budget, frame, [], notes)
+    run = _Search(model, checked, bounds, mode, budget, frame, [], notes, houses)
     run.variables = _variables(model, frame, bounds)
     state = {v.id: v.original for v in run.variables}
     run.runs = 1
     base_eval = evaluate(model, checked, mode=mode)
     run.statuses = {o.rule_id: o.status for o in base_eval.outcomes}
     base = _Scored(state, model, base_eval, _score(base_eval), 0.0, lambda s: s)
+    if houses:
+        counted = houses(model)
+        if counted is None:
+            raise ValueError("Vùng nhà đã lấy không phủ hết mặt đường hiện tại")
+        base.houses = run.base_houses = counted
     current = base
     accepted = [base]
     movable = range(sum(c is not None for c in frame.curves)) if frame and bounds.ip_shift_max_m else range(0)
 
-    improved = bool(run.variables or movable) and base.score > 0
+    improved = bool(run.variables or movable) and (base.score > 0 or base.houses > 0)
 
     def step(candidates: list[dict[str, float]]) -> bool:
         """Nhận ứng viên tốt nhất nếu hơn phương án đang có."""
@@ -819,26 +851,28 @@ def search(
         improved = False
         for move in _moves(run):
             improved |= step(_states(run, move, current))
-        if not improved and (current.score > 0 or _shifts(current.state)):
+        if not improved and (current.score > 0 or current.houses > 0 or _shifts(current.state)):
             for index in movable:
                 improved |= step(_shift_states(run, index, current))
-    # Giữ các phương án không bị trội theo (điểm vi phạm, độ lệch), tốt nhất trước.
-    better = [s for s in accepted[1:] if s.score < base.score]
+    # Giữ các phương án không bị trội theo (điểm vi phạm, số nhà, độ lệch), tốt nhất trước.
+    better = [s for s in accepted[1:] if s.key[:2] < base.key[:2]]
     frontier = []
     for s in sorted(better, key=lambda s: s.key):
-        if all(s.deviation < f.deviation - 1e-12 for f in frontier):
+        if all(s.houses < f.houses or s.deviation < f.deviation - 1e-12 for f in frontier):
             frontier.append(s)
     variants = [_variant(run, rank, base, s) for rank, s in enumerate(frontier[:max_variants], 1)]
     if not {"pass", "fail"} & set(run.statuses.values()):
         message = "Chưa kiểm được luật nào cho thiết kế này, nên không biết có vi phạm hay không và chưa có gì để tối ưu."
-    elif base.score == 0:
+    elif base.score == 0 and not variants:
         message = "Thiết kế gốc không có vi phạm theo bộ luật đang dùng; không đề xuất thay đổi."
+        if base.houses:
+            message = "Thiết kế gốc không có vi phạm. Chưa tìm được phương án chạm ít nhà hơn mà không gây vi phạm."
     elif not run.variables and not movable:
         message = "Không có biến thiết kế nào được phép thay đổi trong giới hạn đã cho."
     elif not variants:
         message = "Không tìm được biến thể nào giảm vi phạm trong giới hạn và số lần chạy kiểm đã cho."
     else:
-        message = f"Tìm được {len(variants)} biến thể giảm vi phạm. {LABEL}"
+        message = f"Tìm được {len(variants)} biến thể giảm vi phạm{' hoặc số nhà phải chạm' if houses else ''}. {LABEL}"
     if variants and frame is not None:
         h_before = sum(v.rule_id.startswith("H-") for v in base.evaluation.violations)
         h_after = sum(r.rule_id.startswith("H-") for r in variants[0].remaining + variants[0].new)
@@ -850,7 +884,7 @@ def search(
                 "việc này do kỹ sư quyết định."
             )
         if any(c.parameter == "ip_shift" for v in variants for c in v.changes):
-            notes.append(SHIFT_NOTE)
+            notes.append(HOUSES_NOTE if houses else SHIFT_NOTE)
     if any(v.rule_id.startswith("X-") for v in base.evaluation.violations):
         notes.append("Vi phạm mặt cắt ngang (X-*) không thuộc biến thiết kế của bước này, cần kỹ sư xử lý riêng.")
     return Proposal(
