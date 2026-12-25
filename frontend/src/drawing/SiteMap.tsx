@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Cartesian2, Cartesian3, Cartographic, Color, LabelStyle, Math as GeoMath, Rectangle, SceneMode, ScreenSpaceEventHandler, ScreenSpaceEventType } from "cesium";
 import { Entity, useCesium, Viewer } from "resium";
 import { Background, supportsWebGL, Boundary } from "./MapViewer";
+import { PlaceSearch } from "./PlaceSearch";
 import type { XY } from "./trace";
 
 // Tâm khung nhìn ban đầu, không phải biên hành chính.
@@ -33,7 +34,8 @@ function Picker({province,onPoint,reset,focus}:{province:string;onPoint:(point:X
 }
 
 // `line` là tim tuyến vẽ riêng khi các điểm bấm chỉ là mốc đặt, không phải đỉnh tuyến.
-export function SiteMap({province,area,points,line,onPoint}:{province:string;area:XY[];points:XY[];line?:XY[];onPoint:(point:XY)=>void}){
+// `names` là các địa điểm người dùng đã nhắc tới, để tìm sẵn.
+export function SiteMap({province,area,points,line,names,onPoint}:{province:string;names?:string[];area:XY[];points:XY[];line?:XY[];onPoint:(point:XY)=>void}){
   const [available]=useState(supportsWebGL);
   const [message,setMessage]=useState("");
   const [reset,setReset]=useState(0);
@@ -46,7 +48,8 @@ export function SiteMap({province,area,points,line,onPoint}:{province:string;are
     setFocus(Rectangle.fromDegrees(w-pad,s-pad,e+pad,n+pad));
   }
   if(!available)return <p className="msg warning">Cần WebGL để vẽ trên bản đồ. Bạn vẫn có thể nhập tệp XML hoặc DXF.</p>;
-  return <div className="drawing-map site-map">
+  return <><PlaceSearch names={names} province={province} center={centers[province]} onFound={box=>setFocus(Rectangle.fromDegrees(...box))}/>
+  <div className="drawing-map site-map">
     <Viewer full sceneMode={SceneMode.SCENE2D} baseLayer={false} baseLayerPicker={false}
       animation={false} timeline={false} geocoder={false} homeButton={false} navigationHelpButton={false}
       sceneModePicker={false} selectionIndicator={false} infoBox={false} fullscreenButton={false}>
@@ -60,5 +63,5 @@ export function SiteMap({province,area,points,line,onPoint}:{province:string;are
     <div className="drawing-controls"><button className="s" onClick={()=>setReset(n=>n+1)}>Về {province}</button>
       {!!line?.length&&<button className="s" onClick={showLine}>Phóng tới tuyến</button>}</div>
     {message&&<div className="drawing-map-status"><span className="msg warning">{message}</span></div>}
-  </div>;
+  </div></>;
 }

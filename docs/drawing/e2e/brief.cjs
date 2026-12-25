@@ -12,13 +12,20 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
   const page = await browser.newPage({ ...(phone ? devices['iPhone 13'] : { viewport: { width: 1180, height: 800 } }), serviceWorkers: 'block' });
   page.setDefaultTimeout(30000);
-  const unexpected = [], errors = [];
+  const unexpected = [], errors = [], asked = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.route(/^https?:/, route => {
     const host = new URL(route.request().url()).origin;
     if (host === origin) return route.continue();
     if (host === 'https://tile.openstreetmap.org')
       return route.fulfill({ contentType: 'image/png', body: tile, headers: { 'Access-Control-Allow-Origin': '*' } });
+    if (host === 'https://nominatim.openstreetmap.org') {
+      const q = new URL(route.request().url()).searchParams;
+      asked.push(q.get('q'));
+      assert.equal(q.get('countrycodes'), 'vn');
+      return route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' }, json: q.get('q') === 'Nguyễn Trãi' ? [{ place_id: 1, lat: '20.995', lon: '105.81',
+        display_name: 'Đường Nguyễn Trãi, Thanh Xuân, Hà Nội, Việt Nam', boundingbox: ['20.95', '21.04', '105.75', '105.87'] }] : [] });
+    }
     unexpected.push(host);
     return route.abort();
   });
@@ -64,7 +71,22 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
       await (phone ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
     };
     await page.waitForTimeout(1000);
+    // Tìm theo tên: chỉ gọi khi bấm, không thấy thì nói rõ, chọn kết quả thì bản đồ chuyển tới đó.
+    const finder = page.getByTestId('place-search');
+    assert.equal(await finder.getByLabel('Tìm địa điểm trên bản đồ').inputValue(), 'Láng');
+    assert.deepEqual(asked, []);
+    await finder.getByRole('button', { name: 'Tìm', exact: true }).click();
+    await finder.getByText('Không thấy “Láng” quanh Hà Nội').waitFor();
+    await finder.getByRole('button', { name: 'Tìm Nguyễn Trãi' }).click();
+    await finder.getByRole('button', { name: /^Đường Nguyễn Trãi, Thanh Xuân/ }).click();
+    assert.deepEqual(asked, ['Láng', 'Nguyễn Trãi']);
+    await fits();
+    await shot('1b-tim');
+    await canvas.scrollIntoViewIfNeeded();
+    const placed = page.waitForRequest(r => r.url().endsWith('/drawing/brief/plan') && r.postDataJSON().points.length === 1);
     await tap(0, 0);
+    const [lon, lat] = (await placed).postDataJSON().points[0];
+    assert.ok(Math.abs(lon - 105.81) < .005 && Math.abs(lat - 20.995) < .005, `Bản đồ phải tới nơi đã chọn: ${lon}, ${lat}`);
     await page.getByRole('button', { name: 'Chọn lại từ đầu' }).waitFor();
     await page.waitForTimeout(400);
     await canvas.scrollIntoViewIfNeeded();
