@@ -57,7 +57,8 @@ fs.mkdirSync(out, { recursive: true });
       const reply = page.waitForResponse(r => r.url().endsWith('/infra/bridge/preview') && r.ok());
       await action(); await reply; await settle();
     };
-    assert.ok((await stats()).triangles > 5000, 'Có hình khối');
+    // Số tam giác lấy từ khung đã vẽ, mà khung đầu tiên đến sau khi dữ liệu về: máy chậm thì phải đợi.
+    await page.waitForFunction(() => window.studio.stats().triangles > 5000, null, { timeout: 15000 });
     assert.equal((await stats()).handles, 6, '5 nhịp có 6 mép kéo được');
     await shot('1-mo');
 
