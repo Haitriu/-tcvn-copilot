@@ -36,6 +36,7 @@ from app.infra.models import Bridge, InfraModel
 from app.infra.section import CrossSection, cross_section, section_dxf
 from app.infra.sight import SightRecord, SightReport, SightRequest, check_sight, inputs_sha256
 from app.infra.site_check import ClearanceRecord, ClearanceReport, ClearanceRequest, check_site
+from app.infra.span_options import SpanOptions, SpanOptionsRequest, find_layouts
 from app.infra.strength import StrengthInput, StrengthResult, estimate
 from app.infra.studio import StudioModel, studio_model
 from app.infra.words import CommandError, CommandResult, ask_ai, read_command
@@ -360,6 +361,16 @@ def bridge_strength(id: str, request: StrengthRequest, settings: _SETTINGS) -> S
     try:
         return estimate(infra, bridge, request.given)
     except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/projects/{id}/infra/bridge/spans", dependencies=_VIEW)
+def bridge_span_options(id: str, request: SpanOptionsRequest, settings: _SETTINGS) -> SpanOptions:
+    """Khối lượng của nhiều cách chia nhịp, giữ hai đầu cầu và mặt đường. Không lưu, không kết luận đủ chịu lực."""
+    local = _store(settings, id)
+    try:
+        return find_layouts(_road(local, id), request)
+    except (BridgeBuildError, ValueError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
 

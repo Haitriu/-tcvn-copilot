@@ -105,7 +105,7 @@ export function DataPanel({ id, form, model, stage, saved, active, onRestore }: 
       <p className="studio-hint">Tính từ hình khối. Chưa có cốt thép, cáp, gối cầu và hao hụt. Chỗ các khối lồng nhau được tính hai lần.</p>
       <button type="button" onClick={csv}>Tải bảng CSV</button>
     </Group>
-    <BridgeCost model={model}/>
+    <BridgeCost id={id} form={form} model={model} onUse={onRestore}/>
     <Group title="Tải mô hình">
       <Choice label="Tỉ lệ in 3D" value={scale} options={[["100", "1:100"], ["200", "1:200"], ["500", "1:500"]]} onChange={setScale}/>
       <div className="studio-actions">
