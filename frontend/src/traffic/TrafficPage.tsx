@@ -2,7 +2,8 @@ import { useMemo, useRef, useState } from "react";
 import { download, postJson } from "../api";
 import { cellLabel, translateError, type Problem } from "./errors";
 import { InputContext, InputTables } from "./InputTables";
-import { blankForm, buildRequest, exampleForm, originLabel, parseRequest, type Form } from "./model";
+import { blankForm, buildRequest, exampleForm, originLabel, parseRequest, withBridge, type Form } from "./model";
+import { OptionFinder } from "./OptionFinder";
 import { Results } from "./Results";
 import type { Estimate } from "./types";
 import "./traffic.css";
@@ -21,7 +22,7 @@ export default function TrafficPage({ userId }: { userId: number }) {
   const [busy, setBusy] = useState(false);
   const [fileError, setFileError] = useState("");
   const upload = useRef<HTMLInputElement>(null);
-  const left = useRef<HTMLDivElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
   kept = { userId, form, run };
 
   const origin = useMemo(() => originLabel(form), [form]);
@@ -47,7 +48,8 @@ export default function TrafficPage({ userId }: { userId: number }) {
       if (mayReplace()) replace(next);
     } catch (error) { setFileError((error as Error).message); }
   }
-  async function calculate() {
+  async function calculate(form: Form) {
+    const { origin, sent } = { origin: originLabel(form), sent: JSON.stringify(buildRequest(form).body) };
     setBusy(true); setProblems([]); setFileError("");
     try {
       const data = await postJson<Estimate>("/traffic/estimate", JSON.parse(sent));
@@ -57,7 +59,7 @@ export default function TrafficPage({ userId }: { userId: number }) {
     } finally { setBusy(false); }
   }
   function focusCell(cell: string) {
-    const target = left.current?.querySelector<HTMLInputElement>(cell === "ops" ? "section[aria-label='Các hướng đi']" : `[data-cell="${cell}"]`);
+    const target = grid.current?.querySelector<HTMLInputElement>(cell === "ops" ? "section[aria-label='Các hướng đi']" : `[data-cell="${cell}"]`);
     target?.scrollIntoView({ block: "center" }); target?.focus({ preventScroll: true });
   }
 
@@ -71,16 +73,19 @@ export default function TrafficPage({ userId }: { userId: number }) {
       <button className="s" disabled={busy} onClick={() => upload.current?.click()}>Tải lên JSON</button>
       <input ref={upload} type="file" accept=".json,application/json" hidden aria-label="Tệp số liệu giao thông JSON" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void open(f); }} />
       <button className="s" disabled={busy} onClick={() => download(new Blob([JSON.stringify(buildRequest(form).body, null, 2)], { type: "application/json" }), "giao-thong.json")}>Tải xuống JSON</button>
-      <button className="p" disabled={busy} onClick={() => void calculate()}>{busy ? "Đang tính…" : "Chạy ước tính"}</button>
+      <button className="p" disabled={busy} onClick={() => void calculate(form)}>{busy ? "Đang tính…" : "Chạy ước tính"}</button>
     </div>
-    <div className="traffic-grid">
-      <div ref={left}><fieldset disabled={busy}><InputContext.Provider value={{ form, bad, set: edit }}><InputTables /></InputContext.Provider></fieldset></div>
+    <div className="traffic-grid" ref={grid}>
+      <div><fieldset disabled={busy}><InputContext.Provider value={{ form, bad, set: edit }}><InputTables /></InputContext.Provider></fieldset></div>
       <div className="traffic-side">
         {fileError && <div className="msg bad" role="alert">{fileError}</div>}
         {problems.length > 0 && <div className="card traffic-problems" role="alert" data-testid="traffic-problems">
           <h2>Chưa tính được: {problems.length} chỗ cần sửa</h2>
           <ul>{problems.slice(0, SHOWN).map((p) => <li key={p.cell ?? p.text}>{p.cell ? <><button onClick={() => focusCell(p.cell!)}>{cellLabel(form, p.cell)}</button>: {p.text}</> : p.text}</li>)}</ul>
           {problems.length > SHOWN && <p>Và {problems.length - SHOWN} ô khác, đã viền đỏ trong bảng.</p>}</div>}
+        <OptionFinder userId={userId} form={form} body={JSON.parse(sent)} disabled={busy} bad={bad} onProblems={(list) => { setProblems(list); setFileError(""); }}
+          onEdit={(cell) => setProblems((list) => list.filter((p) => p.cell !== null && p.cell !== cell))}
+          onUse={(connections, spec, name) => { const next = withBridge(form, connections, spec, name); setForm(next); void calculate(next); }} />
         {run ? <Results data={run.data} form={run.form} origin={run.origin} stale={run.sent !== sent} />
           : problems.length === 0 && <div className="card traffic-empty"><h2>Chưa có kết quả</h2>
             <p>Nhập số liệu ở các bảng bên trái rồi bấm “Chạy ước tính”. Trừ các ô ghi rõ “để trống thì…”, ô trống không có trị số mặc định; kỹ sư tự nhập và ghi nguồn.</p>

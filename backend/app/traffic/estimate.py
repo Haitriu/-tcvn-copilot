@@ -1,6 +1,6 @@
 """Ước tính hai kịch bản "hiện trạng" và "có công trình" rồi so sánh trước/sau."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from math import isfinite
 from typing import Any
 
@@ -15,7 +15,7 @@ from app.traffic.formulas import (
 )
 from app.traffic.limits import Deadline, check_workload
 from app.traffic.network import Graph, build_graph, hourly_volumes
-from app.traffic.schemas import EstimateRequest
+from app.traffic.schemas import EstimateRequest, OptionsRequest
 
 LABEL = (
     "Ước tính sơ bộ, chưa hiệu chỉnh với số đếm thực. Mô hình phân tích (Webster, HCM 2000, BPR), không thay mô "
@@ -83,7 +83,7 @@ def _free_flow_costs(graph: Graph) -> Costs:
 
 
 def run_scenario(
-    name: str, graph: Graph, od: OD, request: EstimateRequest, period: float, deadline: Deadline
+    name: str, graph: Graph, od: OD, request: EstimateRequest | OptionsRequest, period: float, deadline: Deadline
 ) -> dict[str, Any]:
     alpha, beta = request.parameters.bpr_alpha, request.parameters.bpr_beta
     method = request.assignment
@@ -117,7 +117,7 @@ def run_scenario(
 
 
 def _evaluate(
-    name, graph: Graph, flows: Flows, timings, od: OD, request: EstimateRequest, period: float, info
+    name, graph: Graph, flows: Flows, timings, od: OD, request: EstimateRequest | OptionsRequest, period: float, info
 ) -> dict[str, Any]:
     alpha, beta = request.parameters.bpr_alpha, request.parameters.bpr_beta
     warnings: list[str] = []
@@ -269,8 +269,12 @@ def _numbers(value: Any) -> Iterator[float]:
 
 def estimate(request: EstimateRequest) -> dict[str, Any]:
     """Chạy hai kịch bản; ném `TrafficInputError` nếu dữ liệu thiếu, mâu thuẫn, quá nặng hoặc vượt phạm vi số."""
+    return finite(lambda: _estimate(request))
+
+
+def finite(run: Callable[[], dict[str, Any]]) -> dict[str, Any]:
     try:
-        result = _estimate(request)
+        result = run()
     except (OverflowError, ZeroDivisionError):
         result = None
     if result is None or not all(isfinite(v) for v in _numbers(result)):
@@ -281,7 +285,7 @@ def estimate(request: EstimateRequest) -> dict[str, Any]:
     return result
 
 
-def _analysis_period(request: EstimateRequest, counted_h: float | None) -> tuple[float, list[str]]:
+def _analysis_period(request: EstimateRequest | OptionsRequest, counted_h: float | None) -> tuple[float, list[str]]:
     """Thời đoạn T: số người dùng nhập, nếu trống thì tổng thời gian đã đếm, cuối cùng mới là giả định."""
     if request.demand.analysis_period_h is not None:
         return request.demand.analysis_period_h, []
@@ -295,10 +299,8 @@ def _analysis_period(request: EstimateRequest, counted_h: float | None) -> tuple
     return counted_h, [f"Chưa nhập thời đoạn phân tích: lấy T = {decimal_comma(counted_h)} giờ, bằng tổng thời gian số đếm."]
 
 
-def _estimate(request: EstimateRequest) -> dict[str, Any]:
-    deadline = Deadline()
-    base = build_graph(request.network)
-    after = build_graph(request.network, request.project.operations)
+def read_demand(request: EstimateRequest | OptionsRequest) -> tuple[dict[tuple[str, str], float], OD, float, list[str]]:
+    """Lưu lượng giờ đã nhập, lưu lượng tính toán sau PHF, thời đoạn phân tích và ghi chú."""
     volumes, notes, counted_h = hourly_volumes(request.demand, request.network.revision)
     nodes = {n.id for n in request.network.nodes}
     for o, d in volumes:
@@ -311,7 +313,15 @@ def _estimate(request: EstimateRequest) -> dict[str, Any]:
     if not od:
         raise TrafficInputError("Không có nhu cầu đi lại dương nào để ước tính.")
     period, period_notes = _analysis_period(request, counted_h)
-    notes += period_notes
+    return volumes, od, period, notes + period_notes
+
+
+def _estimate(request: EstimateRequest) -> dict[str, Any]:
+    deadline = Deadline()
+    base = build_graph(request.network)
+    after = build_graph(request.network, request.project.operations)
+    volumes, od, period, notes = read_demand(request)
+    phf = request.demand.peak_hour_factor
     method = request.assignment
     if method.method == "user_equilibrium":
         # Không có đèn thì vòng ngoài dừng ngay sau lần phân bổ đầu.

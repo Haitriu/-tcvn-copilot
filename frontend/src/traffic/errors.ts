@@ -22,6 +22,7 @@ export function cellLabel(form: Form, cell: string): string {
   if (kind === "arm") return `Tên nhánh ${+i + 1}`;
   if (kind === "seg") return `${armLabel(form.arms[+i].id) || `Nhánh ${+i + 1}`}, ${sideLabel(a as Side)}: ${SEGMENT[b]}`;
   if (kind === "mv") return `${moveLabel(form, form.movements[+i])}: ${MOVE[a]}`;
+  if (kind === "opt") return `Cầu để thử: ${SEGMENT[i]}`;
   if (kind === "bridge") return `Cầu vượt ${moveLabel(form, form.movements[+i])}: ${SEGMENT[a]}`;
   return cell;
 }
@@ -54,6 +55,7 @@ function cellOf(loc: (string | number)[], form: Form, built: Built): string | nu
     const key = form.movements[m][field === "entry" ? "from" : "to"];
     return `arm.${form.arms.findIndex((a) => a.key === key)}.id`;
   }
+  if (top === "bridge" && last) return `opt.${last}`;
   if (top === "project") {
     if (group === "name") return "name";
     if (group === "operations") return i === undefined ? "ops" : last ? `bridge.${built.bridges[+i]}.${last}` : null;

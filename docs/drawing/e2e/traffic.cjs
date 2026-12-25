@@ -89,6 +89,45 @@ const vi = (v, d) => v.toLocaleString('vi-VN', { minimumFractionDigits: d, maxim
     await checkNumbers(page, result.data);
     assert.equal(await page.getByTestId('traffic-worse').count(), 0);
 
+    // Tìm hướng làm cầu: số trên màn hình là số của API, chọn một hướng thì bảng nhập và kết quả đổi theo.
+    const options = page.getByTestId('traffic-options');
+    const findOptions = async () => (await Promise.all([page.waitForResponse(r => r.url().endsWith('/traffic/options')),
+      options.getByRole('button', { name: 'Tìm hướng làm cầu' }).click()]))[0];
+    const width = options.getByLabel('Cầu để thử: năng lực');
+    assert.equal(await width.inputValue(), '1800', 'Lấy sẵn số của cầu đang khai ở bảng 5');
+    await width.fill('');
+    assert.equal((await findOptions()).status(), 422);
+    assert.deepEqual(await page.getByTestId('traffic-problems').locator('li').allInnerTexts(), ['Cầu để thử: năng lực: chưa nhập']);
+    await page.getByTestId('traffic-problems').getByRole('button').click();
+    assert.equal(await width.evaluate(e => e === document.activeElement), true);
+    await width.fill('1800');
+    const found = await (await findOptions()).json();
+    await options.getByRole('button', { name: `Xem cả ${found.options.length} phương án` }).click();
+    const shown = await options.getByTestId('option-row').allInnerTexts();
+    assert.equal(shown.length, found.options.length);
+    found.options.forEach((o, i) => assert.ok(shown[i].includes(`trễ ${vi(o.average_delay_s, 1)} giây/xe`), shown[i]));
+    assert.match(await options.getByTestId('best-two_way').innerText(), /^Nhánh A ↔ Nhánh C, hai chiều: độ trễ trung bình/);
+    const pick = found.options.find(o => o.kind === 'two_way' && o.id !== found.best.two_way.id);
+    const [used] = await Promise.all([page.waitForResponse(r => r.url().endsWith('/traffic/estimate')),
+      options.getByRole('button', { name: 'Dùng Nhánh A ↔ Nhánh B, hai chiều' }).click()]);
+    assert.deepEqual(used.request().postDataJSON().project.operations.map(o => o.connection).sort(), [...pick.connections].sort());
+    const picked = await used.json();
+    assert.ok(Math.abs(picked.scenarios.project.totals.average_delay_s - pick.average_delay_s) < 1e-6);
+    await checkNumbers(page, picked);
+    assert.equal(await options.getByText('Số liệu đã đổi sau khi tìm.').count(), 0, 'Chọn hướng khác không làm danh sách thành cũ');
+    assert.ok(await options.getByRole('button', { name: 'Dùng Nhánh A ↔ Nhánh C, hai chiều' }).isEnabled());
+    if (process.env.E2E_OUT) {
+      fs.mkdirSync(process.env.E2E_OUT, { recursive: true });
+      await options.screenshot({ path: path.join(process.env.E2E_OUT, 'huong-cau.png') });
+    }
+    await page.setViewportSize({ width: 390, height: 800 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Trang tràn ngang trên điện thoại');
+    for (const b of await options.getByRole('button').all()) assert.ok((await b.boundingBox()).height >= 44, 'Nút nhỏ hơn 44 px');
+    if (process.env.E2E_OUT) await options.screenshot({ path: path.join(process.env.E2E_OUT, 'huong-cau-390.png') });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole('button', { name: 'Nạp ví dụ giả' }).click();
+    await runEstimate(page);
+
     // Tăng một lưu lượng cho quá tải: nhãn đổi, kết quả cũ bị đánh dấu, có cảnh báo v/c ≥ 1.
     await volume.fill('3000');
     assert.equal(await badge.innerText(), 'Sửa từ ví dụ giả, chưa hiệu chỉnh');

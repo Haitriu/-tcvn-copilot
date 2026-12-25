@@ -188,3 +188,17 @@ class EstimateRequest(_Strict):
     parameters: BprParameters
     assignment: Assignment
     project: Project
+
+
+class OptionsRequest(_Strict):
+    """Tìm hướng nên làm cầu vượt: cùng mạng và lưu lượng, thử lần lượt từng hướng với một loại cầu."""
+
+    note: Annotated[str, Field(max_length=2000)] | None = None
+    network: Network
+    demand: Demand
+    parameters: BprParameters
+    bridge: BridgeLink = Field(description="Cầu dùng chung cho mọi phương án; năng lực tính cho một chiều")
+
+    @property
+    def assignment(self) -> Assignment:
+        return Assignment(method="fixed")
