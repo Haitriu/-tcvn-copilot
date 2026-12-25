@@ -55,7 +55,7 @@ Luật Xây dựng, Luật Đầu tư công, Nghị định 207 và QCVN 07 là 
 sudo apt-get install -y tesseract-ocr-vie
 ```
 
-Trên 124 câu hỏi mẫu, 99 câu có điều khoản đúng trong 5 kết quả đầu. Hãy luôn đọc điều khoản gốc. Chữ đọc từ bản quét có thể sai dấu, sai số nên kết quả luôn kèm lời nhắc và số trang. QCVN 07:2023/BXD mới tra được ba phần 07-2, 07-4 và 07-7; bảy phần còn lại chỉ tra được hiệu lực.
+Trên 164 câu hỏi mẫu, 137 câu có điều khoản đúng trong 5 kết quả đầu. Hãy luôn đọc điều khoản gốc. Chữ đọc từ bản quét có thể sai dấu, sai số nên kết quả luôn kèm lời nhắc và số trang. QCVN 07:2023/BXD mới tra được ba phần 07-2, 07-4 và 07-7; bảy phần còn lại chỉ tra được hiệu lực.
 
 ## 5. Dùng gói Claude hoặc ChatGPT của bạn (tùy chọn)
 

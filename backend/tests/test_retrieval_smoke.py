@@ -178,3 +178,68 @@ def test_naming_the_document_finds_its_clauses(db: Session, corpus, tmp_path) ->
     db.commit()
     after = make_retriever(db, tmp_path / "b").search(query, k=2, at_date=at)
     assert {h.chunk_id for h in after} == set(corpus["10/2021/NĐ-CP"])
+
+
+def _law(db: Session, number: str, clauses: list[tuple[str, str, str]]) -> list[int]:
+    """Một văn bản gồm các (điều, khoản, chữ), trả về id từng đoạn."""
+    stored = StoredFile(sha256=number, original_name=number, size=1, path="-")
+    db.add(stored)
+    db.flush()
+    source = SourceDocument(stored_file_id=stored.id, dataset_version_id=corpus_version_id(db, stored.id), doc_type="law", doc_number=number)
+    db.add(source)
+    db.flush()
+    chunks = [Chunk(source_document_id=source.id, seq=n, label=f"{article} {clause}", path=[number, "Chương I", article, clause],
+                    kind="text", text=text, page_from=1, page_to=1, char_start=0, char_end=len(text))
+              for n, (article, clause, text) in enumerate(clauses)]
+    db.add_all(chunks)
+    db.commit()
+    return [c.id for c in chunks]
+
+
+def test_clause_ranks_higher_when_its_article_covers_the_rest_of_the_question(db: Session, corpus, tmp_path) -> None:
+    # Khoản của Điều 9 và Điều 5 có cùng các từ, Điều 5 còn có cặp từ liền nhau. Chỉ Điều 9 nói tới xử phạt và tạm giữ.
+    ids = _law(db, "1/2026/QH16", [
+        ("Điều 9", "Khoản 1", "Ô tô không được dùng vỉa để đỗ hè"),
+        ("Điều 9", "Khoản 2", "Mức xử phạt do Chính phủ quy định chi tiết theo từng hành vi, từng khu vực và từng thời kỳ"),
+        ("Điều 9", "Khoản 3", "Việc tạm giữ do người có thẩm quyền quyết định bằng văn bản, ghi rõ lý do và thời hạn"),
+        ("Điều 5", "Khoản 1", "Vỉa hè không được dùng để đỗ ô tô"),
+    ])
+    search = make_retriever(db, tmp_path).search
+    at = date(2026, 12, 1)
+    assert search("đỗ ô tô trên vỉa hè", k=1, at_date=at)[0].chunk_id == ids[3]
+    assert search("đỗ ô tô trên vỉa hè có bị xử phạt, tạm giữ không", k=1, at_date=at)[0].chunk_id == ids[0]
+
+
+def test_clause_in_original_and_consolidated_law_takes_one_place(db: Session, corpus, tmp_path) -> None:
+    text = "Bộ Xây dựng công bố tải trọng, khổ giới hạn của đường bộ và cập nhật hằng năm trên trang thông tin"
+    clause = ("Điều 27", "Khoản 3", text)
+    old = _law(db, "35/2024/QH15", [clause, ("Điều 28", "Khoản 1", "Xe quá tải trọng phải có giấy phép lưu hành")])
+    new = _law(db, "49/VBHN-VPQH", [clause])
+    amending, law = LegalDoc(key="118/2025/QH15", doc_type="law", status="in_force"), LegalDoc(key="35/2024/QH15", doc_type="law", status="in_force")
+    merged = LegalDoc(key="49/VBHN-VPQH", doc_type="law", status="in_force")
+    db.add_all([amending, law, merged])
+    db.flush()
+    db.add(Relation(from_doc_id=amending.id, relation="amends", to_doc_id=law.id, effective_date=date(2026, 7, 1)))
+    db.commit()
+    search = make_retriever(db, tmp_path).search
+
+    def found(at: date, k: int = 5) -> list[int]:
+        return [h.chunk_id for h in search("ai công bố tải trọng khổ giới hạn đường bộ", k=k, at_date=at)]
+
+    # Sau ngày sửa đổi giữ bản hợp nhất, trước ngày đó giữ bản gốc. Khoản không có bản sao vẫn còn.
+    assert new[0] in found(date(2026, 12, 1)) and old[0] not in found(date(2026, 12, 1))
+    assert old[0] in found(date(2026, 1, 1)) and new[0] not in found(date(2026, 1, 1))
+    assert found(date(2026, 12, 1), k=2) == [new[0], old[1]]
+
+
+def test_same_clause_number_with_different_words_is_not_a_copy(db: Session, corpus, tmp_path) -> None:
+    same = _law(db, "3/2026/QH16", [("Điều 1", "Khoản 1", "Rào chắn công trường cao hai mét"), ("Điều 2", "Khoản 1", "Rào chắn công trường cao hai mét"),
+                                    ("Điều 2", "Khoản 1", "Rào chắn công trường cao hai mét")])
+    other = _law(db, "4/2026/QH16", [("Điều 3", "Khoản 1", "Rào chắn công trường cao hai mét")])
+    a = _law(db, "1/2026/QH16", [("Điều 9", "Khoản 2", "Dự án nhóm A có tổng mức đầu tư từ 1.600 tỷ đồng")])
+    b = _law(db, "2/2026/QH16", [("Điều 9", "Khoản 2", "Dự án nhóm A phải lập báo cáo giám sát hằng quý gửi bộ")])
+    hits = make_retriever(db, tmp_path).search("dự án nhóm A", k=5, at_date=date(2026, 12, 1))
+    assert {a[0], b[0]} <= {h.chunk_id for h in hits}
+    # Cùng chữ nhưng khác điều, dù cùng hay khác văn bản, thì đều phải hiện. Một văn bản trích lại chính mình cũng vậy.
+    hits = make_retriever(db, tmp_path / "2").search("rào chắn công trường", k=5, at_date=date(2026, 12, 1))
+    assert {*same, *other} <= {h.chunk_id for h in hits}

@@ -122,3 +122,43 @@
 {"question": "Hội đồng nhân dân tỉnh được quyết định chủ trương đầu tư những dự án nào?", "expected": [{"doc_number": "03/VBHN-VPQH", "label": "Điều 18 Khoản 5"}], "at_date": "2026-12-26"}
 {"question": "Chủ đầu tư thông đồng với nhà thầu gây thất thoát vốn thì vi phạm điều gì?", "expected": [{"doc_number": "03/VBHN-VPQH", "label": "Điều 17 Khoản 4"}], "at_date": "2026-12-26"}
 {"question": "Báo cáo nghiên cứu tiền khả thi dự án nhóm A phải có những nội dung gì?", "expected": [{"doc_number": "03/VBHN-VPQH", "label": "Điều 34 Khoản 2"}], "at_date": "2026-12-26"}
+{"question": "Dải phân cách giữa đường dùng để làm gì?", "expected": [{"doc_number": "35/2024/QH15", "label": "Điều 24 Khoản 7"}, {"doc_number": "49/VBHN-VPQH", "label": "Điều 24 Khoản 7"}], "at_date": "2026-12-26"}
+{"question": "Hộ kinh doanh muốn chở khách bằng xe điện bốn bánh thì cần giấy phép gì?", "expected": [{"doc_number": "35/2024/QH15", "label": "Điều 66 Khoản 2"}, {"doc_number": "49/VBHN-VPQH", "label": "Điều 66 Khoản 2"}], "at_date": "2026-12-26"}
+{"question": "Tiền thu phí đường làm theo hình thức kinh doanh được quản lý theo luật nào?", "expected": [{"doc_number": "35/2024/QH15", "label": "Điều 42 Khoản 3"}, {"doc_number": "49/VBHN-VPQH", "label": "Điều 42 Khoản 3"}], "at_date": "2026-12-26"}
+{"question": "Công trình đã có giấy phép xây dựng cũ, nay thuộc diện miễn phép mà sửa thiết kế thì có phải xin điều chỉnh không?", "expected": [{"doc_number": "135/2025/QH15", "label": "Điều 95 Khoản 3"}], "at_date": "2026-12-26"}
+{"question": "Những công trình nào phải giữ bí mật nhà nước?", "expected": [{"doc_number": "135/2025/QH15", "label": "Điều 69 Khoản 1"}], "at_date": "2026-12-26"}
+{"question": "Người quyết định đầu tư phải chịu trách nhiệm về những việc gì?", "expected": [{"doc_number": "135/2025/QH15", "label": "Điều 39 Khoản 2"}], "at_date": "2026-12-26"}
+{"question": "Thế nào là vùng nguy hiểm trên công trường?", "expected": [{"doc_number": "135/2025/QH15", "label": "Điều 3 Khoản 30"}], "at_date": "2026-12-26"}
+{"question": "Một dự án có được chia ra làm nhiều giai đoạn hoặc nhiều dự án nhỏ không?", "expected": [{"doc_number": "135/2025/QH15", "label": "Điều 16 Khoản 2"}], "at_date": "2026-12-26"}
+{"question": "Người quyết định đầu tư không đồng ý thay đổi thiết kế thì phải trả lời trong mấy ngày?", "expected": [{"doc_number": "91/2026/VBHN-NĐ-BXD", "label": "Điều 16 Khoản 8"}], "at_date": "2026-12-26"}
+{"question": "Xin phép xây dựng thì dùng được những loại giấy tờ đất nào?", "expected": [{"doc_number": "91/2026/VBHN-NĐ-BXD", "label": "Điều 55"}], "at_date": "2026-12-26"}
+{"question": "Ai được ra lệnh xây công trình khẩn cấp?", "expected": [{"doc_number": "91/2026/VBHN-NĐ-BXD", "label": "Điều 69 Khoản 1"}], "at_date": "2026-12-26"}
+{"question": "Bản vẽ nộp để xin giấy phép xây dựng có cần chữ ký số không?", "expected": [{"doc_number": "91/2026/VBHN-NĐ-BXD", "label": "Điều 56 Khoản 3"}], "at_date": "2026-12-26"}
+{"question": "Thấy cầu có dấu hiệu nguy hiểm thì báo cho cơ quan nào?", "expected": [{"doc_number": "207/2026/NĐ-CP", "label": "Điều 42 Khoản 6"}], "at_date": "2026-12-26"}
+{"question": "Hội đồng kiểm tra nhà nước kiểm tra nghiệm thu theo trình tự nào?", "expected": [{"doc_number": "207/2026/NĐ-CP", "label": "Điều 25 Khoản 3"}], "at_date": "2026-12-26"}
+{"question": "Quản lý thi công xây dựng nghĩa là gì?", "expected": [{"doc_number": "207/2026/NĐ-CP", "label": "Điều 2 Khoản 2"}], "at_date": "2026-12-26"}
+{"question": "Dự án làm nhiều giai đoạn thì cấp công trình tính theo giai đoạn nào?", "expected": [{"doc_number": "34/2026/TT-BXD", "label": "Điều 2 Khoản 6"}], "at_date": "2026-12-26"}
+{"question": "Thông tư về cấp công trình áp dụng từ ngày nào?", "expected": [{"doc_number": "34/2026/TT-BXD", "label": "Điều 4 Khoản 1"}], "at_date": "2026-12-26"}
+{"question": "Cấp công trình được xác định dựa vào những tiêu chí nào?", "expected": [{"doc_number": "34/2026/TT-BXD", "label": "Điều 2 Khoản 1"}], "at_date": "2026-12-26"}
+{"question": "Chỉ sửa chữa, thay thiết bị mà không đụng tới kết cấu chịu lực thì có cần xét cấp công trình không?", "expected": [{"doc_number": "34/2026/TT-BXD", "label": "Điều 3 Khoản 5"}], "at_date": "2026-12-26"}
+{"question": "Mặt cắt ngang hầm đường bộ trong đô thị phải theo kích thước tối thiểu nào?", "expected": [{"doc_number": "QCVN 07-4:2023/BXD", "label": "Mục 2.10.3.3"}], "at_date": "2026-12-26"}
+{"question": "Tầm nhìn khi xe đi vào ngã tư phải bảo đảm thế nào?", "expected": [{"doc_number": "QCVN 07-4:2023/BXD", "label": "Mục 2.3.2.2"}], "at_date": "2026-12-26"}
+{"question": "Cao độ mặt đường trong thành phố phải chọn theo những gì?", "expected": [{"doc_number": "QCVN 07-4:2023/BXD", "label": "Mục 2.2.2.2"}], "at_date": "2026-12-26"}
+{"question": "Mặt cầu phải dốc ngang bao nhiêu phần trăm để thoát nước?", "expected": [{"doc_number": "QCVN 07-4:2023/BXD", "label": "Mục 2.9.11.1"}], "at_date": "2026-12-26"}
+{"question": "Cống thoát nước phải có độ dốc nhỏ nhất là bao nhiêu?", "expected": [{"doc_number": "QCVN 07-2:2023/BXD", "label": "Mục 2.2.4.1"}], "at_date": "2026-12-26"}
+{"question": "Làm sao để nước thải trong ngăn thu không ngấm vào đất?", "expected": [{"doc_number": "QCVN 07-2:2023/BXD", "label": "Mục 2.2.14.7"}], "at_date": "2026-12-26"}
+{"question": "Trạm bơm nước thải có bắt buộc lắp song chắn rác không?", "expected": [{"doc_number": "QCVN 07-2:2023/BXD", "label": "Mục 2.2.14.6"}], "at_date": "2026-12-26"}
+{"question": "Đèn đường phải bố trí sao cho tài xế nhận ra hướng đi thế nào?", "expected": [{"doc_number": "QCVN 07-7:2023/BXD", "label": "Mục 2.2.1.2"}], "at_date": "2026-12-26"}
+{"question": "Đoạn đường ngay trước cửa hầm cần chiếu sáng dài bao nhiêu?", "expected": [{"doc_number": "QCVN 07-7:2023/BXD", "label": "Mục 2.3.3.2"}], "at_date": "2026-12-26"}
+{"question": "Đường ướt bị lóa đèn thì phải chọn loại đèn nào?", "expected": [{"doc_number": "QCVN 07-7:2023/BXD", "label": "Mục 2.2.2.2"}], "at_date": "2026-12-26"}
+{"question": "Thời gian thực hiện gói thầu tính từ lúc nào đến lúc nào?", "expected": [{"doc_number": "74/VBHN-VPQH", "label": "Điều 39 Khoản 7"}], "at_date": "2026-12-26"}
+{"question": "Vốn đầu tư công góp vào dự án PPP được lập kế hoạch ra sao?", "expected": [{"doc_number": "193/2026/VBHN-LQ-VPQH", "label": "Điều 74"}], "at_date": "2026-12-26"}
+{"question": "Trạm BOT ký hợp đồng trước năm 2021 mà hụt thu thì Nhà nước hỗ trợ thế nào?", "expected": [{"doc_number": "193/2026/VBHN-LQ-VPQH", "label": "Điều 99a Khoản 1"}], "at_date": "2026-12-26"}
+{"question": "Nhà đầu tư PPP kiện ra trọng tài nước ngoài thì phán quyết có được công nhận ở Việt Nam không?", "expected": [{"doc_number": "193/2026/VBHN-LQ-VPQH", "label": "Điều 97 Khoản 5"}], "at_date": "2026-12-26"}
+{"question": "Dự án PPP ở khu vực hạn chế người nước ngoài tiếp cận đất thì chọn nhà đầu tư thế nào?", "expected": [{"doc_number": "193/2026/VBHN-LQ-VPQH", "label": "Điều 31 Khoản 4"}], "at_date": "2026-12-26"}
+{"question": "Người dân tự nguyện trả lại đất thì Nhà nước có thu hồi không?", "expected": [{"doc_number": "133/VBHN-VPQH", "label": "Điều 82 Khoản 2"}], "at_date": "2026-12-26"}
+{"question": "Có được thu hồi đất để xây trụ sở cơ quan nhà nước không?", "expected": [{"doc_number": "133/VBHN-VPQH", "label": "Điều 79 Khoản 12"}], "at_date": "2026-12-26"}
+{"question": "Thủ tục hành chính về đất đai phải bảo đảm đơn giản thế nào?", "expected": [{"doc_number": "133/VBHN-VPQH", "label": "Điều 224 Khoản 2"}], "at_date": "2026-12-26"}
+{"question": "Dự án đầu tư công có phần xây dựng khác dự án không có phần xây dựng ở chỗ nào?", "expected": [{"doc_number": "03/VBHN-VPQH", "label": "Điều 6 Khoản 1"}], "at_date": "2026-12-26"}
+{"question": "Ai phân bổ phần vốn đầu tư công trung ương còn lại chưa phân bổ?", "expected": [{"doc_number": "03/VBHN-VPQH", "label": "Điều 83 Khoản 9"}], "at_date": "2026-12-26"}
+{"question": "Báo cáo kế hoạch đầu tư công trung hạn phải nêu gì về khả năng huy động vốn?", "expected": [{"doc_number": "03/VBHN-VPQH", "label": "Điều 52 Khoản 3"}], "at_date": "2026-12-26"}

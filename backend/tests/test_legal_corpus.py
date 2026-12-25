@@ -159,7 +159,7 @@ def test_shipped_files_agree(db: Session) -> None:
             assert load(db, stream).errors == []
     sources = json.loads((official.DATA / "nguon.json").read_text(encoding="utf-8"))
     cases = load_golden((official.DATA / "cau-hoi.jsonl").read_text(encoding="utf-8"))
-    assert len(cases) == 124 and {d for c in cases for d, _ in c.expected} == {s["doc_number"] for s in sources}
+    assert len(cases) == 164 and {d for c in cases for d, _ in c.expected} == {s["doc_number"] for s in sources}
     assert all(resolve(db, s["doc_number"], date(2026, 12, 22)).found for s in sources)
 
     def status(ref: str, at: date) -> str:
