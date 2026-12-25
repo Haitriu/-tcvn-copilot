@@ -102,6 +102,9 @@ const metres = (a, b) => Math.hypot((a[0] - b[0]) * M_LON, (a[1] - b[1]) * M_LAT
     await radius.fill('600');
     await page.getByLabel('Chiều dài chuyển tiếp tại đỉnh 1', { exact: true }).fill('20');
     assert.equal(await page.getByText('đường cong cần', { exact: false }).count(), 0);
+    // Có chuyển tiếp thì đoạn nối siêu cao đi theo chuyển tiếp, không hỏi chiều dài riêng.
+    await page.getByLabel('Siêu cao tại đỉnh 1', { exact: true }).fill('4');
+    assert.equal(await page.getByLabel('Đoạn nối siêu cao tại đỉnh 1', { exact: true }).count(), 0);
 
     // Trắc dọc: bằng, lên dốc, qua nút, xuống dốc. Đỉnh sai thứ tự phải bị chặn ngay trên biểu mẫu.
     await page.getByLabel('Cao độ đầu (m)').fill('6.5');
@@ -128,7 +131,7 @@ const metres = (a, b) => Math.hypot((a[0] - b[0]) * M_LON, (a[1] - b[1]) * M_LAT
     ]);
     const sketch = sent.postDataJSON();
     assert.ok(metres(sketch.points[1], junction) < 60, 'Đỉnh giữa nằm tại nút Ngã Tư Sở');
-    assert.deepEqual(sketch.curves, [{ point: 1, radius: 600, spiral: 20 }]);
+    assert.deepEqual(sketch.curves, [{ point: 1, radius: 600, spiral: 20, superelevation: 4 }]);
     assert.deepEqual(sketch.profile[1], { sta: top, elev: 14, curve_length: 110 });
     await page.getByTestId('drawing-viewer').waitFor({ timeout: 30000 });
 

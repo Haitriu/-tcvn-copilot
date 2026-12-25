@@ -66,6 +66,15 @@ export function gridPoint(lines: Line[], sta: number) {
   return { x, y, b };
 }
 
+/** Độ nghiêng (%) mặt đường hai phía tại một lý trình, nội suy như máy chủ. Dương là mép ngoài cao hơn tim. */
+export function tiltAt(drawing: Drawing, sta: number) {
+  const rows = drawing.model.alignment.superelevation;
+  if (!rows.length) return;
+  const k = rows.findIndex(r => r.sta >= sta), a = rows[k < 0 ? rows.length-1 : Math.max(0,k-1)], b = rows[k < 0 ? rows.length-1 : k];
+  const t = b.sta > a.sta ? Math.min(1, Math.max(0, (sta-a.sta)/(b.sta-a.sta))) : 0;
+  return { left: a.left_pct+(b.left_pct-a.left_pct)*t, right: a.right_pct+(b.right_pct-a.right_pct)*t };
+}
+
 export function widthsAt(drawing: Drawing, sta: number) {
   const list = drawing.model.typical_sections as Section[];
   const sec = list.find(s => s.sta_from <= sta && sta <= s.sta_to);
@@ -99,6 +108,9 @@ export function CadSheet({ id, drawing, bridge, station, cuts, violations, selec
   const span = spans.find(s=>s.from<=station && s.to>=station);
   const width = widthsAt(drawing,station);
   const ground = bridge?.ground;
+  const tilt = tiltAt(drawing,station);
+  const signed = (v: number) => (v>0?"+":v<0?"−":"")+metres(Math.abs(v),2)+" %";
+  const tiltText = tilt && <text x="845" y="446" textAnchor="end" data-testid="tilt">Siêu cao tại {stationLabel(station)} · Trái {signed(tilt.left)} · Phải {signed(tilt.right)}</text>;
   const showBridge = spans.length>0 && spans[0].from>=start && spans[spans.length-1].to<=end;
   const hasZ = vertical.length>1;
   const z = (s: number) => profileAt(vertical,s).elev;
@@ -189,6 +201,7 @@ export function CadSheet({ id, drawing, bridge, station, cuts, violations, selec
       <text x="65" y="354">{stationLabel(start)}</text><text x="835" y="354" textAnchor="end">{stationLabel(end)}</text>
       <text x="55" y="402">Dài theo tim · {stationLabel(end-start)}</text>
       {showBridge && <text x="55" y="432">{bridge?.id} · {spans.length} nhịp · {stationLabel(spans[spans.length-1].to-spans[0].from)} · Chọn nhịp để xem mặt cắt</text>}
+      {tiltText}
     </>;
   }
   function profile() {
@@ -240,6 +253,7 @@ export function CadSheet({ id, drawing, bridge, station, cuts, violations, selec
       <path className="axis" d={`M${x(station)} 146V365`}/>
       {station>=a && station<=b && <circle className="cursor" cx={x(station)} cy={y(z(station))} r="6"/>}
       <text x="55" y="426">Trắc dọc thiết kế · Kết cấu sơ bộ theo khai báo{bridge?.ground!==undefined?" · Nền giả định "+stationLabel(bridge.ground):""}</text>
+      {tiltText}
     </>;
   }
 

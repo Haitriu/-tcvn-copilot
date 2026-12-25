@@ -23,10 +23,12 @@ from app.drawing.geometry.tangents import (
 )
 from app.drawing.models import (
     Alignment,
+    Arc,
     Project,
     RoadModel,
     SectionElement,
     Source,
+    Superelevation,
     TypicalSection,
     VerticalPoint,
     Violation,
@@ -42,11 +44,17 @@ class ProfilePoint(BaseModel):
 
 
 class SketchCurve(BaseModel):
-    """Đường cong nằm tại đỉnh `points[point]`, chuyển tiếp hai đầu dài bằng nhau (0 là không có)."""
+    """Đường cong nằm tại đỉnh `points[point]`, chuyển tiếp hai đầu dài bằng nhau (0 là không có).
+
+    `superelevation` là độ nghiêng (%) của cả mặt đường trong đường tròn, mép phía bụng thấp hơn. Đoạn nối từ mặt
+    đường phẳng trùng với chuyển tiếp; không có chuyển tiếp thì `runoff` là chiều dài đoạn nối.
+    """
 
     point: int = Field(ge=1)
     radius: FiniteFloat = Field(gt=0, le=100_000)
     spiral: FiniteFloat = Field(default=0, ge=0, le=5000)
+    superelevation: FiniteFloat | None = Field(default=None, gt=0, le=15)
+    runoff: FiniteFloat | None = Field(default=None, gt=0, le=1000)
 
 
 class Sketch(BaseModel):
@@ -140,6 +148,47 @@ def _plan(sketch: Sketch, xy: list[tuple[float, float]], template: RoadModel) ->
         update={"horizontal": rebuild(template, frame, frame.curves)})}), kinks
 
 
+def _superelevation(sketch: Sketch, model: RoadModel) -> list[Superelevation]:
+    """Bảng siêu cao từ các đường cong có khai. Đoạn nối nằm một nửa trên đường thẳng nếu không có chuyển tiếp."""
+    elements = model.alignment.horizontal
+    arcs = [i for i, e in enumerate(elements) if isinstance(e, Arc)]
+    rows: list[Superelevation] = []
+    straight_from = used = 0.0  # điểm hết đường cong phía trước và phần đoạn nối của nó trên đường thẳng
+    for c, i in zip(sorted(sketch.curves, key=lambda c: c.point), arcs, strict=True):
+        arc, name = elements[i], f"Đỉnh {c.point}"
+        end = arc.sta_start + arc.length
+        curve_from, curve_to = arc.sta_start - c.spiral, end + c.spiral
+        half = 0.0
+        if c.superelevation is None:
+            if c.runoff is not None:
+                raise ValueError(f"{name}: có chiều dài đoạn nối nhưng chưa có siêu cao.")
+        elif c.spiral:
+            if c.runoff is not None:
+                raise ValueError(f"{name}: đoạn nối siêu cao trùng với chuyển tiếp nên không nhập chiều dài riêng.")
+        elif c.runoff is None:
+            raise ValueError(f"{name}: đường cong không có chuyển tiếp, hãy nhập chiều dài đoạn nối siêu cao.")
+        else:
+            half = c.runoff / 2
+            if c.runoff > arc.length:
+                raise ValueError(f"{name}: đoạn nối siêu cao {c.runoff:g} m dài hơn đường cong {arc.length:.1f} m.")
+        if used + half > curve_from - straight_from + 1e-6:
+            raise ValueError(
+                f"Đường thẳng trước đỉnh {c.point} dài {curve_from - straight_from:.1f} m "
+                f"nhưng các đoạn nối siêu cao cần {used + half:g} m."
+            )
+        straight_from, used = curve_to, half
+        if c.superelevation is not None:
+            e = c.superelevation if arc.dir == "left" else -c.superelevation
+            for sta, value in ((curve_from - half, 0), (arc.sta_start + half, e), (end - half, e), (curve_to + half, 0)):
+                # Hai đường cong nối liền nhau dùng chung một điểm mặt đường phẳng.
+                if not rows or sta > rows[-1].sta + 1e-6:
+                    rows.append(Superelevation(sta=sta, left_pct=-value, right_pct=value))
+    length = elements[-1].sta_start + elements[-1].length
+    if used > length - straight_from + 1e-6:
+        raise ValueError(f"Đường thẳng cuối tuyến dài {length - straight_from:.1f} m nhưng đoạn nối siêu cao cần {used:g} m.")
+    return rows
+
+
 def require_metric_crs(project: Project) -> None:
     if not project.crs.startswith("EPSG:") or not project.crs[5:].isdigit():
         raise ValueError("Cần mã EPSG hợp lệ.")
@@ -177,7 +226,9 @@ def build_sketch(sketch: Sketch, project: Project) -> RoadModel:
     model, kinks = _plan(sketch, xy, RoadModel(project=project, alignment=empty, typical_sections=[], source=source))
     last = model.alignment.horizontal[-1]
     length = last.sta_start + last.length
-    missing = "siêu cao, lề, dải phân cách hoặc kết cấu cầu"
+    superelevation = _superelevation(sketch, model)
+    flat = [str(c.point) for c in sorted(sketch.curves, key=lambda c: c.point) if c.superelevation is None]
+    missing = ("" if superelevation else "siêu cao, ") + "lề, dải phân cách hoặc kết cấu cầu"
     source.warnings = [
         "Phác thảo từ "
         + ("ảnh" if sketch.source == "image" else "bản đồ")
@@ -186,12 +237,20 @@ def build_sketch(sketch: Sketch, project: Project) -> RoadModel:
             if sketch.profile
             else ". Cao độ nội suy thẳng"
         )
-        + ", mặt đường phẳng, mái đào 1:1 và đắp 1:1,5 giả định. Chỉ dùng minh họa.",
+        + (", mặt đường phẳng trừ đoạn có siêu cao" if superelevation else ", mặt đường phẳng")
+        + ", mái đào 1:1 và đắp 1:1,5 giả định. Chỉ dùng minh họa.",
         (f"Tuyến còn gãy góc ở {kinks} đỉnh vì chưa có bán kính. Chưa xác định {missing}. " if kinks
          else f"Chưa xác định {missing}. ") + "Không dùng để thi công.",
     ]
+    if superelevation:
+        source.warnings.append(
+            "Siêu cao do người dùng nhập, quay quanh tim đường. Đoạn nối trùng với chuyển tiếp; không có chuyển tiếp thì "
+            "một nửa nằm trên đường thẳng, một nửa trong đường cong."
+            + (f" Chưa khai siêu cao ở đỉnh {', '.join(flat)}." if flat else "")
+        )
     return model.model_copy(update={
-        "alignment": model.alignment.model_copy(update={"vertical": _vertical(sketch, length)}),
+        "alignment": model.alignment.model_copy(
+            update={"vertical": _vertical(sketch, length), "superelevation": superelevation}),
         "typical_sections": [flat_section(length, sketch.lanes, sketch.lane_width)],
         "source": source,
     })

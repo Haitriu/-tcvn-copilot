@@ -44,11 +44,14 @@ from app.drawing.geometry.tangents import (
     with_horizontal,
 )
 from app.drawing.models import (
+    Arc,
     Measurement,
     Requirement,
     RoadModel,
     RuleMode,
     Severity,
+    Spiral,
+    Superelevation,
     VerticalPoint,
     Violation,
 )
@@ -338,6 +341,42 @@ def _vertical_fits(points: list[VerticalPoint]) -> bool:
     return not (points and (points[0].curve_length or points[-1].curve_length))
 
 
+def _curve_edges(model: RoadModel) -> list[tuple[float, float, float, float]]:
+    """Mỗi đường cong: đầu chuyển tiếp vào, đầu cung, cuối cung, cuối chuyển tiếp ra."""
+    elements = model.alignment.horizontal
+    edges = []
+    for i, arc in enumerate(elements):
+        if isinstance(arc, Arc):
+            before = elements[i - 1].length if i and isinstance(elements[i - 1], Spiral) else 0
+            after = elements[i + 1].length if i + 1 < len(elements) and isinstance(elements[i + 1], Spiral) else 0
+            end = arc.sta_start + arc.length
+            edges.append((arc.sta_start - before, arc.sta_start, end, end + after))
+    return edges
+
+
+def _move_superelevation(old: RoadModel, new: RoadModel, mapping: Callable[[float], float]) -> list[Superelevation]:
+    """Dời bảng siêu cao theo đường cong mới: giữ khoảng cách tới đầu và cuối cung, không giãn theo tuyến."""
+    rows = old.alignment.superelevation
+    pairs = list(zip(_curve_edges(old), _curve_edges(new), strict=True))
+
+    def moved(i: int) -> float:
+        sta = rows[i].sta
+        for was, now in pairs:
+            for a, b in zip(was, now, strict=True):
+                if abs(sta - a) < 1e-6:
+                    return b
+            if was[1] < sta < was[2]:
+                return sta + (now[1] - was[1] if sta - was[1] < was[2] - sta else now[2] - was[2])
+            # Điểm ngoài đường cong chỉ đi theo cung khi điểm kế bên đã nằm trong cung (đoạn nối vắt qua đầu cung).
+            if sta < was[0] and i + 1 < len(rows) and was[0] <= rows[i + 1].sta <= was[3]:
+                return sta + now[0] - was[0]
+            if sta > was[3] and i and was[0] <= rows[i - 1].sta <= was[3]:
+                return sta + now[3] - was[3]
+        return mapping(sta)
+
+    return [r.model_copy(update={"sta": moved(i)}) for i, r in enumerate(rows)]
+
+
 def _build(search: _Search, state: dict[str, float]) -> tuple[RoadModel, Callable[[float], float]] | None:
     """Dựng mô hình biến thể; trả None nếu không khả thi hình học hoặc vi phạm giới hạn cố định."""
     model = search.model
@@ -370,7 +409,11 @@ def _build(search: _Search, state: dict[str, float]) -> tuple[RoadModel, Callabl
         )
     if not _vertical_fits(vertical):
         return None
-    superelevation = [r.model_copy(update={"sta": mapping(r.sta)}) for r in alignment.superelevation]
+    superelevation = _move_superelevation(search.model, model, mapping)
+    last = model.alignment.horizontal[-1]
+    ends = [alignment.start_station - 1e-6, *(r.sta for r in superelevation), last.sta_start + last.length + 1e-6]
+    if superelevation and any(b <= a for a, b in pairwise(ends)):
+        return None  # đường cong mới không còn đủ chỗ cho đoạn nối siêu cao
     sections = [
         s.model_copy(update={"sta_from": mapping(s.sta_from), "sta_to": mapping(s.sta_to)})
         for s in model.typical_sections
@@ -616,7 +659,7 @@ def _variant(search: _Search, rank: int, base: _Scored, best: _Scored) -> Varian
     if any(c.parameter in ("radius", "spiral", "spiral_in", "spiral_out") for c in changes) and (
         search.model.alignment.superelevation
     ):
-        parts.append("Bảng siêu cao chỉ được dời lý trình, chưa thiết kế lại theo bán kính mới.")
+        parts.append("Siêu cao giữ nguyên trị số và dời theo đường cong mới, chưa thiết kế lại theo bán kính mới.")
     parts.append(LABEL)
     return Variant(
         rank=rank,
