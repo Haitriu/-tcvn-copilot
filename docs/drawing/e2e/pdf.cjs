@@ -83,6 +83,8 @@ trailer<</Root 1 0 R>>
     const pick = async (label, value) => { await page.getByLabel(label).fill(value); await page.getByLabel(label).press('Enter'); };
     await pick('1. Điểm đầu tuyến', '105.9, 20.6');
     await pick('2. Hướng về cuối tuyến', '105.9071, 20.6024');
+    // Chờ tới khi điểm thứ hai được áp dụng; bị mất thì hết giờ và báo lỗi.
+    await page.getByTestId('pdf-distance').locator('strong:first-of-type').filter({ hasText: /^78\d,\d m$/ }).first().waitFor();
     const distance = await page.getByTestId('pdf-distance').innerText();
     const [picked, drawn] = [...distance.matchAll(/([\d.]+,\d) m/g)].map(m => Number(m[1].replace('.', '').replace(',', '.')));
     assert.ok(Math.abs(drawn - 781) < 2, 'Khoảng cách theo bản vẽ không đổi theo điểm bấm: ' + distance);

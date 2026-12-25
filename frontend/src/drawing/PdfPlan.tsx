@@ -78,7 +78,8 @@ function PointInput({ label, value, onPoint }: { label: string; value?: XY; onPo
   const [text, setText] = useState("");
   const [bad, setBad] = useState(false);
   useEffect(() => { setText(value ? value.map(v => v.toFixed(7)).join(", ") : ""); setBad(false); }, [value]);
-  function commit() {
+  /** Lấy chữ đang nằm trong ô, không lấy từ lần vẽ trước: máy chậm thì lần vẽ đó có thể còn giữ chữ cũ. */
+  function commit(text: string) {
     if (!text.trim() || text === value?.map(v => v.toFixed(7)).join(", ")) return;
     const p = text.split(/[,;\s]+/).filter(Boolean).map(Number);
     const ok = p.length === 2 && p.every(Number.isFinite) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90;
@@ -86,8 +87,8 @@ function PointInput({ label, value, onPoint }: { label: string; value?: XY; onPo
     if (ok) onPoint([p[0], p[1]]);
   }
   return <label>{label}
-    <input value={text} placeholder="Bấm bản đồ hoặc nhập kinh độ, vĩ độ" onChange={e => setText(e.target.value)} onBlur={commit}
-      onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); commit(); } }}/>
+    <input value={text} placeholder="Bấm bản đồ hoặc nhập kinh độ, vĩ độ" onChange={e => setText(e.target.value)} onBlur={e => commit(e.currentTarget.value)}
+      onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); commit(e.currentTarget.value); } }}/>
     {bad && <small className="pdf-bad">Nhập dạng 105.9051234, 20.6001234.</small>}
   </label>;
 }
