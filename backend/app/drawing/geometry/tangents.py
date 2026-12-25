@@ -10,6 +10,7 @@ dịch theo chiều dài mới. Tọa độ Đông + i Bắc như `app.drawing.g
 from cmath import exp, phase
 from collections.abc import Callable
 from dataclasses import dataclass
+from itertools import pairwise
 from math import isclose, pi, radians, sqrt
 from typing import Literal
 
@@ -186,6 +187,30 @@ def decompose(model: RoadModel) -> TangentFrame:
     return frame
 
 
+def move_points(frame: TangentFrame, shifts: dict[int, complex]) -> TangentFrame:
+    """Dời IP có đường cong (khóa là thứ tự nhóm cong), tính lại hướng và góc. Hai đầu tuyến giữ nguyên.
+
+    Điểm nối hai đoạn thẳng liền nhau giữ tỉ lệ khoảng cách giữa hai IP kề, nên vẫn nằm trên tiếp tuyến mới.
+    """
+    old = [frame.start, *(j.ip for j in frame.joints), frame.end]
+    bends = [0, *(i for i, j in enumerate(frame.joints, 1) if j.curve is not None), len(old) - 1]
+    new = list(old)
+    for order, i in enumerate(bends[1:-1]):
+        new[i] = old[i] + shifts.get(order, 0)
+    for a, b in pairwise(bends):
+        for i in range(a + 1, b):
+            new[i] = new[a] + (new[b] - new[a]) * abs(old[i] - old[a]) / abs(old[b] - old[a])
+    steps = [b - a for a, b in pairwise(new)]
+    if any(abs(s) < POSITION_TOLERANCE_M for s in steps):
+        raise TangentError("Hai điểm chuyển hướng trùng nhau")
+    directions = tuple(s / abs(s) for s in steps)
+    joints = tuple(
+        Joint(ip=new[i], deflection=phase(directions[i] / directions[i - 1]), curve=j.curve)
+        for i, j in enumerate(frame.joints, 1)
+    )
+    return TangentFrame(start=frame.start, end=frame.end, directions=directions, joints=joints)
+
+
 def _layout(model: RoadModel, frame: TangentFrame, curves: list[CurveSpec | None]) -> list[tuple[float, float, float]]:
     """Mỗi tiếp tuyến: (khoảng cách từ điểm chuyển hướng trước tới đầu đoạn thẳng, chiều dài, T1 kế tiếp)."""
     if len(curves) != len(frame.joints):
@@ -239,27 +264,36 @@ def with_horizontal(model: RoadModel, horizontal: list[Horizontal]) -> RoadModel
 
 
 def station_map(
-    model: RoadModel, frame: TangentFrame, old: list[CurveSpec | None], new: list[CurveSpec | None]
+    model: RoadModel,
+    frame: TangentFrame,
+    old: list[CurveSpec | None],
+    new: list[CurveSpec | None],
+    moved: TangentFrame | None = None,
 ) -> Callable[[float], float]:
     """Ánh xạ lý trình gốc sang lý trình mới.
 
     Điểm nằm trên phần tiếp tuyến chung của hai phương án giữ nguyên vị trí mặt bằng; phần còn lại
-    (trong đường cong) nội suy tuyến tính giữa các mốc đó.
+    (trong đường cong) nội suy tuyến tính giữa các mốc đó. `moved` là khung sau khi dời IP: điểm trên đoạn
+    thẳng giữ khoảng cách tới IP không dời của đoạn đó (tới IP phía trước nếu cả hai cùng dời).
     """
-    before, after = _layout(model, frame, old), _layout(model, frame, new)
+    moved = moved or frame
+    before, after = _layout(model, frame, old), _layout(model, moved, new)
+    was, now = ([f.start, *(j.ip for j in f.joints), f.end] for f in (frame, moved))
     xs, ys = [], []
     old_sta = new_sta = model.alignment.start_station
     for k, ((b0, l0, _), (b1, l1, _)) in enumerate(zip(before, after, strict=True)):
-        lo, hi = max(b0, b1), min(b0 + l0, b1 + l1)
+        from_end = was[k] != now[k] and was[k + 1] == now[k + 1]
+        slip = abs(now[k + 1] - now[k]) - abs(was[k + 1] - was[k]) if from_end else 0.0
+        lo, hi = max(b0, b1 - slip), min(b0 + l0, b1 + l1 - slip)
         if lo <= hi:
             for d in (lo, hi):
                 xs.append(old_sta + d - b0)
-                ys.append(new_sta + d - b1)
+                ys.append(new_sta + d + slip - b1)
         old_sta += l0
         new_sta += l1
         if k < len(frame.joints) and old[k] is not None:
             old_sta += _curve_length(old[k], frame.joints[k].deflection)
-            new_sta += _curve_length(new[k], frame.joints[k].deflection)
+            new_sta += _curve_length(new[k], moved.joints[k].deflection)
     xs.append(old_sta)
     ys.append(new_sta)
     xp, fp = [], []

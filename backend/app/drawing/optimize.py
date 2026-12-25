@@ -1,7 +1,8 @@
 """Đề xuất biến thể tuyến làm giảm vi phạm của bộ luật hiện có. Không tự quyết, không ghi đè thiết kế gốc.
 
 Biến thiết kế: bán kính cung tròn, chiều dài clothoid (giữ IP và góc chuyển hướng, giải lại tiếp đầu/tiếp
-cuối), cao độ PVI và chiều dài đường cong đứng. Cấp đường, tốc độ thiết kế, mặt cắt ngang, điểm đầu và điểm
+cuối), cao độ PVI và chiều dài đường cong đứng. Khi người dùng cho phép (`ip_shift_max_m`), IP cũng được dời, nhưng
+chỉ sau khi các biến kia không giảm thêm được vi phạm. Cấp đường, tốc độ thiết kế, mặt cắt ngang, điểm đầu và điểm
 cuối tuyến không đổi.
 
 Mục tiêu so sánh theo thứ tự: (1) tổng trọng số vi phạm `fail` theo mức độ, (2) độ lệch chuẩn hóa so với
@@ -12,10 +13,11 @@ Tìm kiếm: coordinate descent tất định trên lưới ứng viên, mỗi l
 ngưỡng mới). Các trọng số và thang chuẩn hóa độ lệch là giả định minh họa, chưa duyệt.
 """
 
+from cmath import exp, phase
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
-from math import ceil, floor, isfinite, log
+from math import ceil, floor, isfinite, log, pi
 from typing import Literal
 
 from pydantic import (
@@ -39,6 +41,7 @@ from app.drawing.geometry.tangents import (
     decompose,
     end_point,
     junction_errors,
+    move_points,
     rebuild,
     station_map,
     with_horizontal,
@@ -71,7 +74,17 @@ _RADIUS_FACTORS = (0.5, 0.75, 0.9, 1.1, 1.25, 1.5, 2.0, 3.0)
 _LENGTH_FACTORS = (0.5, 1.5, 2.0, 3.0)
 _ELEV_STEPS = (0.25, 0.5, 1.0, 2.0, 5.0)
 
-type Parameter = Literal["radius", "spiral", "spiral_in", "spiral_out", "pvi_elev", "vertical_curve"]
+# Dời IP: thử theo tỉ lệ của khoảng cho phép, tám hướng quanh phân giác; 50 m tính là một đơn vị độ lệch.
+_SHIFT_STEPS = (0.1, 0.25, 0.5, 1.0)
+_SHIFT_SHRINK = (0.5, 0.75, 0.9)
+_SHIFT_SCALE_M = 50.0
+SHIFT_NOTE = (
+    "Phương án dời đỉnh tuyến làm đổi vị trí đường. Chưa xét nhà cửa, đất đai, công trình ngầm và chi phí giải phóng "
+    "mặt bằng dọc vị trí mới."
+)
+_COMPASS = ("Đông", "Đông Bắc", "Bắc", "Tây Bắc", "Tây", "Tây Nam", "Nam", "Đông Nam")
+
+type Parameter = Literal["radius", "spiral", "spiral_in", "spiral_out", "pvi_elev", "vertical_curve", "ip_shift"]
 
 
 class Bounds(BaseModel):
@@ -89,6 +102,9 @@ class Bounds(BaseModel):
     spiral_max_m: NonNegativeFloat | None = Field(None, description="Chiều dài clothoid tối đa (m).")
     allow_add_spiral: bool = Field(True, description="Cho phép thêm clothoid ở đầu cung chưa có.")
     allow_remove_spiral: bool = Field(False, description="Cho phép bỏ clothoid đang có.")
+    ip_shift_max_m: FiniteFloat = Field(
+        0, ge=0, le=500, description="Khoảng dời tối đa của mỗi đỉnh tuyến (m). 0 là giữ nguyên mọi đỉnh."
+    )
     pvi_elev_delta_max_m: NonNegativeFloat = Field(15.0, description="Độ thay đổi cao độ PVI tối đa (m).")
     curve_length_ratio: tuple[PositiveFloat, PositiveFloat] = Field(
         (0.5, 10.0), description="Chiều dài cong đứng mới / gốc phải nằm trong khoảng này."
@@ -292,8 +308,21 @@ def _allowed(var: _Var, value: float, bounds: Bounds) -> bool:
     )
 
 
+def _shifts(state: dict[str, float]) -> dict[int, complex]:
+    """Độ dời (Đông + i Bắc, mét) của từng IP đã dời, lưu trong trạng thái dưới khóa `ip<k>.e` và `ip<k>.n`."""
+    order = sorted(int(k[2:-2]) for k in state if k.startswith("ip") and k.endswith(".e"))
+    found = {i: complex(state[f"ip{i}.e"], state[f"ip{i}.n"]) for i in order}
+    return {i: d for i, d in found.items() if d}
+
+
+def _frame(search: _Search, state: dict[str, float]) -> TangentFrame:
+    assert search.frame is not None
+    shifts = _shifts(state)
+    return move_points(search.frame, shifts) if shifts else search.frame
+
+
 def _deviation(variables: list[_Var], state: dict[str, float]) -> float:
-    total = 0.0
+    total = sum(abs(d) for d in _shifts(state).values()) / _SHIFT_SCALE_M
     for var in variables:
         value = state[var.id]
         if value == var.original:
@@ -393,12 +422,13 @@ def _build(search: _Search, state: dict[str, float]) -> tuple[RoadModel, Callabl
     def mapping(sta: float) -> float:
         return sta
 
-    horizontal_changed = any(state[v.id] != v.original for v in search.variables if v.id.startswith("h"))
+    horizontal_changed = _shifts(state) or any(state[v.id] != v.original for v in search.variables if v.id.startswith("h"))
     if horizontal_changed and search.frame is not None:
         try:
             curves = _curves(search, state)
-            elements = rebuild(model, search.frame, curves)
-            mapping = station_map(model, search.frame, search.frame.curves, curves)
+            frame = _frame(search, state)
+            elements = rebuild(model, frame, curves)
+            mapping = station_map(model, search.frame, search.frame.curves, curves, frame)
         except TangentError:
             return None
         model = with_horizontal(model, elements)
@@ -511,8 +541,7 @@ def _candidates(search: _Search, var: _Var, state: dict[str, float], current: _S
         base = var.original or value
         raw.extend(round(base * f) for f in _LENGTH_FACTORS if base)
         curve = [c for c in _curves(search, state) if c is not None][var.index]
-        assert search.frame is not None
-        joint = [j for j in search.frame.joints if j.curve is not None][var.index]
+        joint = [j for j in _frame(search, state).joints if j.curve is not None][var.index]
         # Cung tròn phải còn chiều dài dương: tổng góc hai clothoid nhỏ hơn góc chuyển hướng.
         total = 2 * curve.radius * abs(joint.deflection)
         other = curve.spiral_out if var.parameter == "spiral_in" else curve.spiral_in
@@ -564,6 +593,11 @@ def _states(search: _Search, move: tuple[_Var, _Var | None], current: _Scored) -
     state = current.state
     if spiral is None:
         return [{**state, var.id: c} for c in _candidates(search, var, state, current)]
+    return _curve_pairs(search, var, spiral, state)
+
+
+def _curve_pairs(search: _Search, var: _Var, spiral: _Var, state: dict[str, float]) -> list[dict[str, float]]:
+    """Bán kính và clothoid cùng lấy ngay ngưỡng của bộ luật."""
     limits = _limits(search.model, search.rules, search.mode)
     pairs = []
     for spec in limits.get("spiral_requirement", []):
@@ -577,6 +611,36 @@ def _states(search: _Search, move: tuple[_Var, _Var | None], current: _Scored) -
             ):
                 pairs.append({**state, var.id: radius, spiral.id: length})
     return pairs
+
+
+def _shift_states(search: _Search, index: int, current: _Scored) -> list[dict[str, float]]:
+    """Dời một IP, giữ đường cong hoặc đổi cùng lúc bán kính và clothoid tới ngưỡng của bộ luật."""
+    assert search.frame is not None
+    state, limit = current.state, search.bounds.ip_shift_max_m
+    joints = search.frame.joints
+    k = [i for i, j in enumerate(joints) if j.curve is not None][index]
+    inward = search.frame.directions[k + 1] - search.frame.directions[k]
+    inward /= abs(inward)
+    here = _shifts(state).get(index, 0j)
+    moves = [0j] if here else []
+    moves += [here * f for f in _SHIFT_SHRINK if here]
+    moves += [limit * f * inward * exp(1j * pi / 4 * turn) for f in _SHIFT_STEPS for turn in range(8)]
+    by_id = {v.id: v for v in search.variables}
+    radius, spiral = by_id.get(f"h{index}.radius"), by_id.get(f"h{index}.spiral")
+    curves = [state]
+    if radius:
+        for value in _limits(search.model, search.rules, search.mode).get("horizontal_radius_min", []):
+            if _allowed(radius, _ceil(value, 1), search.bounds):
+                curves.append({**state, radius.id: _ceil(value, 1)})
+        if spiral:
+            curves += _curve_pairs(search, radius, spiral, state)
+    result = []
+    for move in sorted(moves, key=abs):
+        # Làm tròn về phía 0 tới 0,1 m để không vượt khoảng cho phép.
+        east, north = (int(round(v * 10, 6)) / 10 for v in (move.real, move.imag))
+        if complex(east, north) != here:
+            result += [{**c, f"ip{index}.e": east, f"ip{index}.n": north} for c in curves]
+    return result
 
 
 def _match(
@@ -605,6 +669,8 @@ def _length(model: RoadModel) -> float:
 
 
 def _change_text(change: Change) -> str:
+    if change.parameter == "ip_shift":
+        return f"Dời {change.target} {_fmt(change.after)} m"
     label = {
         "radius": "Bán kính {}",
         "spiral": "Chiều dài clothoid hai đầu {}",
@@ -646,6 +712,12 @@ def _variant(search: _Search, rank: int, base: _Scored, best: _Scored) -> Varian
         for v in search.variables
         if best.state[v.id] != v.original
     ]
+    arcs = [e for e in search.model.alignment.horizontal if isinstance(e, Arc)]
+    shifts = _shifts(best.state)
+    for i, d in shifts.items():
+        side = _COMPASS[round(phase(d) / (pi / 4)) % 8]
+        changes.append(Change(variable=f"ip{i}", parameter="ip_shift", target=f"đỉnh tuyến tại {_km(arcs[i].sta_start)} về phía {side}",
+                              sta=arcs[i].sta_start, before=0, after=round(abs(d), 2), unit="m"))
     resolved, remaining, new = _match(base.evaluation.violations, best.evaluation.violations, best.mapping)
     before_n, after_n = len(base.evaluation.violations), len(best.evaluation.violations)
     length0, length1 = _length(search.model), _length(best.model)
@@ -655,8 +727,9 @@ def _variant(search: _Search, rank: int, base: _Scored, best: _Scored) -> Varian
         texts = [_grade_text(search.model, best.model, int(v[1:].split(".")[0])) for v in pvis]
         parts.append("Thay đổi " + "; ".join(texts) + ".")
     if abs(length1 - length0) > 1e-3:
+        kept = "điểm đầu và điểm cuối" if shifts else "IP, góc chuyển hướng, điểm đầu và điểm cuối"
         parts.append(
-            f"Giữ nguyên IP, góc chuyển hướng, điểm đầu và điểm cuối; chiều dài tuyến {_fmt(length0)} m → "
+            f"Giữ nguyên {kept}; chiều dài tuyến {_fmt(length0)} m → "
             f"{_fmt(length1)} m, lý trình phía sau dịch theo."
         )
     parts.append(
@@ -665,7 +738,12 @@ def _variant(search: _Search, rank: int, base: _Scored, best: _Scored) -> Varian
     )
     parts.append(f"Hết vi phạm: {_rules_text(resolved)}. Còn lại: {_rules_text(remaining)}.")
     parts.append(f"Vi phạm mới phát sinh: {_rules_text(new)}.")
-    if any(c.parameter in ("radius", "spiral", "spiral_in", "spiral_out") for c in changes) and (
+    if shifts:
+        ends = [text for i, text in ((0, "đầu"), (len(arcs) - 1, "cuối")) if i in shifts]
+        if ends:
+            parts.append(f"Hướng tuyến tại điểm {' và điểm '.join(ends)} thay đổi, cần kiểm lại chỗ nối với đường hiện có.")
+        parts.append(SHIFT_NOTE)
+    if any(c.parameter in ("radius", "spiral", "spiral_in", "spiral_out", "ip_shift") for c in changes) and (
         search.model.alignment.superelevation
     ):
         parts.append("Siêu cao giữ nguyên trị số và dời theo đường cong mới, chưa thiết kế lại theo bán kính mới.")
@@ -718,23 +796,32 @@ def search(
     base = _Scored(state, model, base_eval, _score(base_eval), 0.0, lambda s: s)
     current = base
     accepted = [base]
-    improved = bool(run.variables) and base.score > 0
+    movable = range(sum(c is not None for c in frame.curves)) if frame and bounds.ip_shift_max_m else range(0)
+
+    improved = bool(run.variables or movable) and base.score > 0
+
+    def step(candidates: list[dict[str, float]]) -> bool:
+        """Nhận ứng viên tốt nhất nếu hơn phương án đang có."""
+        nonlocal current
+        best = None
+        for candidate in candidates:
+            if run.runs >= budget:
+                break
+            scored = _run(run, candidate)
+            if scored is not None and scored.key < (best or current).key:
+                best = scored
+        if best is not None:
+            current = best
+            accepted.append(best)
+        return best is not None
+
     while improved and run.runs < budget:
         improved = False
         for move in _moves(run):
-            best = None
-            for candidate in _states(run, move, current):
-                if run.runs >= budget:
-                    break
-                scored = _run(run, candidate)
-                if scored is not None and scored.key < (best or current).key:
-                    best = scored
-            if best is not None:
-                current = best
-                accepted.append(best)
-                improved = True
-            if run.runs >= budget:
-                break
+            improved |= step(_states(run, move, current))
+        if not improved and (current.score > 0 or _shifts(current.state)):
+            for index in movable:
+                improved |= step(_shift_states(run, index, current))
     # Giữ các phương án không bị trội theo (điểm vi phạm, độ lệch), tốt nhất trước.
     better = [s for s in accepted[1:] if s.score < base.score]
     frontier = []
@@ -746,7 +833,7 @@ def search(
         message = "Chưa kiểm được luật nào cho thiết kế này, nên không biết có vi phạm hay không và chưa có gì để tối ưu."
     elif base.score == 0:
         message = "Thiết kế gốc không có vi phạm theo bộ luật đang dùng; không đề xuất thay đổi."
-    elif not run.variables:
+    elif not run.variables and not movable:
         message = "Không có biến thiết kế nào được phép thay đổi trong giới hạn đã cho."
     elif not variants:
         message = "Không tìm được biến thể nào giảm vi phạm trong giới hạn và số lần chạy kiểm đã cho."
@@ -757,9 +844,13 @@ def search(
         h_after = sum(r.rule_id.startswith("H-") for r in variants[0].remaining + variants[0].new)
         if h_before and h_after >= h_before:
             notes.append(
+                "Chưa giảm được vi phạm bình đồ dù đã thử dời đỉnh tuyến trong khoảng cho phép; cần kỹ sư xem lại hướng tuyến."
+                if movable else
                 "Chưa giảm được vi phạm bình đồ khi giữ nguyên IP và góc chuyển hướng; có thể cần dời IP, "
                 "việc này do kỹ sư quyết định."
             )
+        if any(c.parameter == "ip_shift" for v in variants for c in v.changes):
+            notes.append(SHIFT_NOTE)
     if any(v.rule_id.startswith("X-") for v in base.evaluation.violations):
         notes.append("Vi phạm mặt cắt ngang (X-*) không thuộc biến thiết kế của bước này, cần kỹ sư xử lý riêng.")
     return Proposal(
