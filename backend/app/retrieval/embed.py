@@ -29,7 +29,11 @@ def tokens(text: str) -> list[str]:
 
 def pairs(text: str) -> list[str]:
     """Cặp âm tiết liền nhau. Phần lớn từ tiếng Việt có hai âm tiết, ví dụ "tĩnh không", "lan can"."""
-    return [f"{a} {b}" for a, b in itertools.pairwise(tokens(text))]
+    return joined(tokens(text))
+
+
+def joined(words: list[str]) -> list[str]:
+    return [f"{a} {b}" for a, b in itertools.pairwise(words)]
 
 
 class FakeEmbedder:

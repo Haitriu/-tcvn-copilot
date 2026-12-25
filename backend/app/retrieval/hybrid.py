@@ -1,12 +1,14 @@
 """Truy xuất lai: BM25 theo từ và một thứ hạng thứ hai, hợp nhất bằng RRF, lọc hiệu lực, rerank tùy chọn.
 
 Thứ hạng thứ hai là vector khi embedder hiểu nghĩa. Embedder băm từ không hiểu nghĩa và kéo kết quả xuống (đo trên bộ
-câu hỏi mẫu), nên khi đó dùng BM25 theo cả từ và cặp từ.
+câu hỏi mẫu), nên khi đó dùng BM25 theo cả từ và cặp từ, cộng thêm hạng của cả điều chứa đoạn: câu hỏi thường dùng từ ở
+nhiều khoản của một điều, trong khi mỗi đoạn chỉ là một khoản.
 """
 
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
+from itertools import chain
 from math import log
 
 import numpy as np
@@ -15,13 +17,14 @@ from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 
 from app.ingest.models import Chunk, SourceDocument
-from app.retrieval.embed import Embedder, pairs, tokens
+from app.retrieval.embed import Embedder, joined, tokens
 from app.retrieval.index import load_index, public_corpus_chunks
 from app.retrieval.models import IndexVersion
 from app.retrieval.rerank import NoopReranker, Reranker
 from app.validity.service import resolve
 
 RRF_K = 60
+SAME_TEXT = 0.8  # phần từ chung để coi hai khoản cùng số ở hai văn bản là một
 
 
 @dataclass(frozen=True)
@@ -40,8 +43,18 @@ class _BM25(BM25Okapi):
         self.idf = {word: log(1 + (self.corpus_size - n + 0.5) / (n + 0.5)) for word, n in nd.items()}
 
 
+def _with_pairs(words: list[str]) -> list[str]:
+    return words + joined(words) or ["_"]
+
+
 def _words_and_pairs(text: str) -> list[str]:
-    return tokens(text) + pairs(text) or ["_"]
+    return _with_pairs(tokens(text))
+
+
+def _article(path: list[str]) -> tuple[str, ...]:
+    """Đường dẫn tới điều chứa đoạn; quy chuẩn và tài liệu không chia điều thì là mục chứa đoạn."""
+    end = next((i for i, name in enumerate(path, start=1) if name.startswith("Điều ")), len(path))
+    return tuple(path[:end])
 
 
 def _ranks(scores: np.ndarray, pool: int, *, positive: bool = False) -> dict[int, int]:
@@ -57,18 +70,33 @@ class Retriever:
             raise ValueError(f"Chỉ mục dùng embedder {version.embedder}, không khớp {embedder.name}")
         self.db, self.embedder, self.reranker = db, embedder, reranker or NoopReranker()
         matrix, ids = load_index(version)
-        rows = {r.id: r for r in db.execute(corpus().where(Chunk.id.in_(ids)))}
+        rows = {r.id: r for r in db.execute(corpus().add_columns(Chunk.label, Chunk.path).where(Chunk.id.in_(ids)))}
         # Chỉ mục cũ có thể còn chứa các đoạn đã bị loại khỏi kho tham chiếu.
         positions = [i for i, chunk_id in enumerate(ids) if chunk_id in rows]
         self.matrix = matrix if len(positions) == len(ids) else matrix[positions]
         self.ids = [ids[i] for i in positions]
         self.texts = [rows[i].text for i in self.ids]
+        self._labels = [rows[i].label for i in self.ids]
         self._doc_of = {r.id: r.source_document_id for r in rows.values()}
         self._docs = {d.id: d for d in db.scalars(select(SourceDocument).where(SourceDocument.id.in_(set(self._doc_of.values()))))}
         # Người hỏi hay gọi tên văn bản ("Luật Xây dựng", "quy chuẩn chiếu sáng") mà từng khoản không nhắc lại.
         titled = [f"{getattr(self._docs.get(self._doc_of[i]), 'title', None) or ''}\n{t}" for i, t in zip(self.ids, self.texts, strict=True)]
-        self.bm25 = _BM25([tokens(t) or ["_"] for t in titled]) if self.ids else None
-        self.phrases = None if embedder.semantic or not self.ids else _BM25([_words_and_pairs(t) for t in titled])
+        # Tách từ là bước chậm nhất và nhiều dòng lặp lại ở mọi khoản, nên mỗi dòng chỉ tách một lần.
+        lines = [t.split("\n") for t in titled]
+        words = {line: tokens(line) for line in set(chain.from_iterable(lines))}
+        texts = [[w for line in ls for w in words[line]] for ls in lines]
+        self.bm25 = _BM25([t or ["_"] for t in texts]) if self.ids else None
+        self.phrases = None if embedder.semantic or not self.ids else _BM25([_with_pairs(t) for t in texts])
+        self.articles = None
+        if self.phrases is not None:
+            groups: dict[tuple, list[str]] = {}
+            keys = [(self._doc_of[i], *_article(rows[i].path)) for i in self.ids]
+            for key, ls in zip(keys, lines, strict=True):
+                groups.setdefault(key, []).extend(ls)
+            number = {key: n for n, key in enumerate(groups)}
+            self._article_of = [number[key] for key in keys]
+            # Tên văn bản và tiêu đề điều lặp ở mọi khoản, chỉ tính một lần.
+            self.articles = _BM25([_with_pairs([w for line in dict.fromkeys(ls) for w in words[line]]) for ls in groups.values()])
 
     def coverage(self, query: str, hits: list[Hit]) -> float:
         """Phần từ và cặp từ của câu hỏi (càng hiếm càng nặng) có trong đoạn khớp nhất, 0 đến 1. Từ kho không có thì nặng nhất."""
@@ -81,11 +109,32 @@ class Retriever:
         found = [words[self.ids.index(h.chunk_id)] for h in hits]
         return max(sum(weights[t] for t in asked & w) for w in found) / sum(weights.values())
 
-    def _expired(self, doc_id: int, at: date, cache: dict[int, bool]) -> bool:
+    def _severity(self, i: int, at: date, cache: dict[int, str]) -> str:
+        doc_id = self._doc_of[self.ids[i]]
         if doc_id not in cache:
             doc = self._docs.get(doc_id)
-            cache[doc_id] = bool(doc and doc.doc_number and resolve(self.db, doc.doc_number, at).severity == "error")
+            cache[doc_id] = resolve(self.db, doc.doc_number, at).severity if doc and doc.doc_number else "ok"
         return cache[doc_id]
+
+    def _same_clause(self, i: int, j: int) -> bool:
+        """Cùng một khoản ở bản gốc và bản hợp nhất."""
+        if self._labels[i] != self._labels[j] or self._doc_of[self.ids[i]] == self._doc_of[self.ids[j]]:
+            return False
+        a, b = set(tokens(self.texts[i])), set(tokens(self.texts[j]))
+        return len(a & b) > SAME_TEXT * len(a | b)
+
+    def _without_copies(self, ordered: list[int], at: date, cache: dict[int, str], limit: int) -> list[int]:
+        """Khoản có ở cả bản gốc và bản hợp nhất chỉ chiếm một chỗ; giữ bản không kèm cảnh báo sửa đổi nếu có."""
+        kept: list[int] = []
+        for i in ordered:
+            twin = next((n for n, j in enumerate(kept) if self._same_clause(i, j)), None)
+            if twin is None:
+                kept.append(i)
+            elif self._severity(i, at, cache) == "ok" != self._severity(kept[twin], at, cache):
+                kept[twin] = i
+            if len(kept) == limit:
+                break
+        return kept
 
     def search(self, query: str, k: int = 5, *, at_date: date | None = None, include_expired: bool = False,
                pool: int = 50) -> list[Hit]:
@@ -102,11 +151,16 @@ class Retriever:
         for ranks in (second, bm_rank):
             for i, r in ranks.items():
                 fused[i] = fused.get(i, 0.0) + 1.0 / (RRF_K + r)
-        cache: dict[int, bool] = {}
+        if self.articles is not None:
+            by_article = _ranks(self.articles.get_scores(_words_and_pairs(query)), pool, positive=True)
+            for i in fused:
+                if r := by_article.get(self._article_of[i]):
+                    fused[i] += 1.0 / (RRF_K + r)
+        cache: dict[int, str] = {}
         ordered = sorted(fused, key=fused.__getitem__, reverse=True)
         if not include_expired:
-            ordered = [i for i in ordered if not self._expired(self._doc_of[self.ids[i]], at, cache)]
-        ordered = ordered[: max(k * 3, k)]
+            ordered = [i for i in ordered if self._severity(i, at, cache) != "error"]
+        ordered = self._without_copies(ordered, at, cache, k * 3)
         rerank = self.reranker.score(query, [self.texts[i] for i in ordered])
         scored = sorted(zip(ordered, rerank, strict=True), key=lambda p: (fused[p[0]] + p[1] * 0.02), reverse=True)[:k]
         return [Hit(self.ids[i], fused[i] + r * 0.02, dense_rank.get(i), bm_rank.get(i), r) for i, r in scored]
