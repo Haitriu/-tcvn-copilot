@@ -81,7 +81,7 @@ def load(db: Session, client: httpx.Client, user: User, folder: Path = DATA) -> 
             db.add(DatasetFile(dataset_version_id=version.id, stored_file_id=stored.id, source=item["url"],
                                license=item["license"], confidential=False))
         added.append(ingest_file(db, stored, version.id, {k: item[k] for k in ("doc_number", "doc_type", "title")},
-                                 {k: item[k] for k in ("first_page", "last_page", "misreads", "tables", "words") if k in item}))
+                                 {k: item[k] for k in ("first_page", "last_page", "misreads", "tables", "words", "footnotes") if k in item}))
         audit(db, user.id, "corpus.upload", "stored_file", stored.id, source=item["url"], name=stored.original_name)
         db.commit()
     return added
