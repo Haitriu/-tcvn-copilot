@@ -1,8 +1,11 @@
 """Tầm nhìn dừng xe. Đáp án tính tay hoặc tính bằng cách khác với mã đang kiểm."""
 
+import json
+from hashlib import sha256
 from math import cos, radians, sin, sqrt
 
 import pytest
+from app.drawing.geo import to_wgs84
 from app.drawing.geometry import point_at, tangent_at
 from app.drawing.models import RoadModel
 from app.drawing.rules import SightLimit, load_sight
@@ -11,6 +14,7 @@ from app.infra.sight import SightRequest, check_sight
 from shapely.geometry import LineString, Point
 
 from tests.test_infra_declare import _FORM, _SKETCH, _project, client, login_headers  # noqa: F401 — fixture dùng chung
+from tests.test_infra_site_check import _asset, _building, _site
 
 # Cao độ mắt, cao độ vật và tầm nhìn trong các ca dưới là số thử, không phải trị số tiêu chuẩn.
 GIVEN = SightRequest(eye_m=1.0, object_m=0.1, source="số thử")
@@ -199,6 +203,106 @@ def test_each_curve_is_listed_once() -> None:
     assert [z.side for z in check_sight(road, _limit(75), GIVEN).plan.clear_zones] == ["right", "left"]
 
 
+def _here(road: RoadModel) -> RoadModel:
+    """Đưa tuyến về Hà Nội để đổi được sang kinh, vĩ độ."""
+    first = road.alignment.horizontal[0]
+    first.start = (585000.0, 2322000.0)
+    return road
+
+
+def _ring(road: RoadModel, sta: tuple[float, float], offset: tuple[float, float]) -> list[tuple[float, float]]:
+    """Ô chữ nhật theo lý trình và khoảng cách sang phải tim tuyến, ghi bằng kinh, vĩ độ."""
+    corners = []
+    for s, o in ((sta[0], offset[0]), (sta[1], offset[0]), (sta[1], offset[1]), (sta[0], offset[1])):
+        (x, y), b = point_at(road, s), radians(tangent_at(road, s))
+        corners.append(to_wgs84(road.project.crs, (x + o * cos(b), y - o * sin(b))))
+    return corners
+
+
+def _given(ring: list, z_min: float | None = None, z_max: float | None = None) -> SightRequest:
+    return SightRequest(eye_m=1.0, object_m=0.1, source="số thử",
+                        obstructions=[{"id": "V1", "footprint": ring, "z_min": z_min, "z_max": z_max}])
+
+
+def test_drawn_obstruction_needs_heights_to_be_certain() -> None:
+    # Đường thẳng, mặt đường cao 5 m: đường nhìn chạy giữa làn, cách tim 1,75 m mỗi phía.
+    road = _here(_straight(FLAT))
+    ring = _ring(road, (290, 310), (1.0, 3.0))
+
+    def plan(*z: float, at: list | None = None):
+        return check_sight(road, _limit(75), _given(at or ring, *z)).plan
+
+    unknown = plan()
+    assert unknown.status == "may_be_short" and not unknown.hiding[0].certain
+    (found,) = unknown.hiding
+    assert (found.kind, found.label, found.side) == ("user", "V1", "right")
+    assert found.intrusion_m == pytest.approx(0.75, abs=0.01)
+    assert found.sta_from == pytest.approx(290, abs=1.01) and found.sta_to == pytest.approx(310, abs=1.01)
+    known = plan(5, 8)
+    assert known.status == "short" and known.hiding[0].certain and "cao quá 0.5 m" in known.reason
+    assert plan(5, 5.4).status == "insufficient_data" and not plan(5, 5.4).hiding  # thấp hơn mức cho phép
+    assert not plan(6.1, 9).hiding and plan(5.9, 9).status == "may_be_short"  # nằm trên đường nhìn; vướng một phần
+    assert not plan(at=_ring(road, (290, 310), (1.8, 3.0))).hiding
+    # Chưa nhập cao độ mắt thì chưa biết đường nhìn cao bao nhiêu, nên vật ở 7 m vẫn phải báo.
+    blind = _given(ring, 7, 9).model_copy(update={"eye_m": None, "object_m": None})
+    assert check_sight(road, _limit(75), blind).plan.hiding and not plan(7, 9).hiding
+    # Tấm mỏng nằm lọt giữa hai mặt cắt cách nhau 1 m.
+    assert plan(at=_ring(road, (300.3, 300.5), (1.0, 3.0))).hiding
+    # Quy chuẩn không ghi chiều cao cho phép thì không khẳng định.
+    silent = check_sight(road, _limit(75, obstacle=None), _given(ring, 5, 8)).plan
+    assert silent.status == "may_be_short"
+
+
+def test_obstruction_inside_a_curve_follows_the_clear_zone() -> None:
+    road = _here(_bend(200))
+    beyond = check_sight(road, _limit(75), GIVEN).plan.clear_zones[0].beyond_edge_m
+    edge = 3.5 + beyond
+
+    def hiding(low: float, high: float) -> list:
+        return check_sight(road, _limit(75), _given(_ring(road, (349, 351), (low, high)))).plan.hiding
+
+    assert hiding(edge - 0.3, edge + 5)[0].intrusion_m == pytest.approx(0.3, abs=0.02)
+    assert not hiding(edge + 0.05, edge + 5) and not hiding(-edge - 5, -edge)  # ngoài phạm vi; phía ngoài đường cong
+
+
+def test_low_obstruction_beside_a_crest_is_kept() -> None:
+    # Đỉnh 12 m tại 300 m: vật ở đó cao 11,9 m vẫn có thể che, vì mắt và vật đứng ở chỗ thấp hơn.
+    road = _here(_straight([{"sta": 0, "elev": 0}, {"sta": 300, "elev": 12}, {"sta": 600, "elev": 0}]))
+    ring = _ring(road, (299, 301), (1.0, 3.0))
+    assert check_sight(road, _limit(75), _given(ring, 0, 11.9)).plan.hiding
+    assert not check_sight(road, _limit(75), _given(ring, 0, 9)).plan.hiding  # 75 m trước đỉnh mặt đường cao 9 m
+
+
+def test_map_buildings_never_prove_anything() -> None:
+    road = _here(_straight(FLAT))
+    wide = (105.7, 20.9, 105.95, 21.1)
+    ring = [list(p) for p in _ring(road, (290, 310), (1.0, 9.0))]
+
+    def report(**tags: object):
+        return check_sight(road, _limit(75), GIVEN, None, _site(buildings=[_building(ring, building="yes", **tags)], bbox=wide), "moc")
+
+    plain = report()
+    assert plain.plan.status == "may_be_short" and not plain.plan.hiding[0].certain
+    assert plain.plan.hiding[0].lonlat and any("OpenStreetMap" in n for n in plain.notes)
+    assert report(name="Nhà A").plan.hiding[0].label == "Nhà A"
+    site = _site(buildings=[_building(ring, height="9")], dem=("dtm", "moc"), height=5.0, bbox=wide)
+    assert check_sight(road, _limit(75), GIVEN, None, site, "moc").plan.status == "may_be_short"
+    # Nhà cao 3 m, nền ở -20 m: chắc chắn thấp hơn mặt đường. Khác mốc cao độ thì không được loại.
+    site = _site(buildings=[_building(ring, height="3")], dem=("dtm", "moc"), height=-20.0, bbox=wide)
+    below = check_sight(road, _limit(75), GIVEN, None, site, "moc").plan
+    assert below.status == "insufficient_data" and not below.hiding and "Không thấy nhà nào" in below.reason
+    assert check_sight(road, _limit(75), GIVEN, None, site, "moc-khac").plan.hiding
+
+
+def test_missing_buildings_are_said_out_loud() -> None:
+    road = _here(_straight(FLAT))
+    assert "chưa xét nhà" in check_sight(road, _limit(75), GIVEN).plan.reason
+    no_layer = _site(roads=[], bbox=(105.7, 20.9, 105.95, 21.1))
+    assert "chưa xét nhà" in check_sight(road, _limit(75), GIVEN, None, no_layer).plan.reason
+    elsewhere = _site(buildings=[], bbox=(105.0, 20.0, 105.1, 20.1))
+    assert "ngoài vùng phủ" in check_sight(road, _limit(75), GIVEN, None, elsewhere).plan.reason
+
+
 def test_api_measures(client) -> None:  # noqa: F811
     points = _SKETCH["points"]
     path = _project(client, _SKETCH | {"points": [points[0], points[-1]]})
@@ -216,6 +320,15 @@ def test_api_measures(client) -> None:  # noqa: F811
     assert client.post(path + "/infra/bridge", json=form).status_code == 200
     body = client.post(path + "/sight", json=given).json()
     assert body["plan"]["reason"].startswith("Lan can cầu nằm ngoài") and body["plan"]["status"] == "insufficient_data"
+    # Vật cản vẽ trên bản đồ, ngay trên tim tuyến.
+    (x0, y0), (x1, y1) = points[0], points[-1]
+    x, y = (x0 + x1) / 2, (y0 + y1) / 2
+    ring = [[x - 2e-5, y - 2e-5], [x + 2e-5, y - 2e-5], [x + 2e-5, y + 2e-5], [x - 2e-5, y + 2e-5]]
+    drawn = given | {"obstructions": [{"id": "Vật cản 1", "footprint": ring}]}
+    plan = client.post(path + "/sight", json=drawn).json()["plan"]
+    assert plan["status"] == "may_be_short" and {h["label"] for h in plan["hiding"]} == {"Vật cản 1"}
+    crossed = given | {"obstructions": [{"id": "x", "footprint": [ring[0], ring[2], ring[1], ring[3]]}]}
+    assert client.post(path + "/sight", json=crossed).status_code == 422
     assert client.post(path + "/sight", json={"eye_m": 1.0}).status_code == 422
     assert client.post(path + "/sight", json=given | {"la": 1}).status_code == 422
     assert client.post(path + "/sight", json=given).json()["saved"]
@@ -223,3 +336,19 @@ def test_api_measures(client) -> None:  # noqa: F811
     sent = client.post(path + "/sight", json=given)
     assert sent.status_code == 200 and not sent.json()["saved"]  # người xem đo được nhưng không ghi gì
     assert client.post("/drawing/projects/khong-co/sight", json=given).status_code == 404
+
+
+def test_api_reads_buildings_from_the_site_package(client, settings, tmp_path) -> None:  # noqa: F811
+    points = _SKETCH["points"]
+    path = _project(client, _SKETCH | {"points": [points[0], points[-1]]})
+    (x0, y0), (x1, y1) = points[0], points[-1]
+    x, y = (x0 + x1) / 2, (y0 + y1) / 2
+    ring = [[x - 2e-5, y - 2e-5], [x + 2e-5, y - 2e-5], [x + 2e-5, y + 2e-5], [x - 2e-5, y + 2e-5]]
+    raw = json.dumps({"type": "FeatureCollection", "features": [_building(ring, name="Nhà thử")]}).encode()
+    (tmp_path / "nha.geojson").write_bytes(raw)
+    asset = _asset("nha.geojson") | {"sha256": sha256(raw).hexdigest()}
+    (tmp_path / "site.json").write_text(json.dumps({
+        "schema_version": 1, "package_id": "thu", "bbox": [105.7, 20.9, 105.95, 21.1], "osm": {"buildings": asset}}))
+    settings.drawing_site_manifest = tmp_path / "site.json"
+    plan = client.post(path + "/sight", json={}).json()["plan"]
+    assert plan["status"] == "may_be_short" and {h["label"] for h in plan["hiding"]} == {"Nhà thử"}

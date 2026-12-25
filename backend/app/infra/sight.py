@@ -4,8 +4,11 @@ Trắc dọc: đường thẳng nối mắt người lái với vật trên mặ
 cao độ mắt và cao độ vật, nên thiếu hai số đó thì không kết luận.
 
 Bình đồ: dây cung nối hai điểm cách nhau đúng tầm nhìn yêu cầu dọc tim làn. Vùng các dây cung quét qua là phạm vi phải
-thông thoáng. Mô hình chỉ biết lan can cầu; nhà, cây, tường, biển báo và vật trên dải giữa thì không, vì vậy phần này
-không bao giờ trả "bảo đảm".
+thông thoáng. Mô hình chỉ biết lan can cầu, nhà trong gói hiện trạng và vật cản người dùng vẽ; cây, tường, biển báo và vật
+trên dải giữa thì không, vì vậy phần này không bao giờ trả "bảo đảm".
+
+Nhà OSM có thể lệch, thiếu và hầu hết không có chiều cao, nên chỉ được báo "có thể bị che". Vật cản người dùng khai đủ cao
+độ mới được báo "bị che".
 """
 
 from __future__ import annotations
@@ -17,15 +20,25 @@ from math import ceil, cos, radians, sin
 from typing import Annotated, Literal
 
 import numpy as np
+import shapely
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.drawing.corridor import _GROUPS
-from app.drawing.geo import to_wgs84
+from app.drawing.geo import _transformer, to_wgs84
 from app.drawing.geometry import elev_at, point_at, tangent_at
 from app.drawing.models import Arc, Line, RoadModel, TypicalSection
 from app.drawing.rules import SightLimit
 from app.infra.bridge import barrier_range
 from app.infra.models import Bridge
+from app.infra.site_check import (
+    UserObstruction,
+    _feature_id,
+    _Ground,
+    _name,
+    _polygons,
+    parse_height,
+)
+from app.site import SiteProvider
 
 STEP = 1.0
 MAX_POINTS = 30_000
@@ -33,11 +46,14 @@ _TOUCH = 0.01  # lấn dưới 1 cm coi là sai số của phép tính
 NOTES = [
     "Số đo hình học theo bản vẽ, chưa phải kết luận tuân thủ. Trị số quy chuẩn chưa có kỹ sư duyệt.",
     "Trên bình đồ, mắt và vật đặt ở giữa làn xe. Đây là quy ước của phần mềm, quy chuẩn không ghi vị trí.",
-    ("Chưa xét nhà, cây, tường, biển báo, vật trên dải giữa, mái taluy, công trình phía trên đường cong lõm, tầm nhìn ban "
+    ("Chưa xét cây, tường, biển báo, vật trên dải giữa, mái taluy, công trình phía trên đường cong lõm, tầm nhìn ban "
     "đêm, tầm nhìn vượt xe và tầm nhìn tại nút giao."),
 ]
+_MAX_HIDING = 200  # số dòng nhà và vật cản trả về
+_COVER_STEP = 20  # số bước lưới giữa hai điểm dò vùng phủ của gói hiện trạng
 
-type Status = Literal["met", "short", "insufficient_data"]
+# "may_be_short" chỉ dùng cho bình đồ: có nhà hoặc vật cản trong phạm vi, nhưng chưa đủ dữ liệu để khẳng định.
+type Status = Literal["met", "short", "may_be_short", "insufficient_data"]
 type Height = Annotated[float, Field(ge=0, le=5, allow_inf_nan=False)]
 
 
@@ -49,6 +65,7 @@ class SightRequest(BaseModel):
     eye_m: Annotated[float, Field(gt=0, le=5, allow_inf_nan=False)] | None = None
     object_m: Height | None = None
     source: str = Field(default="", max_length=500)
+    obstructions: list[UserObstruction] = Field(default_factory=list, max_length=500)
 
     @model_validator(mode="after")
     def complete(self) -> SightRequest:
@@ -93,10 +110,21 @@ class ClearZone(Stretch):
     beyond_edge_m: float
 
 
+class HidingStretch(Stretch):
+    """Nhà hoặc vật cản nằm trong phạm vi cần thông thoáng."""
+
+    kind: Literal["building", "user"]
+    label: str
+    side: Literal["left", "right"]
+    intrusion_m: float
+    certain: bool  # đủ cao độ để khẳng định cao quá mức quy chuẩn cho phép
+
+
 class PlanSight(BaseModel):
     status: Status
     reason: str
     stretches: list[PlanStretch] = []
+    hiding: list[HidingStretch] = []
     clear_zones: list[ClearZone] = []
 
 
@@ -234,7 +262,124 @@ def _bends(road: RoadModel) -> bool:
     return not curved and any(abs((b.bearing_deg - a.bearing_deg + 180) % 360 - 180) > 0.01 for a, b in pairwise(lines))
 
 
-def _plan(road: RoadModel, required: float, obstacle_max: float | None, bridge: Bridge | None) -> PlanSight:
+class _Thing(BaseModel):
+    """Nhà hoặc vật cản đã đổi sang tọa độ của tuyến."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    kind: Literal["building", "user"]
+    label: str
+    shape: shapely.Geometry
+    lonlat: tuple[float, float]  # một điểm bên trong, để lấy cao độ nền
+    height: float | None = None  # nhà: chiều cao tính từ nền
+    z_min: float | None = None
+    z_max: float | None = None
+
+
+class _Around:
+    """Nhà trong gói hiện trạng và vật cản người dùng vẽ."""
+
+    def __init__(self, road: RoadModel, drawn: list[UserObstruction], site: SiteProvider | None, datum: str | None):
+        self.crs = road.project.crs
+        self.site = site
+        self.ground = _Ground(site, datum, None)
+        self.drawn = drawn
+        self.buildings = site.read_osm("buildings") if site else None
+
+    def things(self, area: tuple[float, float, float, float]) -> list[_Thing]:
+        """Mọi vật có khung bao chạm khung `area` (tọa độ của tuyến)."""
+        move = _transformer(self.crs, True).transform
+        x0, y0, x1, y1 = area
+        lon, lat = _transformer(self.crs, False).transform([x0, x1, x0, x1], [y0, y0, y1, y1])
+        margin = 1e-4  # khoảng 10 m, bù phần cong của khung bao khi đổi hệ tọa độ
+        window = shapely.box(min(lon) - margin, min(lat) - margin, max(lon) + margin, max(lat) + margin)
+        found: list[_Thing] = []
+
+        def add(polygon: shapely.Polygon, **known: object) -> None:
+            local = shapely.make_valid(shapely.transform(polygon, move, interleaved=False))
+            at = polygon.representative_point()
+            found.extend(_Thing(shape=piece, lonlat=(at.x, at.y), **known) for piece in _polygons(local))
+
+        for item in self.drawn:
+            polygon = shapely.Polygon(item.footprint)
+            if not polygon.is_valid or polygon.area <= 0:
+                raise ValueError(f"{item.id}: đa giác mặt bằng không hợp lệ")
+            add(polygon, kind="user", label=item.id, z_min=item.z_min, z_max=item.z_max)
+        for index, feature in enumerate(self.buildings or ()):
+            properties = feature.get("properties") or {}
+            for polygon in _polygons(shapely.geometry.shape(feature["geometry"])):
+                if polygon.intersects(window):
+                    add(polygon, kind="building", label=_name(properties, _feature_id(feature, "building", index)),
+                        height=parse_height(properties.get("height")))
+        return found
+
+    def covers(self, points: np.ndarray) -> bool:
+        lon, lat = _transformer(self.crs, False).transform(points[:, 0], points[:, 1])
+        return all(self.site.manifest.contains(*p) for p in zip(lon.tolist(), lat.tolist(), strict=True))
+
+
+def _window(values: np.ndarray, reach: int, pick: np.ufunc) -> np.ndarray:
+    """Giá trị nhỏ nhất hoặc lớn nhất trong `reach` bước về mỗi phía."""
+    edge = np.inf if pick is np.minimum else -np.inf
+    padded = np.pad(values, reach, constant_values=edge)
+    return pick.reduce(np.lib.stride_tricks.sliding_window_view(padded, 2 * reach + 1), axis=1)
+
+
+def _hiding(
+    road: RoadModel, sta: np.ndarray, count: int, axis: np.ndarray, right: np.ndarray, reach: dict[str, np.ndarray],
+    around: _Around, allowed: float | None, sight_height: float,
+) -> list[HidingStretch]:
+    """Nhà và vật cản chạm vùng dây cung quét qua, trừ thứ chắc chắn nằm dưới mặt đường hoặc trên đường nhìn."""
+    ends = {side: axis + sign * right * np.maximum(reach[side] - _TOUCH, 0)[:, None] for side, sign in (("left", -1), ("right", 1))}
+    outline = np.vstack([axis, *ends.values()])
+    things = around.things((*outline.min(0), *outline.max(0)))
+    if not things:
+        return []
+    low = high = None
+    if len(road.alignment.vertical) >= 2:
+        points = road.alignment.vertical
+        z = np.array([elev_at(road, float(np.clip(s, points[0].sta, points[-1].sta))) for s in sta])
+        # Mắt và vật cách chỗ đang xét không quá tầm nhìn yêu cầu, nên đường nhìn nằm giữa hai cao độ này.
+        low, high = _window(z, count, np.minimum), _window(z, count, np.maximum)
+    shapes = [t.shape for t in things]
+    found = []
+    for side, tips in ends.items():
+        # Bao lồi của bốn điểm giữa hai lý trình liền nhau, để không lọt vật mỏng nằm giữa hai mặt cắt.
+        cells = shapely.convex_hull(shapely.multipoints(np.stack([axis[:-1], tips[:-1], axis[1:], tips[1:]], axis=1)))
+        cell, which = shapely.STRtree(shapes).query(cells, predicate="intersects")
+        for index in np.unique(which):
+            thing, at = things[index], cell[which == index]
+            base, top = thing.z_min, thing.z_max
+            if thing.height is not None and (ground := around.ground.at(*thing.lonlat)) is not None:
+                base, top = ground, ground + thing.height
+            certain = np.zeros(len(at), dtype=bool)
+            if low is not None and base is not None and top is not None:
+                under, over = np.minimum(low[at], low[at + 1]), np.maximum(high[at], high[at + 1])
+                keep = (top > under + (allowed or 0)) & (base < over + sight_height)
+                if thing.kind == "user" and allowed is not None:
+                    certain = (top > over + allowed) & (base <= under)
+                at, certain = at[keep], certain[keep]
+            if not len(at):
+                continue
+            hit = np.zeros(len(cells), dtype=bool)
+            hit[at] = True
+            sure = np.zeros(len(cells), dtype=bool)
+            sure[at] = certain
+            for a, b in _runs(hit):
+                # Khoảng cách từ tim tới vật, đo dọc theo từng mặt cắt; vật nằm lọt giữa hai mặt cắt thì đo thẳng.
+                rows = np.arange(a, b + 2)
+                cut = shapely.intersection(shapely.linestrings(np.stack([axis[rows], tips[rows]], axis=1)), thing.shape)
+                away = shapely.distance(shapely.points(axis[rows]), np.where(shapely.is_empty(cut), thing.shape, cut))
+                found.append(HidingStretch(
+                    kind=thing.kind, label=thing.label, side=side, sta_from=float(sta[a]), sta_to=float(sta[b + 1]),
+                    intrusion_m=float(max((reach[side][rows] - away).max(), 0)), certain=bool(sure[a:b + 1].any()),
+                ))
+    return sorted(found, key=lambda x: (not x.certain, x.sta_from, x.label))
+
+
+def _plan(
+    road: RoadModel, required: float, obstacle_max: float | None, bridge: Bridge | None, around: _Around, sight_height: float,
+) -> PlanSight:
     def lacking(reason: str, **found: list) -> PlanSight:
         return PlanSight(status="insufficient_data", reason=reason, **found)
 
@@ -272,10 +417,36 @@ def _plan(road: RoadModel, required: float, obstacle_max: float | None, bridge: 
     ]
     zones.sort(key=lambda z: z.sta_from)
 
-    unseen = "Nhà, cây, tường, biển báo và vật trên dải giữa chưa có trong mô hình, nên chưa đủ để kết luận."
+    hiding = _hiding(road, sta, count, axis, right, reach, around, obstacle_max, sight_height)
+    found = {"clear_zones": zones, "hiding": hiding[:_MAX_HIDING]}
+    status, reasons, stretches = _barrier(sta, reach, edges, obstacle_max, bridge)
+    if sure := sum(x.certain for x in hiding):
+        status = "short"
+        reasons.append(f"Có {sure} chỗ vật cản bạn vẽ cao quá {obstacle_max:g} m trong phạm vi cần thông thoáng.")
+    if maybe := len({(x.kind, x.label) for x in hiding if not x.certain}):
+        status = "short" if status == "short" else "may_be_short"
+        reasons.append(f"Có {maybe} nhà hoặc vật cản nằm trong phạm vi cần thông thoáng, nhưng chưa đủ dữ liệu để khẳng định là che.")
+    if len(hiding) > _MAX_HIDING:
+        reasons.append(f"Chỉ liệt kê {_MAX_HIDING} trong {len(hiding)} chỗ.")
+    manifest = around.site.manifest if around.site else None
+    if around.buildings is None:
+        reasons.append("Chưa có dữ liệu nhà ở khu vực này nên chưa xét nhà.")
+    elif not around.covers(np.vstack([axis[::_COVER_STEP], axis[-1:]])):
+        reasons.append(f"Có đoạn tuyến nằm ngoài vùng phủ của gói hiện trạng {manifest.package_id}, nên chưa xét nhà ở đó.")
+    elif not any(x.kind == "building" for x in hiding):
+        reasons.append(f"Không thấy nhà nào của gói hiện trạng {manifest.package_id} trong phạm vi cần thông thoáng.")
+    if status == "insufficient_data":
+        reasons.append("Cây, tường, biển báo và vật trên dải giữa chưa có trong mô hình, nên chưa đủ để kết luận.")
+    return PlanSight(status=status, reason=" ".join(reasons), stretches=stretches, **found)
+
+
+def _barrier(
+    sta: np.ndarray, reach: dict[str, np.ndarray], edges: dict[str, np.ndarray], obstacle_max: float | None, bridge: Bridge | None,
+) -> tuple[Status, list[str], list[PlanStretch]]:
+    """Lan can cầu so với phạm vi cần thông thoáng."""
     barrier = bridge.barrier if bridge else None
     if barrier is None:
-        return lacking(unseen, clear_zones=zones)
+        return "insufficient_data", [], []
     start, end = barrier_range(bridge)
     on = (sta >= start) & (sta <= end)
     stretches = [
@@ -286,20 +457,20 @@ def _plan(road: RoadModel, required: float, obstacle_max: float | None, bridge: 
     ]
     height = barrier.height + (barrier.rail.height if barrier.rail else 0)
     if not stretches:
-        return lacking(f"Lan can cầu nằm ngoài phạm vi cần thông thoáng. {unseen}", clear_zones=zones)
+        return "insufficient_data", ["Lan can cầu nằm ngoài phạm vi cần thông thoáng."], []
     if obstacle_max is None:
-        return lacking(f"Lan can cao {height:g} m nằm trong phạm vi cần thông thoáng, nhưng quy chuẩn này không ghi chiều cao cho phép.",
-                       stretches=stretches, clear_zones=zones)
+        return "insufficient_data", [
+            f"Lan can cao {height:g} m nằm trong phạm vi cần thông thoáng, nhưng quy chuẩn này không ghi chiều cao cho phép."], stretches
     if height <= obstacle_max:
-        return lacking(f"Lan can trong phạm vi cần thông thoáng cao {height:g} m, không quá {obstacle_max:g} m. {unseen}",
-                       clear_zones=zones)
-    return PlanSight(
-        status="short", stretches=stretches, clear_zones=zones,
-        reason=f"Lan can cao {height:g} m nằm trong phạm vi cần thông thoáng. Quy chuẩn không cho công trình ở đó cao quá {obstacle_max:g} m.",
-    )
+        return "insufficient_data", [f"Lan can trong phạm vi cần thông thoáng cao {height:g} m, không quá {obstacle_max:g} m."], []
+    return "short", [(f"Lan can cao {height:g} m nằm trong phạm vi cần thông thoáng. "
+                     f"Quy chuẩn không cho công trình ở đó cao quá {obstacle_max:g} m.")], stretches
 
 
-def check_sight(road: RoadModel, limits: list[SightLimit], given: SightRequest, bridge: Bridge | None = None) -> SightReport:
+def check_sight(
+    road: RoadModel, limits: list[SightLimit], given: SightRequest, bridge: Bridge | None = None,
+    site: SiteProvider | None = None, vertical_datum: str | None = None,
+) -> SightReport:
     speed = road.project.design_speed_kmh
     limit = next((x for x in limits if x.road_class == road.project.road_class), None)
     required = limit.stopping_m.get(str(speed)) if limit else None
@@ -307,8 +478,14 @@ def check_sight(road: RoadModel, limits: list[SightLimit], given: SightRequest, 
         reason = "Chưa có trị số tầm nhìn cho loại đường này." if limit is None else f"Quy chuẩn không cho trị số ở {speed} km/h."
         profile, plan = (kind(status="insufficient_data", reason=reason) for kind in (ProfileSight, PlanSight))
     else:
-        profile, plan = _profile(road, required, given), _plan(road, required, limit.obstacle_max_m, bridge)
-    for part in (*profile.stretches, *plan.stretches, *plan.clear_zones):
+        # Chưa nhập cao độ thì lấy mức cao nhất cho phép nhập, để không loại nhầm vật nào nằm trên đường nhìn.
+        sight_height = 5.0 if given.eye_m is None or given.object_m is None else max(given.eye_m, given.object_m)
+        around = _Around(road, given.obstructions, site, vertical_datum)
+        profile, plan = _profile(road, required, given), _plan(road, required, limit.obstacle_max_m, bridge, around, sight_height)
+    for part in (*profile.stretches, *plan.stretches, *plan.hiding, *plan.clear_zones):
         part.lonlat = to_wgs84(road.project.crs, point_at(road, (part.sta_from + part.sta_to) / 2))
+    notes = list(NOTES)
+    if any(x.kind == "building" for x in plan.hiding):
+        notes.append("Vị trí nhà lấy từ OpenStreetMap, có thể lệch, thiếu hoặc đã đổi, và thường không có chiều cao. Cần đo thực địa.")
     return SightReport(speed_kmh=speed, required_m=required, source=limit.source if limit else None,
-                       verified=bool(limit and limit.verified_by), given=given, profile=profile, plan=plan)
+                       verified=bool(limit and limit.verified_by), given=given, profile=profile, plan=plan, notes=notes)

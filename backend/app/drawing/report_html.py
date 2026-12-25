@@ -51,7 +51,7 @@ _STATUS = {
 _CROSSING = {"intersects": "Giao nhau", "insufficient_data": "Thiếu dữ liệu", "no_intersection": "Không giao"}
 _OBSTRUCTION = {"user": "Vật cản tự khai", "building": "Nhà", "road": "Tim đường"}
 _MAX_CROSSINGS = 100  # dòng in ra; phần còn lại chỉ nêu số lượng
-_SIGHT = {"met": "Không bị che", "short": "Bị che", "insufficient_data": "Chưa đủ dữ liệu"}
+_SIGHT = {"met": "Không bị che", "short": "Bị che", "may_be_short": "Có thể bị che", "insufficient_data": "Chưa đủ dữ liệu"}
 _SIDE = {"left": "Bên trái", "right": "Bên phải"}
 _MAX_STRETCHES = 30  # dòng in ra của mỗi bảng tầm nhìn
 _OPS = {">=": "≥", "<=": "≤"}
@@ -639,6 +639,9 @@ def _sight(d: ReportData) -> Html:
          f"{number(s.available_m, 1)} m") for s in profile.stretches])
     listing("Lan can nằm trong phạm vi cần thông thoáng", "Phía", "Lấn vào", [
         (stations(s.sta_from, s.sta_to), _SIDE[s.side], f"{number(s.intrusion_m, 1)} m") for s in plan.stretches])
+    listing("Nhà và vật cản nằm trong phạm vi cần thông thoáng", "Đối tượng", "Lấn vào", [
+        (stations(s.sta_from, s.sta_to), f"{s.label} ({_SIDE[s.side].lower()}, {'bị che' if s.certain else 'có thể bị che'})",
+         f"{number(s.intrusion_m, 1)} m") for s in plan.hiding])
     listing("Phạm vi cần giữ thông thoáng ngoài mép đường", "Phía", "Rộng tới", [
         (stations(s.sta_from, s.sta_to), _SIDE[s.side], f"{number(s.beyond_edge_m, 1)} m") for s in plan.clear_zones])
     return join([*parts, bullets(report.notes)])
