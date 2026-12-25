@@ -1,8 +1,9 @@
 """Dựng phương án sơ bộ từ tim tuyến WGS84 đã được người dùng kiểm tra."""
 
 import itertools
+from cmath import phase
 from io import StringIO
-from math import atan2, degrees, dist
+from math import degrees, dist, pi
 from typing import Literal
 
 import ezdxf
@@ -12,9 +13,16 @@ from shapely.geometry import LineString
 
 from app.drawing.geo import from_wgs84, in_vietnam
 from app.drawing.geometry import point_at, sample_stations
+from app.drawing.geometry.tangents import (
+    CurveSpec,
+    Joint,
+    TangentFrame,
+    arc_angle,
+    rebuild,
+    tangent_lengths,
+)
 from app.drawing.models import (
     Alignment,
-    Line,
     Project,
     RoadModel,
     SectionElement,
@@ -33,6 +41,14 @@ class ProfilePoint(BaseModel):
     curve_length: FiniteFloat | None = Field(default=None, gt=0)
 
 
+class SketchCurve(BaseModel):
+    """Đường cong nằm tại đỉnh `points[point]`, chuyển tiếp hai đầu dài bằng nhau (0 là không có)."""
+
+    point: int = Field(ge=1)
+    radius: FiniteFloat = Field(gt=0, le=100_000)
+    spiral: FiniteFloat = Field(default=0, ge=0, le=5000)
+
+
 class Sketch(BaseModel):
     points: list[tuple[FiniteFloat, FiniteFloat]] = Field(min_length=2, max_length=120)
     source: Literal["map", "image"]
@@ -43,6 +59,8 @@ class Sketch(BaseModel):
     confirmed: Literal[True]
     # Bỏ trống thì trắc dọc nối thẳng z_start với z_end.
     profile: list[ProfilePoint] = Field(default=[], max_length=100)
+    # Đỉnh không có trong danh sách thì tuyến gãy góc tại đó.
+    curves: list[SketchCurve] = Field(default=[], max_length=118)
 
 
 def _vertical(sketch: Sketch, length: float) -> list[VerticalPoint]:
@@ -74,6 +92,54 @@ def _vertical(sketch: Sketch, length: float) -> list[VerticalPoint]:
     return points
 
 
+_MIN_TURN = 1e-4  # rad; đỉnh gần như thẳng thì không có đường cong nào để dựng
+
+
+def _plan(sketch: Sketch, xy: list[tuple[float, float]], template: RoadModel) -> tuple[RoadModel, int]:
+    """Bình đồ nối các đỉnh, chèn đường cong đã khai. Trả thêm số đỉnh còn gãy góc."""
+    given = {c.point: c for c in sketch.curves}
+    if len(given) < len(sketch.curves):
+        raise ValueError("Mỗi đỉnh chỉ khai một đường cong.")
+    if any(i >= len(xy) - 1 for i in given):
+        raise ValueError("Chỉ khai đường cong ở đỉnh giữa tuyến, không khai ở điểm đầu và điểm cuối.")
+    points = [complex(*p) for p in xy]
+    sizes = [abs(b - a) for a, b in itertools.pairwise(points)]
+    directions = [(b - a) / size for (a, b), size in zip(itertools.pairwise(points), sizes, strict=True)]
+    joints, taken = [], [0.0] * len(sizes)
+    kinks = 0
+    for i, (u, v) in enumerate(itertools.pairwise(directions), 1):
+        turn = phase(v / u)
+        curve = None
+        if abs(turn) < _MIN_TURN:
+            if i in given:
+                raise ValueError(f"Đỉnh {i}: tuyến đi thẳng qua đây nên không có đường cong. Hãy xóa bán kính.")
+        elif i not in given:
+            kinks += 1
+        else:
+            c = given[i]
+            curve = CurveSpec(c.radius, c.spiral, c.spiral, "left" if turn > 0 else "right")
+            if arc_angle(curve, turn) <= 1e-6:
+                raise ValueError(
+                    f"Đỉnh {i}: chuyển tiếp {c.spiral:g} m quá dài, phải ngắn hơn {c.radius * abs(turn):.1f} m "
+                    f"với bán kính {c.radius:g} m và góc ngoặt {degrees(abs(turn)):.1f}°."
+                )
+            if abs(turn) > pi * 0.95:
+                raise ValueError(f"Đỉnh {i}: tuyến quay ngược lại, không dựng được một đường cong tại đây.")
+            before, after = tangent_lengths(template, curve, turn)
+            taken[i - 1] += before
+            taken[i] += after
+        joints.append(Joint(ip=points[i], deflection=turn, curve=curve))
+    for i, (need, size) in enumerate(zip(taken, sizes, strict=True)):
+        if need > size:
+            raise ValueError(
+                f"Đoạn từ điểm {i + 1} đến điểm {i + 2} dài {size:.1f} m nhưng đường cong cần {need:.1f} m. "
+                "Hãy giảm bán kính hoặc chuyển tiếp."
+            )
+    frame = TangentFrame(points[0], points[-1], tuple(directions), tuple(joints))
+    return template.model_copy(update={"alignment": template.alignment.model_copy(
+        update={"horizontal": rebuild(template, frame, frame.curves)})}), kinks
+
+
 def require_metric_crs(project: Project) -> None:
     if not project.crs.startswith("EPSG:") or not project.crs[5:].isdigit():
         raise ValueError("Cần mã EPSG hợp lệ.")
@@ -100,47 +166,35 @@ def build_sketch(sketch: Sketch, project: Project) -> RoadModel:
     xy = [from_wgs84(project.crs, p) for p in sketch.points]
     if not LineString(xy).is_simple:
         raise ValueError("Tim tuyến tự cắt. Hãy tách các nhánh và kiểm tra lại.")
-    elements = []
-    length = 0.0
+    total = 0.0
     for a, b in itertools.pairwise(xy):
         size = dist(a, b)
-        if size < 0.5 or length + size > 50000:
+        total += size
+        if size < 0.5 or total > 50000:
             raise ValueError("Mỗi đoạn phải dài ít nhất 0,5 m và toàn tuyến tối đa 50 km.")
-        elements.append(
-            Line(
-                type="line",
-                sta_start=length,
-                length=size,
-                start=a,
-                bearing_deg=degrees(atan2(b[0] - a[0], b[1] - a[1])) % 360,
-            )
+    source = Source(file="phac-thao.json", format="sketch", warnings=[])
+    empty = Alignment(start_station=0, horizontal=[], vertical=[], superelevation=[])
+    model, kinks = _plan(sketch, xy, RoadModel(project=project, alignment=empty, typical_sections=[], source=source))
+    last = model.alignment.horizontal[-1]
+    length = last.sta_start + last.length
+    missing = "siêu cao, lề, dải phân cách hoặc kết cấu cầu"
+    source.warnings = [
+        "Phác thảo từ "
+        + ("ảnh" if sketch.source == "image" else "bản đồ")
+        + (
+            f". Trắc dọc theo {len(sketch.profile)} đỉnh người dùng nhập"
+            if sketch.profile
+            else ". Cao độ nội suy thẳng"
         )
-        length += size
-    return RoadModel(
-        project=project,
-        alignment=Alignment(
-            start_station=0,
-            horizontal=elements,
-            vertical=_vertical(sketch, length),
-            superelevation=[],
-        ),
-        typical_sections=[flat_section(length, sketch.lanes, sketch.lane_width)],
-        source=Source(
-            file="phac-thao.json",
-            format="sketch",
-            warnings=[
-                "Phác thảo từ "
-                + ("ảnh" if sketch.source == "image" else "bản đồ")
-                + (
-                    f". Trắc dọc theo {len(sketch.profile)} đỉnh người dùng nhập"
-                    if sketch.profile
-                    else ". Cao độ nội suy thẳng"
-                )
-                + ", mặt đường phẳng, mái đào 1:1 và đắp 1:1,5 giả định. Chỉ dùng minh họa.",
-                "Chưa xác định bán kính, chuyển tiếp, siêu cao, lề, dải phân cách hoặc kết cấu cầu. Không dùng để thi công.",
-            ],
-        ),
-    )
+        + ", mặt đường phẳng, mái đào 1:1 và đắp 1:1,5 giả định. Chỉ dùng minh họa.",
+        (f"Tuyến còn gãy góc ở {kinks} đỉnh vì chưa có bán kính. Chưa xác định {missing}. " if kinks
+         else f"Chưa xác định {missing}. ") + "Không dùng để thi công.",
+    ]
+    return model.model_copy(update={
+        "alignment": model.alignment.model_copy(update={"vertical": _vertical(sketch, length)}),
+        "typical_sections": [flat_section(length, sketch.lanes, sketch.lane_width)],
+        "source": source,
+    })
 
 
 def plan_dxf(model: RoadModel, issues: list[Violation]) -> bytes:

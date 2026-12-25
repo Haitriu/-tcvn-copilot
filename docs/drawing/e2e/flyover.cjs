@@ -61,6 +61,8 @@ const metres = (a, b) => Math.hypot((a[0] - b[0]) * M_LON, (a[1] - b[1]) * M_LAT
     await sight.locator('[data-part=profile][data-status=met]').waitFor();
     assert.match(await sight.getByRole('status').textContent(), /40 km\/h: 40 m/);
     await sight.getByText('đã được ghi lại').waitFor();
+    // Mẫu có đường cong tại nút nên bình đồ cũng đo được, chỉ còn thiếu dữ liệu nhà và vật ven đường.
+    assert.doesNotMatch(await sight.locator('[data-part=plan]').textContent(), /gãy góc/);
     if (out) { await sight.scrollIntoViewIfNeeded(); await shot('0-tam-nhin'); }
     await page.getByRole('button', { name: 'Dự án mới' }).click();
 
@@ -93,6 +95,14 @@ const metres = (a, b) => Math.hypot((a[0] - b[0]) * M_LON, (a[1] - b[1]) * M_LAT
     const length = Number((await page.getByTestId('route-length').textContent()).replace(/\./g, '').replace(',', '.'));
     assert.ok(length > 400 && length < 600, 'Tuyến dài 400 đến 600 m, đang là ' + length);
 
+    // Đường cong nằm: quá lớn thì chặn trên biểu mẫu, vừa đoạn thì tuyến ngắn đi một chút.
+    const radius = page.getByLabel('Bán kính tại đỉnh 1', { exact: true });
+    await radius.fill('90000');
+    await page.getByText('đường cong cần', { exact: false }).waitFor();
+    await radius.fill('600');
+    await page.getByLabel('Chiều dài chuyển tiếp tại đỉnh 1', { exact: true }).fill('20');
+    assert.equal(await page.getByText('đường cong cần', { exact: false }).count(), 0);
+
     // Trắc dọc: bằng, lên dốc, qua nút, xuống dốc. Đỉnh sai thứ tự phải bị chặn ngay trên biểu mẫu.
     await page.getByLabel('Cao độ đầu (m)').fill('6.5');
     await page.getByLabel('Cao độ cuối (m)').fill('6.5');
@@ -110,7 +120,7 @@ const metres = (a, b) => Math.hypot((a[0] - b[0]) * M_LON, (a[1] - b[1]) * M_LAT
     await page.getByLabel('Lý trình đỉnh 3').fill(String(top + 150));
     await page.getByLabel('Tôi đã kiểm tra').check();
     await page.locator('.profile-chart text', { hasText: '+5,0%' }).waitFor();
-    await page.locator('.profile-table').scrollIntoViewIfNeeded();
+    await page.getByRole('region', { name: 'Trắc dọc' }).scrollIntoViewIfNeeded();
     await shot('1-trac-doc');
     const [sent] = await Promise.all([
       page.waitForRequest(r => r.url().endsWith('/sketch')),
@@ -118,6 +128,7 @@ const metres = (a, b) => Math.hypot((a[0] - b[0]) * M_LON, (a[1] - b[1]) * M_LAT
     ]);
     const sketch = sent.postDataJSON();
     assert.ok(metres(sketch.points[1], junction) < 60, 'Đỉnh giữa nằm tại nút Ngã Tư Sở');
+    assert.deepEqual(sketch.curves, [{ point: 1, radius: 600, spiral: 20 }]);
     assert.deepEqual(sketch.profile[1], { sta: top, elev: 14, curve_length: 110 });
     await page.getByTestId('drawing-viewer').waitFor({ timeout: 30000 });
 

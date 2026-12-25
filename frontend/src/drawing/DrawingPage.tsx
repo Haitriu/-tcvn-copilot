@@ -6,7 +6,8 @@ import { MapViewer } from "./MapViewer";
 import { PlacementPanel, type Pair, type Picker } from "./PlacementPanel";
 import { BridgeForm } from "./BridgeForm";
 import type { BridgeFile } from "./bridge";
-import { parseProfile, ProfileTable, profileError, routeLength, type ProfileRow } from "./ProfileTable";
+import { CurveTable, curvedLine, curveError, parseCurves, routeLength, type CurveRow } from "./CurveTable";
+import { parseProfile, ProfileTable, profileError, type ProfileRow } from "./ProfileTable";
 import { ClearancePanel, type ClearanceFinding, type Obstacle } from "./ClearancePanel";
 import { DxfPick } from "./DxfPick";
 import { ReviewSummary } from "./ReviewSummary";
@@ -78,6 +79,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
   const [tool,setTool]=useState<"pan"|"boundary"|"route">("pan");
   const [dims,setDims]=useState({lanes:"2",lane_width:"3.5",z_start:"",z_end:""});
   const [profile,setProfile]=useState<ProfileRow[]>([]);
+  const [curves,setCurves]=useState<CurveRow[]>([]);
   const [confirmed,setConfirmed]=useState(false);
   const route=mode==="image"&&trace.length>=2&&anchors.length===2?locate(trace,anchors[0],anchors[1]):anchors;
   function pick(point:XY){
@@ -88,7 +90,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
   }
   function switchMode(next:typeof mode){
     if(mode!==next)setFilename("");if(next!=="pdf")setPdfFile(undefined);if(next!=="file")setDxf(undefined);
-    setMode(next);setAnchors([]);setTrace([]);setProfile([]);setConfirmed(false);setTool(next==="file"?"pan":"route");setError("");
+    setMode(next);setAnchors([]);setTrace([]);setProfile([]);setCurves([]);setConfirmed(false);setTool(next==="file"?"pan":"route");setError("");
   }
   const controller = useRef<AbortController>();
   const heading = useRef<HTMLDivElement>(null);
@@ -151,7 +153,7 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
         setFilename(info.filename);
       }else if(prepare && mode!=="file"){
         const info=await sendSketch(id,{source:mode,points:route,lanes:Number(dims.lanes),lane_width:Number(dims.lane_width),
-          z_start:Number(dims.z_start),z_end:Number(dims.z_end),profile:parseProfile(profile),confirmed});
+          z_start:Number(dims.z_start),z_end:Number(dims.z_end),profile:parseProfile(profile),curves:parseCurves(route,curves),confirmed});
         setFilename(info.filename);
       }
       if(prepare && area.length>=3)await sendArea(id,area);
@@ -278,10 +280,10 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
           <button className={tool==="pan"?"p":"s"} onClick={()=>setTool("pan")}>Di chuyển</button>
           <button className={tool==="boundary"?"p":"s"} onClick={()=>setTool("boundary")}>Khoanh vùng · {area.length}</button>
           {mode!=="file"&&<button className={tool==="route"?"p":"s"} onClick={()=>setTool("route")}>{mode==="map"?"Vẽ tuyến":"Đặt hai mốc"} · {anchors.length}</button>}
-          {tool!=="pan"&&<><button className="s" onClick={()=>{setConfirmed(false);(tool==="route"?setAnchors:setArea)(a=>a.slice(0,-1));}}>Hoàn tác</button>
-          <button className="s" onClick={()=>{setConfirmed(false);(tool==="route"?setAnchors:setArea)([]);}}>Xóa {tool==="boundary"?"vùng":mode==="map"?"tuyến":"mốc"}</button></>}
+          {tool!=="pan"&&<><button className="s" onClick={()=>{setConfirmed(false);if(tool==="route")setCurves(c=>c.slice(0,Math.max(0,anchors.length-3)));(tool==="route"?setAnchors:setArea)(a=>a.slice(0,-1));}}>Hoàn tác</button>
+          <button className="s" onClick={()=>{setConfirmed(false);if(tool==="route")setCurves([]);(tool==="route"?setAnchors:setArea)([]);}}>Xóa {tool==="boundary"?"vùng":mode==="map"?"tuyến":"mốc"}</button></>}
         </div>}
-        <SiteMap province={province} area={area} points={route} line={mode==="pdf"?pdf?.line??[]:mode==="file"&&dxf?dxf.chosen?.line??[]:undefined} onPoint={pick}/>
+        <SiteMap province={province} area={area} points={route} line={mode==="pdf"?pdf?.line??[]:mode==="file"&&dxf?dxf.chosen?.line??[]:mode==="map"&&curves.some(c=>c.radius.trim())?curvedLine(route,curves):undefined} onPoint={pick}/>
         <p className="muted">{id?"Kéo để di chuyển, cuộn để phóng to. Vùng cam tự khép từ 3 điểm. Tim tuyến màu xanh.":"Chọn khu vực để xem bản đồ. Kiểm tra lại mã EPSG của hồ sơ trước khi tạo dự án."}</p>
       </div>
       {id&&<fieldset disabled={!!busy} className="site-form"><h2>2. Phương án tuyến</h2>
@@ -308,14 +310,15 @@ export default function DrawingPage({ canWrite,userId }: { canWrite: boolean;use
               <input type="number" step={i===0?1:0.01} value={dims[key]} onChange={e=>{setDims({...dims,[key]:e.target.value});setConfirmed(false);}}/>
             </label>)}
         </div>
-        <ProfileTable points={route} zStart={dims.z_start} zEnd={dims.z_end} rows={profile} onChange={rows=>{setProfile(rows);setConfirmed(false);}}/>
-        <p className="msg warning">Mô hình sơ bộ, trắc dọc {profile.length?"theo các đỉnh bạn nhập":"nối thẳng hai cao độ"}, mặt đường phẳng. Chưa thiết kế cong nằm, lề. Cầu khai báo sau khi dựng tuyến, ở thẻ “Đặt cầu”.</p>
+        {mode==="map"&&<CurveTable points={route} rows={curves} onChange={rows=>{setCurves(rows);setConfirmed(false);}}/>}
+        <ProfileTable length={routeLength(route,curves)} zStart={dims.z_start} zEnd={dims.z_end} rows={profile} onChange={rows=>{setProfile(rows);setConfirmed(false);}}/>
+        <p className="msg warning">Mô hình sơ bộ, trắc dọc {profile.length?"theo các đỉnh bạn nhập":"nối thẳng hai cao độ"}, mặt đường phẳng. Chưa có siêu cao và lề. Cầu khai báo sau khi dựng tuyến, ở thẻ “Đặt cầu”.</p>
         <label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Tôi đã kiểm tra vị trí, nét tuyến và thông số.</label>
         </>}
         {area.length>0&&area.length<3&&<p>Chọn thêm điểm để khép vùng hoặc xóa vùng.</p>}
         <RuleModeSelect value={ruleMode} onChange={setRuleMode}/>
         <button className="p" data-testid="drawing-process" disabled={!!busy||(area.length>0&&area.length<3)||
-          (mode==="file"?!filename:mode==="pdf"?!pdf?.body||!confirmed:(!confirmed||route.length<2||Object.values(dims).some(v=>!v.trim())||(profile.length>0&&!!profileError(profile,routeLength(route)))||
+          (mode==="file"?!filename:mode==="pdf"?!pdf?.body||!confirmed:(!confirmed||route.length<2||Object.values(dims).some(v=>!v.trim())||(profile.length>0&&!!profileError(profile,routeLength(route,curves)))||!!curveError(route,curves)||
           (mode==="image"&&(trace.length<2||anchors.length!==2))))} onClick={()=>void process()}>{mode==="file"?"Xử lý bản vẽ":"Dựng 2D, 3D và rà soát"}</button>
       </fieldset>}
     </div>}
