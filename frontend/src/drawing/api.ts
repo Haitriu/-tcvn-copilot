@@ -76,11 +76,14 @@ export interface DxfCandidate {
 }
 export interface DxfPlan { default_layer: boolean; candidates: DxfCandidate[]; warnings: string[] }
 
-/** Danh sách nét DXF hoặc tuyến IFC để người dùng chọn tim tuyến. */
+/** Tệp ghi sẵn từng tuyến có tên, khác DXF chỉ có nét vẽ. */
+export const hasRoutes = (file: File) => /\.(ifc|xml)$/i.test(file.name);
+
+/** Danh sách nét DXF hoặc tuyến IFC, LandXML để người dùng chọn tim tuyến. */
 export function readPlan(id: string, file: File) {
   const data = new FormData();
   data.append("file", file);
-  return postForm<DxfPlan>(`${root}/${id}/${isIfc(file) ? "ifc" : "dxf"}-plan`, data);
+  return postForm<DxfPlan>(`${root}/${id}/${isIfc(file) ? "ifc" : hasRoutes(file) ? "landxml" : "dxf"}-plan`, data);
 }
 export function uploadFile(id: string, file: File, centerline?: DxfCandidate) {
   const data = new FormData();

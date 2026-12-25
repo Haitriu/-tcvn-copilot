@@ -1,5 +1,7 @@
-"""Đọc tuyến đầu tiên của LandXML 1.1 hoặc 1.2, cảnh báo nằm trong RoadModel.source.warnings."""
+"""Đọc một tuyến của LandXML 1.1 hoặc 1.2, cảnh báo nằm trong RoadModel.source.warnings."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from math import atan2, degrees, dist, isclose, isfinite, sqrt
 from pathlib import Path
 
@@ -17,12 +19,14 @@ from app.drawing.models import (
     TypicalSection,
     VerticalPoint,
 )
+from app.drawing.parsers.dxf import DxfPlan, road_candidate
 from lxml import etree as ET
 
 _NS = "{http://www.landxml.org/schema/LandXML-1.2}"
 # Hai bản này định nghĩa tuyến, đơn vị và siêu cao giống hệt nhau. Bản 1.0 khác nên chưa nhận.
 _NS_11 = "{http://www.landxml.org/schema/LandXML-1.1}"
 _METRES = {"meter": 1.0, "foot": 0.3048, "USSurveyFoot": 1200 / 3937}
+_MAX_LISTED = 200
 _LENGTH_ATTRS = ("staStart", "length", "radius", "radiusStart", "radiusEnd", "lengthIn", "lengthOut")
 _LENGTH_TEXTS = {"Start", "End", "PVI", "ParaCurve", "CircCurve", "UnsymParaCurve"}
 _LENGTH_LABELS = {"staFrom", "staTo", "laneWidth", "shoulderWidth", "medianWidth"}
@@ -356,14 +360,18 @@ def _check_position(model: RoadModel, alignment: ET._Element) -> None:
         )
 
 
-def parse_landxml(
-    source: bytes | str | Path,
-    project: Project | None = None,
-    *,
-    crs: str | None = None,
-    design_speed_kmh: int = 100,
-) -> RoadModel:
-    """Đọc bytes hoặc đường dẫn. Thông tin dự án truyền vào được ưu tiên."""
+@contextmanager
+def _guard() -> Iterator[None]:
+    try:
+        yield
+    except LandXMLError:
+        raise
+    except (ET.XMLSyntaxError, OSError, ValueError, OverflowError) as exc:
+        raise LandXMLError("Không đọc được LandXML, hãy kiểm tra tệp và số liệu") from exc
+
+
+def _open(data: bytes) -> tuple[ET._Element, str, list[ET._Element]]:
+    """Gốc tài liệu, đơn vị chiều dài và mọi tuyến có bình đồ."""
     parser = ET.XMLParser(
         resolve_entities=False,
         no_network=True,
@@ -372,41 +380,104 @@ def parse_landxml(
         remove_comments=True,
         remove_pis=True,
     )
-    try:
+    root = ET.fromstring(data, parser)
+    if root.getroottree().docinfo.doctype:
+        raise LandXMLError("Không cho phép DTD trong LandXML")
+    if root.tag == _NS_11 + "LandXML":
+        for node in root.iter(_NS_11 + "*"):
+            node.tag = _NS + ET.QName(node).localname
+    if root.tag != _NS + "LandXML" or root.get("version", "1.2") not in ("1.1", "1.2"):
+        raise LandXMLError("Cần tài liệu LandXML 1.1 hoặc 1.2 đúng không gian tên")
+    units = root.find(f"{_NS}Units/*")
+    unit = units.get("linearUnit") if units is not None else None
+    if unit not in _METRES:
+        raise LandXMLError(f"Đơn vị chiều dài {unit or 'không ghi rõ'} chưa đọc được, cần mét hoặc feet")
+    alignments = root.findall(f"{_NS}Alignments/{_NS}Alignment")
+    if not alignments:
+        raise LandXMLError("Thiếu Alignment trong LandXML")
+    return root, unit, alignments
+
+
+def _name(alignment: ET._Element, part: int) -> str:
+    return (alignment.get("name") or "").strip() or f"Tuyến {part}"
+
+
+def _road(alignment: ET._Element, unit: str, project: Project, warnings: list[str], file: str) -> RoadModel:
+    if unit != "meter":
+        _to_metres(alignment, _METRES[unit])
+        warnings.append(f"Tệp dùng đơn vị {unit}, đã đổi mọi kích thước sang mét. Hãy đối chiếu vị trí trên bản đồ.")
+    sta = _number(alignment.get("staStart", "0"), "staStart")
+    horizontal = _horizontal(alignment, sta)
+    vertical = _vertical(alignment, warnings)
+    sections = [_section(f) for f in alignment.findall(f"{_NS}Feature[@code='TypicalSection']")]
+    superelevation = _superelevation(alignment, horizontal, sections, warnings)
+    if alignment.find(_NS + "StaEquation") is not None:
+        warnings.append("Tệp có lý trình gãy (StaEquation). Hệ thống dùng lý trình liên tục từ đầu tuyến, hãy đối chiếu.")
+    if len(vertical) < 2:
+        warnings.append("Thiếu dữ liệu trắc dọc (Profile)")
+    if not sections:
+        warnings.append("Thiếu mặt cắt ngang điển hình (TypicalSection)")
+    model = RoadModel(
+        project=project,
+        alignment=Alignment(
+            start_station=sta, horizontal=horizontal, vertical=vertical, superelevation=superelevation
+        ),
+        typical_sections=sections,
+        source=Source(file=file, format="landxml", warnings=warnings),
+    )
+    _check_position(model, alignment)
+    return model
+
+
+def read_landxml_plan(data: bytes, project: Project) -> DxfPlan:
+    """Liệt kê các tuyến để người dùng chọn. `part` là thứ tự tuyến trong tệp, `layer` là tên tuyến."""
+    with _guard():
+        _, unit, alignments = _open(data)
+    plan = DxfPlan(default_layer=len(alignments) == 1, candidates=[], warnings=[])
+    if len(alignments) > _MAX_LISTED:
+        plan.warnings.append(f"Có {len(alignments)} tuyến, chỉ liệt kê {_MAX_LISTED} tuyến đầu.")
+    skipped = []
+    for part, alignment in enumerate(alignments[:_MAX_LISTED], start=1):
+        try:
+            with _guard():
+                model = _road(alignment, unit, project, [], "")
+        except LandXMLError as exc:
+            if len(alignments) == 1:
+                raise
+            skipped.append(f"{_name(alignment, part)} ({exc})")
+            continue
+        plan.candidates.append(road_candidate(model, _name(alignment, part), part))
+    if skipped:
+        more = f" và {len(skipped) - 5} tuyến khác" if len(skipped) > 5 else ""
+        plan.warnings.append(f"Không dùng được {len(skipped)} tuyến: {'; '.join(skipped[:5])}{more}.")
+    return plan
+
+
+def parse_landxml(
+    source: bytes | str | Path,
+    project: Project | None = None,
+    *,
+    crs: str | None = None,
+    design_speed_kmh: int = 100,
+    part: int | None = None,
+) -> RoadModel:
+    """Đọc bytes hoặc đường dẫn. Thông tin dự án truyền vào được ưu tiên.
+
+    `part`: thứ tự tuyến theo `read_landxml_plan`. Bỏ trống thì lấy tuyến đầu và cảnh báo khi có nhiều tuyến.
+    """
+    with _guard():
         path = None if isinstance(source, bytes) else Path(source)
-        root = ET.fromstring(path.read_bytes() if path else source, parser)
-        if root.getroottree().docinfo.doctype:
-            raise LandXMLError("Không cho phép DTD trong LandXML")
-        if root.tag == _NS_11 + "LandXML":
-            for node in root.iter(_NS_11 + "*"):
-                node.tag = _NS + ET.QName(node).localname
-        if root.tag != _NS + "LandXML" or root.get("version", "1.2") not in ("1.1", "1.2"):
-            raise LandXMLError("Cần tài liệu LandXML 1.1 hoặc 1.2 đúng không gian tên")
-        units = root.find(f"{_NS}Units/*")
-        unit = units.get("linearUnit") if units is not None else None
-        if unit not in _METRES:
-            raise LandXMLError(f"Đơn vị chiều dài {unit or 'không ghi rõ'} chưa đọc được, cần mét hoặc feet")
-        alignments = root.findall(f"{_NS}Alignments/{_NS}Alignment")
-        if not alignments:
-            raise LandXMLError("Thiếu Alignment trong LandXML")
-        alignment = alignments[0]
+        root, unit, alignments = _open(path.read_bytes() if path else source)
+        if part is not None and not 1 <= part <= len(alignments):
+            raise LandXMLError(f"Tệp có {len(alignments)} tuyến, không có tuyến thứ {part}")
+        alignment = alignments[(part or 1) - 1]
         warnings = []
         if len(alignments) > 1:
-            warnings.append("Có nhiều tuyến, chỉ đọc Alignment đầu tiên")
-        if unit != "meter":
-            _to_metres(alignment, _METRES[unit])
-            warnings.append(f"Tệp dùng đơn vị {unit}, đã đổi mọi kích thước sang mét. Hãy đối chiếu vị trí trên bản đồ.")
-        sta = _number(alignment.get("staStart", "0"), "staStart")
-        horizontal = _horizontal(alignment, sta)
-        vertical = _vertical(alignment, warnings)
-        sections = [_section(f) for f in alignment.findall(f"{_NS}Feature[@code='TypicalSection']")]
-        superelevation = _superelevation(alignment, horizontal, sections, warnings)
-        if alignment.find(_NS + "StaEquation") is not None:
-            warnings.append("Tệp có lý trình gãy (StaEquation). Hệ thống dùng lý trình liên tục từ đầu tuyến, hãy đối chiếu.")
-        if len(vertical) < 2:
-            warnings.append("Thiếu dữ liệu trắc dọc (Profile)")
-        if not sections:
-            warnings.append("Thiếu mặt cắt ngang điển hình (TypicalSection)")
+            warnings.append(
+                f"Tệp có {len(alignments)} tuyến, đang dùng tuyến {_name(alignment, part)}."
+                if part
+                else "Có nhiều tuyến, chỉ đọc Alignment đầu tiên"
+            )
         if project is None:
             system = root.find(_NS + "CoordinateSystem")
             if not crs and system is not None:
@@ -420,17 +491,4 @@ def parse_landxml(
                 road_class="cao_toc",
                 terrain="dong_bang",
             )
-        model = RoadModel(
-            project=project,
-            alignment=Alignment(
-                start_station=sta, horizontal=horizontal, vertical=vertical, superelevation=superelevation
-            ),
-            typical_sections=sections,
-            source=Source(file=path.name if path else "landxml.xml", format="landxml", warnings=warnings),
-        )
-        _check_position(model, alignment)
-        return model
-    except LandXMLError:
-        raise
-    except (ET.XMLSyntaxError, OSError, ValueError, OverflowError) as exc:
-        raise LandXMLError("Không đọc được LandXML, hãy kiểm tra tệp và số liệu") from exc
+        return _road(alignment, unit, project, warnings, path.name if path else "landxml.xml")

@@ -85,7 +85,7 @@ class Upload(BaseModel):
     sketch: bool = False
     # Mô hình tuyến do hệ thống dựng và người dùng đã xác nhận (phương án được áp dụng, bình đồ PDF).
     road_model: bool = False
-    # Nét DXF người dùng chọn làm tim tuyến; bỏ trống thì dùng cả lớp TIM_TUYEN. Với IFC, `part` là thứ tự tuyến.
+    # Nét DXF người dùng chọn làm tim tuyến; bỏ trống thì dùng cả lớp TIM_TUYEN. Với IFC và LandXML, `part` là thứ tự tuyến.
     layer: str | None = None
     part: int | None = None
 
@@ -194,7 +194,7 @@ def read_model(store: Storage, key: str, revision: str) -> RoadModel:
     elif info.is_ifc:
         model = parse_ifc(data, project, part=info.part)
     else:
-        model = parse_landxml(data, project)
+        model = parse_landxml(data, project, part=info.part)
     model.source.file = info.filename
     return model
 
