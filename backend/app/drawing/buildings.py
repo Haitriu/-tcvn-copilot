@@ -17,7 +17,7 @@ from shapely.geometry.base import BaseGeometry
 from shapely.ops import nearest_points, unary_union
 from shapely.strtree import STRtree
 
-from app.drawing.corridor import _GROUPS
+from app.drawing.earthwork import _half_width
 from app.drawing.geo import _transformer, to_wgs84
 from app.drawing.geometry import point_at
 from app.drawing.models import LineString, RoadModel
@@ -92,13 +92,20 @@ def _widths(model: RoadModel, sta: float) -> tuple[float, float] | None:
     section = next((s for s in model.typical_sections if s.sta_from <= sta <= s.sta_to), None)
     if section is None:
         return None
-    left = right = 0.0
-    for e in section.elements:
-        if e.name in _GROUPS:
-            width = e.width * (e.count or 1)
-            left += {"left": width, "both": width, "center": width / 2}.get(e.side, 0)
-            right += {"right": width, "both": width, "center": width / 2}.get(e.side, 0)
-    return left, right
+    return _half_width(section, "left"), _half_width(section, "right")
+
+
+def pavement_m2(model: RoadModel) -> float | None:
+    """Diện tích mặt đường theo mặt cắt, tính cả phần trên cầu; None khi có đoạn thiếu mặt cắt."""
+    total = 0.0
+    for s, t in pairwise(_stations(model)):
+        if t - s < 1e-3:
+            continue  # sai số làm tròn ở mép mặt cắt, không phải đoạn thiếu mặt cắt
+        widths = _widths(model, (s + t) / 2)
+        if widths is None:
+            return None
+        total += sum(widths) * (t - s)
+    return round(total, 1)
 
 
 def _road(model: RoadModel) -> tuple[Line, list[float], list[BaseGeometry], float]:

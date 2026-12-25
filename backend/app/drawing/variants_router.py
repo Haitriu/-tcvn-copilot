@@ -19,6 +19,7 @@ from app.drawing.buildings import (
     RouteBuildings,
     SearchArea,
     house_counter,
+    pavement_m2,
     route_buildings,
     search_area,
     search_line,
@@ -54,6 +55,9 @@ class VariantsResult(Proposal):
     # Đào đắp sơ bộ của bản hiện tại và từng phương án; None khi thiếu địa hình hoặc mặt cắt.
     earthwork: Earthwork | None
     variant_earthworks: list[Earthwork | None]
+    # Diện tích mặt đường (m²); None khi có đoạn thiếu mặt cắt.
+    surface_m2: float | None
+    variant_surfaces: list[float | None]
     # Để trình duyệt hỏi bản đồ nhà ở quanh: tim rút gọn của bản hiện tại rồi tới từng phương án, và bán kính (m).
     search_lines: list[LineString]
     search_reach_m: float
@@ -159,6 +163,8 @@ def propose_variants(
         centerlines=lines,
         earthwork=before,
         variant_earthworks=after,
+        surface_m2=pavement_m2(model),
+        variant_surfaces=[pavement_m2(v.model) for v in proposal.variants],
         search_lines=[search_line(m) for m in (model, *(v.model for v in proposal.variants))],
         search_reach_m=search_reach([model]),
         **proposal.model_dump(),

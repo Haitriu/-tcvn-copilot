@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { postJson, request } from "../api";
 import type { Position, RuleMode } from "./api";
 import type { Obstacle } from "./ClearancePanel";
+import { CostCompare } from "./CostCompare";
 import { ProfileCompare, type Pvi } from "./ProfileCompare";
 import { askMap, RouteHouses, type Known } from "./RouteHouses";
 
@@ -19,6 +20,7 @@ interface Found {
   revision: string; found: boolean; message: string; label: string; runs: number; fail_count: number;
   variants: Variant[]; notes: string[]; centerlines: { coordinates: Position[] }[];
   earthwork: Earthwork | null; variant_earthworks: (Earthwork | null)[];
+  surface_m2: number | null; variant_surfaces: (number | null)[];
   search_lines: { coordinates: Position[] }[]; search_reach_m: number;
 }
 interface Revision { id: string; filename: string; created_at: string; current: boolean }
@@ -54,6 +56,16 @@ function Volumes({ before, after }: { before: Earthwork | null; after: Earthwork
   {partial && <p className="msg warning">Chỉ tính được {number.format(before.covered_m)} m (bản đang xem) và {number.format(after.covered_m)} m (phương án)
     trong {number.format(before.length_m)} m, nên hai cột không so được trực tiếp.</p>}
   <p className="muted">Địa hình là mô hình bề mặt 30 m. Chỉ để so các phương án, không dùng lập dự toán.</p></div>;
+}
+
+/** Khối lượng để tính tiền, làm tròn giống bảng đào đắp. */
+function quantities(data: Found) {
+  const row = (label: string, e: Earthwork | null, surface: number | null, houses?: number | null) => ({
+    label, surface, houses: houses ?? null, cut: e && Math.round(e.cut_m3 / 100) * 100, fill: e && Math.round(e.fill_m3 / 100) * 100,
+    partial: !!e && e.covered_m / e.length_m < 0.999,
+  });
+  return [row("Bản đang xem", data.earthwork, data.surface_m2, data.variants[0]?.houses_before),
+    ...data.variants.map((v, i) => row(`Phương án ${v.rank}`, data.variant_earthworks[i], data.variant_surfaces[i], v.houses_after))];
 }
 
 function Rules({ label, items }: { label: string; items: Ref[] }) {
@@ -187,6 +199,7 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onHo
           lines={found!.data.search_lines.map(l => l.coordinates)} reach={found!.data.search_reach_m} known={found!.known} disabled={disabled} onHouses={onHouses}/>
         {variant.houses_after != null && variant.houses_before != null && variant.houses_after > variant.houses_before &&
           <p className="msg warning">Phương án này ít vi phạm hơn nhưng chạm nhiều nhà hơn bản đang xem ({variant.houses_before} → {variant.houses_after}). Hãy so với các phương án khác.</p>}
+        <CostCompare rows={quantities(found!.data)} chosen={found!.data.variants.indexOf(variant) + 1}/>
         <Rules label="Hết vi phạm" items={variant.resolved}/>
         <Rules label="Còn lại" items={variant.remaining}/>
         <Rules label="Mới phát sinh" items={variant.new}/>

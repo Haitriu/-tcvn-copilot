@@ -12,6 +12,7 @@ from app.drawing.buildings import (
     Building,
     KnownBuildings,
     house_counter,
+    pavement_m2,
     route_buildings,
     search_area,
     search_line,
@@ -72,6 +73,17 @@ def test_counts_by_the_real_width_of_each_side() -> None:
     assert {h.id: h.distance_m for h in found.near} == {"phai-sat": 0.5, "trai-sat": 0.5}
     assert [h.station for h in found.touched] == pytest.approx([50, 100, 150], abs=4.1)
     assert all(h.distance_m == 0 for h in found.touched) and found.width_missing_m == 0
+
+
+def test_pavement_area_follows_the_sections() -> None:
+    model = _straight()
+    assert pavement_m2(model) == 200 * (8 + 11)
+    first = model.typical_sections[0]
+    narrow = _section(120, 200, SectionElement(name="lan_xe", side="both", count=1, width=3.5))
+    model.typical_sections = [first.model_copy(update={"sta_to": 120}), narrow]
+    assert pavement_m2(model) == 120 * 19 + 80 * 7
+    model.typical_sections = [first.model_copy(update={"sta_to": 120})]
+    assert pavement_m2(model) is None
 
 
 def test_stretch_without_section_only_checks_the_centreline() -> None:
@@ -226,6 +238,8 @@ def test_api_counts_current_and_variants_without_writing(db: Session, settings: 
         shifted = client.post(url, headers=headers, json={"budget": 400, "bounds": {"ip_shift_max_m": 150}}).json()
         assert len(shifted["search_lines"]) == len(shifted["variants"]) + 1 and shifted["search_reach_m"] > REACH_M
         model = parse_landxml(DEFAULT_DIR / "tuyen_mau.xml")
+        assert shifted["surface_m2"] == pavement_m2(model) and len(shifted["variant_surfaces"]) == len(shifted["variants"])
+        assert all(shifted["variant_surfaces"])
         moved = RoadModel.model_validate(shifted["variants"][0]["model"])
         houses = []
         for name, road in (("cu", model), ("moi", moved)):
