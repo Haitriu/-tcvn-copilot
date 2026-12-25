@@ -23,6 +23,7 @@ from app.drawing.legal_router import router as legal_router
 from app.drawing.pdf_router import router as pdf_plan_router
 from app.drawing.report_html import router as report_html_router
 from app.drawing.router import router as drawing_router
+from app.drawing.supplement_router import router as supplement_router
 from app.drawing.variants_router import router as variants_router
 from app.infra.router import router as placement_router
 from app.jobs.models import Job
@@ -97,7 +98,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(admin_router)
     application.include_router(jobs_router)
     application.include_router(api_router)
-    for project_router in (drawing_router, variants_router, legal_router, report_html_router, placement_router, pdf_plan_router):
+    for project_router in (drawing_router, variants_router, legal_router, report_html_router, placement_router, pdf_plan_router, supplement_router):
         application.include_router(project_router, dependencies=[Depends(own_project)])
     application.include_router(traffic_router)
     application.include_router(knowledge_router)

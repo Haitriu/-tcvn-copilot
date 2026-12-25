@@ -71,11 +71,12 @@ class Sketch(BaseModel):
     curves: list[SketchCurve] = Field(default=[], max_length=118)
 
 
-def _vertical(sketch: Sketch, length: float) -> list[VerticalPoint]:
+def vertical_points(z_start: float, z_end: float, profile: list[ProfilePoint], length: float) -> list[VerticalPoint]:
+    """Trắc dọc từ cao độ hai đầu và các đỉnh giữa, lý trình tính từ đầu tuyến."""
     points = [
-        VerticalPoint(sta=0, elev=sketch.z_start),
-        *(VerticalPoint(**p.model_dump()) for p in sketch.profile),
-        VerticalPoint(sta=length, elev=sketch.z_end),
+        VerticalPoint(sta=0, elev=z_start),
+        *(VerticalPoint(**p.model_dump()) for p in profile),
+        VerticalPoint(sta=length, elev=z_end),
     ]
     for i, p in enumerate(points[1:-1], 1):
         if not 0 < p.sta < length:
@@ -250,7 +251,7 @@ def build_sketch(sketch: Sketch, project: Project) -> RoadModel:
         )
     return model.model_copy(update={
         "alignment": model.alignment.model_copy(
-            update={"vertical": _vertical(sketch, length), "superelevation": superelevation}),
+            update={"vertical": vertical_points(sketch.z_start, sketch.z_end, sketch.profile, length), "superelevation": superelevation}),
         "typical_sections": [flat_section(length, sketch.lanes, sketch.lane_width)],
         "source": source,
     })

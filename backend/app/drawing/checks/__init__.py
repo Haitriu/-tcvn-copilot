@@ -260,11 +260,24 @@ class Evaluation(NamedTuple):
     outcomes: list[RuleOutcome]
 
 
+_SECTION_ELEMENTS = {
+    "lane_width_min": ("lan_xe", "làn xe"),
+    "lane_count_min": ("lan_xe", "làn xe"),
+    "shoulder_width_min": ("lan_dung_khan_cap", "lề hoặc làn dừng khẩn cấp"),
+    "median_width_min": ("dai_phan_cach", "dải phân cách"),
+}
+
+
 def _missing_input(model: RoadModel, rule: Rule) -> str | None:
     if rule.id.startswith("V-") and len(model.alignment.vertical) < 2:
         return "Thiếu trắc dọc."
     if rule.id.startswith("X-") and not model.typical_sections:
         return "Thiếu mặt cắt ngang điển hình."
+    if rule.check in _SECTION_ELEMENTS:
+        # Không khai thì chưa biết có hay không, khác với khai mà hẹp hơn ngưỡng.
+        name, label = _SECTION_ELEMENTS[rule.check]
+        if not any(e.name == name for s in model.typical_sections for e in s.elements):
+            return f"Mặt cắt chưa khai {label}."
     lines = [e for e in model.alignment.horizontal if isinstance(e, Line) and e.length > 0]
     curved = any(isinstance(e, (Arc, Spiral)) for e in model.alignment.horizontal)
     if rule.check in _CURVE_CHECKS and not curved and any(_turns(a, b) for a, b in pairwise(lines)):

@@ -220,3 +220,9 @@ main:has(.pdf-plan) { max-width: 1500px; }
 .sight-panel :is(button, input) { min-height: 44px; }
 .sight-panel caption { text-align: left; font-weight: 600; padding: 6px 0; }
 .sight-panel [data-status=short] strong { color: #a61b1b; }
+.supplement summary { min-height: 44px; display: flex; align-items: center; font-weight: 600; cursor: pointer; }
+.supplement summary::before { content: "▸"; margin-right: 8px; }
+.supplement[open] summary::before { content: "▾"; }
+.supplement fieldset { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 0; padding: 0; border: 0; }
+.supplement .check { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.supplement :is(.site-dims input, button) { min-height: 44px; }

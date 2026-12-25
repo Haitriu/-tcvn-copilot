@@ -36,6 +36,7 @@ from app.drawing.parsers.ifc import parse_ifc
 from app.drawing.parsers.landxml import parse_landxml
 from app.drawing.rules import load_rules, rules_path
 from app.drawing.sketch import Sketch, build_sketch
+from app.drawing.supplement import Supplement, apply_supplement
 from app.jobs import queue
 from app.jobs.errors import format_job_error
 from app.jobs.models import Job
@@ -88,6 +89,8 @@ class Upload(BaseModel):
     # Nét DXF người dùng chọn làm tim tuyến; bỏ trống thì dùng cả lớp TIM_TUYEN. Với IFC và LandXML, `part` là thứ tự tuyến.
     layer: str | None = None
     part: int | None = None
+    # Mặt cắt, trắc dọc người dùng khai vì bản vẽ không ghi.
+    supplement: Supplement | None = None
 
     @property
     def processable(self) -> bool:
@@ -145,6 +148,7 @@ def upload(
     attachments: Mapping[str, bytes] | None = None,
     layer: str | None = None,
     part: int | None = None,
+    supplement: Supplement | None = None,
 ) -> str:
     """Ghi phiên bản mới rồi mới đặt làm hiện hành. `attachments` là tệp truy vết đi kèm (bản gốc, phiếu xác nhận)."""
     revision = uuid4().hex
@@ -157,6 +161,7 @@ def upload(
         contains_xml_markup=b"<" in data,
         layer=layer,
         part=part,
+        supplement=supplement,
     )
     store.write(f"{key}/{revision}/{info.input_name}", data)
     store.write(f"{key}/{revision}/upload.json", info.model_dump_json().encode())
@@ -185,6 +190,11 @@ def read_model(store: Storage, key: str, revision: str) -> RoadModel:
     project = project_for(store, key)
     info = upload_info(store, key, revision)
     data = store.read(f"{key}/{revision}/{info.input_name}")
+    model = read_input(info, data, project)
+    return apply_supplement(model, info.supplement) if info.supplement else model
+
+
+def read_input(info: Upload, data: bytes, project: Project) -> RoadModel:
     if info.road_model:
         return RoadModel.model_validate_json(data)
     if info.sketch:

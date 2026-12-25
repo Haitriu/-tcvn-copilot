@@ -166,7 +166,7 @@ export function BridgeForm({ id, drawing, bridge, version, onBridge, onStudio }:
     {state?.note && <p className="msg warning" role="alert">{state.note}</p>}
     {draft.assumed && <p className="msg warning">Cầu này còn dùng số giả định. Khi đã thay bằng số của hồ sơ, <label className="check"><input type="checkbox" checked={false} onChange={() => setDraft({ ...draft, assumed: false })}/> đánh dấu là số liệu thật</label>.</p>}
     {(draft.spans.some(s => s.shape) || draft.barrier) && <p className="msg info">Cầu này có mặt cắt dầm, xà mũ, bệ, cọc hoặc lan can đã khai trong Xưởng 3D. Dựng lại ở đây vẫn giữ các chi tiết đó.</p>}
-    {missing ? <p className="msg warning">Tuyến chưa có {missing} nên chưa dựng được cầu. Bổ sung {missing} vào bản vẽ rồi chạy lại.</p> : <>
+    {missing ? <p className="msg warning">Tuyến chưa có {missing} nên chưa dựng được cầu. Khai thêm ở khung “Bản vẽ không có…” phía trên, hoặc bổ sung vào bản vẽ rồi tải lại.</p> : <>
       <p>Tuyến dài {metres(end - alignment.start_station)} m và đã đúng tọa độ, chỉ cần nhập cầu nằm ở đâu. Hệ thống không tự điền kích thước.</p>
       {state && !!state.bridges.length && !state.declaration && <p className="msg info">Dự án đang dùng cầu {state.bridges[0]} từ tệp JSON. Dựng cầu ở đây sẽ thay mô hình đó.</p>}
       <fieldset disabled={!!busy}>
