@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { postJson, request } from "../api";
 import type { Position, RuleMode } from "./api";
+import type { Obstacle } from "./ClearancePanel";
 import { ProfileCompare, type Pvi } from "./ProfileCompare";
+import { RouteHouses } from "./RouteHouses";
 
 interface Ref { rule_id: string; title: string; sta_from: number; sta_to: number }
 interface Variant {
@@ -16,6 +18,7 @@ interface Found {
   revision: string; found: boolean; message: string; label: string; runs: number; fail_count: number;
   variants: Variant[]; notes: string[]; centerlines: { coordinates: Position[] }[];
   earthwork: Earthwork | null; variant_earthworks: (Earthwork | null)[];
+  search_lines: { coordinates: Position[] }[]; search_reach_m: number;
 }
 interface Revision { id: string; filename: string; created_at: string; current: boolean }
 
@@ -56,9 +59,11 @@ function Rules({ label, items }: { label: string; items: Ref[] }) {
   return <p><strong>{label}:</strong> {items.length ? items.map(r => `${r.rule_id} (${r.title})`).join("; ") : "không có"}</p>;
 }
 
-export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onChanged }: {
+export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onHouses, onChanged }: {
   id: string; active: boolean; mode: RuleMode; profile: Pvi[]; busy: boolean;
   onPreview: (line: Position[] | null) => void;
+  /** Nhà mà phương án đang chọn chạm vào, để vẽ lên bản đồ. */
+  onHouses: (items: Obstacle[]) => void;
   /** Bản hiện hành đã đổi. `ready`: kết quả của bản đó đã có sẵn, không cần chạy lại. */
   onChanged: (ready: boolean) => Promise<void>;
 }) {
@@ -141,7 +146,7 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onCh
       {shift.on && keep.horizontal && <label>Dời tối đa (m) <input className="shift-limit" inputMode="decimal" value={shift.limit} onChange={e => setShift({ ...shift, limit: e.target.value })}/></label>}
       <button type="button" className="p" data-testid="variants-search" onClick={() => void search()}>Tìm phương án</button>
     </fieldset>
-    {shift.on && keep.horizontal && <p className="msg warning">Dời đỉnh là đổi vị trí đường. Hệ thống chưa xét nhà cửa, đất đai và giải phóng mặt bằng ở vị trí mới.</p>}
+    {shift.on && keep.horizontal && <p className="msg warning">Dời đỉnh là đổi vị trí đường. Khi tìm, hệ thống chưa tránh nhà cửa và đất đai. Tìm xong, hãy bấm “Đếm nhà trên tuyến” để xem sơ bộ.</p>}
     {status && <p role="status">{status}</p>}
     {error && <p className="msg bad" role="alert">{error}</p>}
     {found && <div data-testid="variants-result">
@@ -167,6 +172,8 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onCh
         {variant.changes.some(c => c.parameter === "pvi_elev" || c.parameter === "vertical_curve") &&
           <ProfileCompare before={profile} after={variant.model.alignment.vertical}/>}
         <Volumes before={found!.data.earthwork} after={found!.data.variant_earthworks[found!.data.variants.indexOf(variant)]}/>
+        <RouteHouses url={base + "/variants/buildings"} revision={found!.data.revision} rank={variant.rank} variants={found!.data.variants}
+          lines={found!.data.search_lines.map(l => l.coordinates)} reach={found!.data.search_reach_m} disabled={disabled} onHouses={onHouses}/>
         <Rules label="Hết vi phạm" items={variant.resolved}/>
         <Rules label="Còn lại" items={variant.remaining}/>
         <Rules label="Mới phát sinh" items={variant.new}/>
