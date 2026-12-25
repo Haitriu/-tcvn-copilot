@@ -308,5 +308,5 @@ def test_missing_parameter_gives_clear_422(client: TestClient, mutate, needle: s
 
 def test_openapi_lists_traffic_estimate_path():
     paths = create_app().openapi()["paths"]
-    assert {path for path in paths if path.startswith("/traffic/")} == {"/traffic/estimate"}
+    assert {path for path in paths if path.startswith("/traffic/")} == {"/traffic/estimate", "/traffic/options"}
     assert set(paths["/traffic/estimate"]) == {"post"}

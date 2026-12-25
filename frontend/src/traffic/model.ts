@@ -51,6 +51,13 @@ export function addArm(form: Form): Form {
   return sorted({ ...form, arms: [...form.arms, arm], movements: [...form.movements, ...extra] });
 }
 
+export type BridgeSpec = Pick<Movement, "length" | "speed" | "capacity">;
+
+/** Đưa đúng các hướng này lên cầu, bỏ các hướng đang chọn trước đó. */
+export function withBridge(form: Form, connections: string[], spec: BridgeSpec, name: string): Form {
+  return { ...form, name, movements: form.movements.map((m) => (connections.includes(connectionId(form, m)) ? { ...m, bridge: true, ...spec } : { ...m, bridge: false })) };
+}
+
 export function removeArm(form: Form, key: number): Form {
   return { ...form, arms: form.arms.filter((a) => a.key !== key), movements: form.movements.filter((m) => m.from !== key && m.to !== key) };
 }
