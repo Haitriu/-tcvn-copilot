@@ -4,6 +4,7 @@ import type { BridgeFile } from "./bridge";
 import { angle, horizontal as isLevel, sides, type Mark, type Side } from "./SectionTools";
 import { metres, profileAt } from "./ProfileChart";
 import { CrossSectionDrawing, downloadSection, useCrossSection } from "./CrossSection";
+import { LongSectionDrawing, downloadLongSection, useLongSection } from "./LongSection";
 
 type Element = { name: string; side: string; width: number; count?: number | null };
 type Section = { sta_from: number; sta_to: number; elements: Element[] };
@@ -95,12 +96,18 @@ function Dimension({ a, b, y, value }: { a: number; b: number; y: number; value:
 }
 
 const labels = ["A","B"];
+const LONG = "Cắt dọc cầu";
 const stationLabel = (x: number) => metres(x,2)+" m";
 export function CadSheet({ id, drawing, bridge, station, cuts, violations, selected, onSelect, onCut, onPick, onSpan, side, view, setView }: Props) {
   const transverse = side==="forward" || side==="back";
   const [zoom,setZoom] = useState(1);
   const cross = useCrossSection(id, station, bridge, drawing, view==="Mặt cắt" && transverse);
   const [saveError, setSaveError] = useState("");
+  const [longSpan, setLongSpan] = useState(0);
+  const [offset, setOffset] = useState("0");
+  const away = offset.trim() ? Number(offset.replace(",",".")) : NaN;
+  const along = view===LONG && !!bridge;
+  const long = useLongSection(id, bridge, away, drawing, along);
   const hatch = useId().replace(/:/g, "");
   const { horizontal, vertical } = drawing.model.alignment;
   const [start,end] = limits(drawing);
@@ -307,10 +314,19 @@ export function CadSheet({ id, drawing, bridge, station, cuts, violations, selec
   const cut=cuts.findIndex(m=>m.station===station && m.side===side);
   return <div className="cad">
     <div className="vis-tools">
-      {["Bình đồ","Trắc dọc","Mặt cắt"].map(t=><button key={t} aria-pressed={view===t} onClick={()=>setView(t)}>{t}</button>)}
+      {["Bình đồ","Trắc dọc","Mặt cắt",...(bridge ? [LONG] : [])].map(t=><button key={t} aria-pressed={view===t} onClick={()=>setView(t)}>{t}</button>)}
       <button onClick={()=>setZoom(zoom===1?1.75:1)}>{zoom===1?"Phóng to":"Vừa tờ"}</button>
       {view==="Mặt cắt" && cross.data && <button onClick={()=>{setSaveError("");
         downloadSection(id,station,bridge).catch(e=>setSaveError("Chưa tải được: "+(e instanceof Error?e.message:e)));}}>Tải DXF</button>}
+      {along && <>
+        <select aria-label="Đoạn cầu cần xem" value={long.data?.spans.some(s=>s.index===longSpan) ? longSpan : 0} onChange={e=>setLongSpan(Number(e.target.value))}>
+          <option value={0}>Cả cầu</option>
+          {long.data?.spans.map(s=><option key={s.index} value={s.index}>Nhịp {s.index}</option>)}
+        </select>
+        <label>Cách tim (m, phải là dương) <input aria-label="Cách tim" inputMode="text" size={5} value={offset} onChange={e=>setOffset(e.target.value)}/></label>
+        {long.data && <button onClick={()=>{setSaveError("");
+          downloadLongSection(id,bridge!,away).catch(e=>setSaveError("Chưa tải được: "+(e instanceof Error?e.message:e)));}}>Tải DXF</button>}
+      </>}
     </div>
     <div className={zoom===1?"paper fit-sheet":"paper"}>
       <svg viewBox="0 0 900 540" data-sheet={view} role="img" aria-label={view} style={{width:zoom*100+"%"}}>
@@ -324,7 +340,9 @@ export function CadSheet({ id, drawing, bridge, station, cuts, violations, selec
         <text className="title" x="44" y="52">{view==="Mặt cắt" && !transverse?"SƠ ĐỒ NGANG":view.toUpperCase()} {view==="Mặt cắt" && transverse && cut>=0 && labels[cut]+"–"+labels[cut]}</text>
         <text x="852" y="50" textAnchor="end">LÝ TRÌNH  /  {stationLabel(station)}</text>
         {end<=start ? <text x="54" y="140">Thiếu phạm vi lý trình.</text> :
-         view==="Bình đồ"?plan():view==="Trắc dọc"?profile():section()}
+         view==="Bình đồ"?plan():view==="Trắc dọc"?profile():along?(long.data ?
+           <LongSectionDrawing data={long.data} span={longSpan} station={station} fill={ink}/> :
+           <text x="55" y="162">{long.error ? "Chưa vẽ được: "+long.error : "Đang tính mặt cắt…"}</text>):section()}
         <text x="40" y="485" className="caption">{bridge?.id ?? "Tuyến"} · {drawing.model.source.file?.slice(0,32) ?? "Chưa rõ tệp"}</text>
         <text x="40" y="508">Xem trước · Không đo từ hình hiển thị</text>
         <text x="525" y="485">ĐƠN VỊ</text><text x="525" y="509" className="caption">mét (m)</text>
@@ -340,5 +358,8 @@ export function CadSheet({ id, drawing, bridge, station, cuts, violations, selec
     {view==="Mặt cắt" && <small className="section-status">{!transverse ?
       "Chỉ có sơ đồ bề rộng ngang tại cọc. Chưa có biên cắt theo hướng này. Không dùng để đo." : cross.data ?
       ["Tính từ mô hình, không phải từ hình 3D.", ...cross.data.warnings].join(" ") : ""}{saveError && " "+saveError}</small>}
+    {along && <small className="section-status">{long.data ? ["Tính từ mô hình, không phải từ hình 3D. Nét đứt là phần nhìn thấy phía sau.",
+      ...(long.data.ground_m===null ? [] : ["Khoảng trống dưới dầm đo tới nền phẳng giả định, không phải tĩnh không theo quy chuẩn."]),
+      ...long.data.warnings].join(" ") : ""}{saveError && " "+saveError}</small>}
   </div>;
 }

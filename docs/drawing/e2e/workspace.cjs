@@ -56,7 +56,7 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
       assert.equal(await viewer.locator('svg .span').count(),5);
       assert.ok(await viewer.getByRole('button',{name:'3D kỹ thuật'}).isDisabled());
       if (process.env.SECTIONS) await require("./sections.cjs")({page,viewer,shot,webgl:false});
-      for(const name of ['Bình đồ','Trắc dọc','Mặt cắt']) {
+      for(const name of ['Bình đồ','Trắc dọc','Mặt cắt','Cắt dọc cầu']) {
         await viewer.getByRole('button',{name,exact:true}).click();
         for(const width of [1440,768,390]) {
           await page.setViewportSize({width,height:900});
@@ -65,9 +65,26 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
           assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0);
         }
       }
+      // Cắt dọc lấy từ máy chủ: xem từng nhịp, dời khỏi tim, báo khi ra ngoài mặt cầu, tải DXF. Đang ở khổ 390.
+      const long=viewer.getByTestId('long-section'), pick=viewer.getByLabel('Đoạn cầu cần xem'), away=viewer.getByLabel('Cách tim',{exact:true});
+      assert.equal(await long.locator('.span').count(),5);
+      assert.ok(await long.locator('[data-kind=pier]').count()>=4);
+      await pick.selectOption({label:'Nhịp 3'});
+      await long.getByText(/^Nhịp 3 · Lý trình/).waitFor();
+      await shot('cat-doc-nhip-3');
+      for(const tool of [pick,away]) assert.ok((await tool.boundingBox()).height>=44);
+      await away.fill('2,5');
+      await long.getByText('Cách tim 2,5 m bên phải',{exact:false}).waitFor();
+      await away.fill('99');
+      await viewer.getByText(/nằm ngoài mặt cầu/).waitFor();
+      await away.fill('0');
+      await long.getByText('Cắt tại tim',{exact:false}).waitFor();
+      const [saved]=await Promise.all([page.waitForEvent('download'),viewer.getByRole('button',{name:'Tải DXF',exact:true}).click()]);
+      assert.equal(saved.suggestedFilename(),'cat-doc-cau.dxf');
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0);
       assert.deepEqual(errors,[]);
       assert.deepEqual(unexpected,[]);
-      console.log('PASS CAD 2D không WebGL · 5 nhịp · 3 tờ × 3 màn hình');
+      console.log('PASS CAD 2D không WebGL · 5 nhịp · 4 tờ × 3 màn hình · cắt dọc cầu');
       return;
     }
     // Đo trong trình duyệt, không gắn biến thử nghiệm vào sản phẩm.

@@ -35,7 +35,10 @@
   .drawing .drawing-results { grid-template-rows: minmax(710px,88svh) auto; }
   .vis :is(button, select, summary) { padding: 7px; }
   .vis .drawing-controls { gap: 4px; }
+  .vis-tools :is(button, select, input) { min-height: 44px; }
 }
+.vis-tools label { display: flex; align-items: center; gap: 6px; margin: 0; }
+.vis-tools input { font: inherit; padding: 5px 8px; box-sizing: border-box; }
 
 .vis .drawing-map[hidden] { display: none; }
 .vis-station { display: flex; flex: 1 1 220px; gap: 10px; align-items: center; margin: 0; }
