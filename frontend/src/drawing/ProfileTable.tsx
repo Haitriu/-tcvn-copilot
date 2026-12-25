@@ -1,16 +1,6 @@
-import type { XY } from "./trace";
 import { metres, ProfileChart, type Vertex } from "./ProfileChart";
 
 export type ProfileRow = { sta: string; elev: string; curve_length: string };
-
-/** Chiều dài tuyến theo elip WGS84. Máy chủ tính lại trên lưới chiếu của dự án, lệch khoảng 0,01%. */
-export function routeLength(points: XY[]) {
-  const rad = Math.PI / 180, a = 6378137, e2 = 0.00669438;
-  return points.slice(1).reduce((sum, [lon, lat], i) => {
-    const [lon0, lat0] = points[i], phi = (lat + lat0) / 2 * rad, w = 1 - e2 * Math.sin(phi) ** 2;
-    return sum + Math.hypot((lon - lon0) * rad * Math.cos(phi) * a / Math.sqrt(w), (lat - lat0) * rad * a * (1 - e2) / w ** 1.5);
-  }, 0);
-}
 
 export const parseProfile = (rows: ProfileRow[]) => rows.map(r => ({
   sta: Number(r.sta), elev: Number(r.elev), curve_length: r.curve_length.trim() ? Number(r.curve_length) : null,
@@ -34,10 +24,9 @@ export function profileError(rows: ProfileRow[], length: number): string {
 }
 
 /** Bảng đỉnh trắc dọc trung gian của tuyến tự vẽ. Không có dòng nào thì trắc dọc nối thẳng hai đầu. */
-export function ProfileTable({ points, zStart, zEnd, rows, onChange }: {
-  points: XY[]; zStart: string; zEnd: string; rows: ProfileRow[]; onChange: (rows: ProfileRow[]) => void;
+export function ProfileTable({ length, zStart, zEnd, rows, onChange }: {
+  length: number; zStart: string; zEnd: string; rows: ProfileRow[]; onChange: (rows: ProfileRow[]) => void;
 }) {
-  const length = routeLength(points);
   const problem = rows.length ? profileError(rows, length) : "";
   const ends = zStart.trim() && zEnd.trim() && length > 0;
   const vertices: Vertex[] | null = ends && !problem

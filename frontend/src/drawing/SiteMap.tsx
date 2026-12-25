@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Cartesian3, Cartographic, Color, Math as GeoMath, Rectangle, SceneMode, ScreenSpaceEventHandler, ScreenSpaceEventType } from "cesium";
+import { Cartesian2, Cartesian3, Cartographic, Color, LabelStyle, Math as GeoMath, Rectangle, SceneMode, ScreenSpaceEventHandler, ScreenSpaceEventType } from "cesium";
 import { Entity, useCesium, Viewer } from "resium";
 import { Background, supportsWebGL, Boundary } from "./MapViewer";
 import type { XY } from "./trace";
@@ -54,7 +54,8 @@ export function SiteMap({province,area,points,line,onPoint}:{province:string;are
       <Picker province={province} onPoint={onPoint} reset={reset} focus={focus}/>
       <Boundary area={area}/>
       {path.length>1&&<Entity polyline={{positions:path,material:Color.DEEPSKYBLUE,depthFailMaterial:Color.DEEPSKYBLUE,width:5}}/>}
-      {marks.map((p,i)=><Entity key={i} position={p} point={{color:Color.DEEPSKYBLUE,pixelSize:9,outlineWidth:2,outlineColor:Color.WHITE}}/>)}
+      {marks.map((p,i)=><Entity key={i} position={p} label={i&&i<marks.length-1?{text:String(i),font:"600 14px sans-serif",
+        pixelOffset:new Cartesian2(0,-18),fillColor:Color.BLACK,outlineColor:Color.WHITE,outlineWidth:4,style:LabelStyle.FILL_AND_OUTLINE}:undefined} point={{color:Color.DEEPSKYBLUE,pixelSize:9,outlineWidth:2,outlineColor:Color.WHITE}}/>)}
     </Viewer>
     <div className="drawing-controls"><button className="s" onClick={()=>setReset(n=>n+1)}>Về {province}</button>
       {!!line?.length&&<button className="s" onClick={showLine}>Phóng tới tuyến</button>}</div>

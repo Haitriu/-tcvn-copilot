@@ -37,7 +37,7 @@ git pull
 5. **Báo cáo:** bấm **Xem báo cáo**, in ra giấy A4 hoặc lưu PDF.
 6. **Giao thông:** mở mục **Giao thông**, bấm **Nạp ví dụ giả**, rồi **Chạy ước tính** để so trước và sau khi có cầu.
 
-Với bản vẽ của bạn: đặt tên dự án, chọn hệ tọa độ, bấm **Tạo dự án** rồi tải tệp LandXML, DXF, IFC 4.3 hoặc bình đồ PDF. Bạn cũng có thể vẽ tuyến ngay trên bản đồ hoặc dò theo ảnh. Tệp DWG cần lưu thành DXF trước.
+Với bản vẽ của bạn: đặt tên dự án, chọn hệ tọa độ, bấm **Tạo dự án** rồi tải tệp LandXML, DXF, IFC 4.3 hoặc bình đồ PDF. Bạn cũng có thể vẽ tuyến ngay trên bản đồ (nhập bán kính tại từng đỉnh nếu có) hoặc dò theo ảnh. Tệp DWG cần lưu thành DXF trước.
 
 ## 4. Nạp văn bản pháp luật (một lần, cần mạng)
 
