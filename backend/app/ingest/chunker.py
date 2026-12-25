@@ -66,6 +66,7 @@ class _Unit:
     heading_lines: int = 1
     table_md: str | None = None
     page_to: int = 0
+    titles: list[str] = field(default_factory=list)  # tên các điều, mục cha chứa đoạn này
 
     @property
     def body(self) -> str:
@@ -178,6 +179,8 @@ def parse(raw: RawDocument, overrides: dict | None = None, *, max_chars: int = 2
     capital_roots = False  # chương mục viết hoa thì "10. Đường đi bộ" là dòng trong bảng, không phải mục
     clause = 0  # khoản gần nhất của điều đang đọc
     state = {"chuong": None, "muc": None, "dieu": None, "phuluc": None}
+    article_title = ""
+    section_titles: dict[tuple[int, ...], str] = {}
     section_stack: list[tuple[tuple[int, ...], str]] = []
     last_child: dict[tuple[int, ...], int] = {}
     cur: _Unit | None = None
@@ -190,6 +193,11 @@ def parse(raw: RawDocument, overrides: dict | None = None, *, max_chars: int = 2
         unit.lines.append((text, page, emit(text)))
         unit.page_to = max(unit.page_to, page)
 
+    def parent_titles(own: tuple[int, ...] = ()) -> list[str]:
+        if state["dieu"]:
+            return [article_title] if article_title else []
+        return [t for number, _ in section_stack if number != own and (t := section_titles.get(number))]
+
     def start(unit: _Unit, text: str, page: int) -> _Unit:
         units.append(unit)
         add_line(unit, text, page)
@@ -201,7 +209,7 @@ def parse(raw: RawDocument, overrides: dict | None = None, *, max_chars: int = 2
             pending_title = None
             parent = tuple(cur.path) if cur else (prefix,)
             unit = _Unit(path=(cur.path if cur else [prefix]) + [tlabel], label=tlabel, parent=parent, kind="table",
-                         heading_lines=0)
+                         heading_lines=0, titles=parent_titles())
             md = e.markdown()
             unit.table_md = md
             start(unit, (title_text + "\n" if title_text else "") + md, e.page)
@@ -220,6 +228,7 @@ def parse(raw: RawDocument, overrides: dict | None = None, *, max_chars: int = 2
             state.update(phuluc=None, chuong=None, muc=None, dieu=None)
             prefix = attached or prefix
             section_stack, last_child, capital_roots = [], {}, False
+            section_titles.clear()
             cur = start(_Unit([prefix], "Mở đầu quy chuẩn", (prefix, "")), text, page)
         elif cur is not None and CONTENTS.search(text):
             add_line(cur, text, page)
@@ -227,6 +236,7 @@ def parse(raw: RawDocument, overrides: dict | None = None, *, max_chars: int = 2
             state.update(phuluc=f"Phụ lục {m.group(1)}", chuong=None, muc=None, dieu=None)
             cur = start(_Unit(base_path(), f"Phụ lục {m.group(1)}", tuple(base_path())), text, page)
             section_stack, last_child = [], {}
+            section_titles.clear()
         elif (m := CHUONG.match(text)) and not CITED.match(m.group(2)):
             state.update(chuong=f"Chương {m.group(1)}", muc=None, dieu=None)
             cur = start(_Unit(base_path(), state["chuong"], tuple(base_path())), text, page)
@@ -236,12 +246,13 @@ def parse(raw: RawDocument, overrides: dict | None = None, *, max_chars: int = 2
         elif m := DIEU.match(text):
             state["dieu"], clause = f"Điều {m.group(1)}", 0
             repealed = "(được bãi bỏ)" in text  # điều đã bãi bỏ chỉ còn tiêu đề, vẫn phải tra được
+            article_title = _title(m.group(2))
             cur = start(_Unit(base_path() + [state["dieu"]], state["dieu"], tuple(base_path() + [state["dieu"]]),
                               heading_lines=int(not repealed)), text, page)
         elif has_articles and state["dieu"] and (m := _clause(text, clause)):
             path = base_path() + [state["dieu"], f"Khoản {m.group(1)}"]
-            cur = start(_Unit(path, f"{state['dieu']} Khoản {m.group(1)}", tuple(base_path() + [state["dieu"]]), heading_lines=0),
-                        text, page)
+            cur = start(_Unit(path, f"{state['dieu']} Khoản {m.group(1)}", tuple(base_path() + [state["dieu"]]), heading_lines=0,
+                              titles=parent_titles()), text, page)
             clause = int(m.group(1))
         elif has_articles and cur is not None and state["dieu"] and (m := DIEM.match(text)):
             add_line(cur, text, page)
@@ -258,7 +269,9 @@ def parse(raw: RawDocument, overrides: dict | None = None, *, max_chars: int = 2
             heading = len(m.group(2)) <= 150 and not m.group(2).endswith(SENTENCE_END)
             path = [prefix] + [f"{s[1]}" for s in section_stack[:-1]] + [
                 f"Mục {m.group(1)} {m.group(2)}" if heading else f"Mục {m.group(1)}"]
-            cur = start(_Unit(path, f"Mục {m.group(1)}", tuple(path[:-1]), heading_lines=int(heading)), text, page)
+            section_titles[parts] = _title(m.group(2)) if heading else ""
+            cur = start(_Unit(path, f"Mục {m.group(1)}", tuple(path[:-1]), heading_lines=int(heading),
+                              titles=parent_titles(parts)), text, page)
         elif cur is not None:
             add_line(cur, text, page)
         else:
@@ -270,6 +283,12 @@ def parse(raw: RawDocument, overrides: dict | None = None, *, max_chars: int = 2
         start(_Unit([prefix, label], label, (prefix, label), heading_lines=0), note.text, note.page)
 
     return ParsedDocument(doc_type, number, title, "\n".join(full), _finalize(units, max_chars, min_chars))
+
+
+def _title(text: str) -> str:
+    """Tên điều hoặc mục. Dòng dài hoặc kết thúc như một câu là nội dung, không phải tên."""
+    text = text.strip()
+    return "" if len(text) > 200 or text.endswith((".", ";", ":")) else text
 
 
 def _clause(text: str, previous: int) -> re.Match[str] | None:
@@ -317,7 +336,8 @@ def _finalize(units: list[_Unit], max_chars: int, min_chars: int) -> list[ChunkD
         merged.append(u)
     chunks: list[ChunkData] = []
     for u in merged:
-        header = " › ".join(u.path)
+        # Dòng thứ hai là tên các điều, mục cha: khoản thường không nhắc lại điều của nó nói về việc gì.
+        header = "\n".join(filter(None, (" › ".join(u.path), " › ".join(u.titles))))
         pages = [p for _, p, _ in u.lines]
         text_all = "\n".join(t for t, _, _ in u.lines)
         pieces = [text_all] if len(text_all) <= max_chars or u.kind == "table" else _split(text_all, max_chars)

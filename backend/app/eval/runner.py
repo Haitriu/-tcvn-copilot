@@ -1,6 +1,7 @@
 """Đánh giá truy xuất trên golden set (JSONL) và cổng champion/challenger cho chỉ mục."""
 
 import json
+import re
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -49,13 +50,25 @@ def _keys(db: Session, chunk_ids: list[int]) -> dict[int, tuple[str, str]]:
     return {r.id: (r.doc_number or "", r.label) for r in rows}
 
 
+_PART = re.compile(r" \(phần \d+/\d+\)$")
+
+
+def _clauses(label: str) -> set[str]:
+    """Các khoản mà nhãn nói tới. Khoản dài bị tách "(phần 1/2)", khoản ngắn được gộp "Khoản 1 – Khoản 2", tùy chữ đọc được."""
+    return set(_PART.sub("", label).split(" – "))
+
+
+def _matches(found: tuple[str, str], case: GoldenCase) -> bool:
+    return any(found[0] == doc and _clauses(found[1]) & _clauses(label) for doc, label in case.expected)
+
+
 def evaluate_retriever(db: Session, retriever: Retriever, cases: list[GoldenCase], k: int = 5) -> dict[str, float]:
     hits_at_k = reciprocal = 0.0
     for case in cases:
         hits = retriever.search(case.question, k=k, at_date=case.at_date or date.today())
         keys = _keys(db, [h.chunk_id for h in hits])
         ranked = [keys[h.chunk_id] for h in hits]
-        position = next((i for i, key in enumerate(ranked, start=1) if key in case.expected), None)
+        position = next((i for i, key in enumerate(ranked, start=1) if _matches(key, case)), None)
         if position:
             hits_at_k += 1
             reciprocal += 1.0 / position
