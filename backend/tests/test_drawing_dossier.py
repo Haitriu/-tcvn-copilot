@@ -29,6 +29,9 @@ ALWAYS = {"khao-sat", "quy-hoach", "tham-dinh-du-an", "quyet-dinh", "chung-chi",
 OPEN = {"moi-truong"}
 LAND = {"ke-hoach-thu-hoi-dat", "thong-bao-thu-hoi-dat", "phuong-an-boi-thuong", "quyet-dinh-thu-hoi-dat"}
 RESETTLE = {"bo-tri-tai-dinh-cu"}
+BIDDING = {"ke-hoach-nha-thau", "ket-qua-nha-thau"}
+PPP = {"ket-qua-nha-dau-tu", "hop-dong-ppp", "quy-dinh-nha-thau-ppp"}
+PPP_POLICY = {"chu-truong-ppp"}
 NOT_DECLARED = {"danh-gia-moi-truong", "phong-chay", "nghiem-thu-phong-chay"} | LAND | RESETTLE
 
 
@@ -49,19 +52,19 @@ def _needs(answers: dict[str, str]) -> dict[str, set[str]]:
 
 def test_public_project_with_appraised_feasibility_study() -> None:
     needs = _needs(PUBLIC)
-    assert needs["required"] == ALWAYS | {
+    assert needs["required"] == ALWAYS | BIDDING | {
         "bcnckt", "tham-tra-thiet-ke", "an-toan-giao-thong", "tham-dinh-chuyen-mon", "thiet-ke-sau",
         "ho-so-kem-thong-bao", "kiem-tra-nghiem-thu", "ho-so-trinh-tham-dinh", "giay-to-dat", "ban-ve-giay-phep"}
     # Điều 32 khoản 3 miễn giấy phép thi công cho nhiều dự án, nên không khẳng định là bắt buộc.
     assert needs["check"] == OPEN | {"giay-phep-thi-cong", "bim"}
-    assert needs["not_applicable"] == NOT_DECLARED | {"bcktkt", "giay-phep"}
+    assert needs["not_applicable"] == NOT_DECLARED | PPP | PPP_POLICY | {"bcktkt", "giay-phep"}
 
 
 def test_small_private_project_needs_a_permit_but_no_agency_appraisal() -> None:
     needs = _needs(SMALL)
     assert needs["required"] == ALWAYS | {"bcktkt", "giay-phep", "giay-to-dat", "ban-ve-giay-phep"}
     assert needs["check"] == OPEN
-    assert needs["not_applicable"] >= NOT_DECLARED
+    assert needs["not_applicable"] >= NOT_DECLARED | BIDDING | PPP | PPP_POLICY
 
 
 @pytest.mark.parametrize(("changes", "expected"), [
@@ -128,6 +131,20 @@ def test_outdated_notice_periods_are_not_quoted_as_the_rule() -> None:
     assert notice.note is not None and "254/2025/QH15" in notice.note
 
 
+@pytest.mark.parametrize(("invest", "at", "bidding", "ppp", "policy"), [
+    ("cong", AT, "required", "not_applicable", "not_applicable"),
+    ("cong", date(2027, 2, 28), "required", "not_applicable", "not_applicable"),
+    ("cong", date(2027, 3, 1), "check", "not_applicable", "not_applicable"),  # Luật 60/2026/QH16, chưa có bản chính thức
+    ("ppp", AT, "not_applicable", "required", "check"),  # khoản 3 đến khoản 5 Điều 11 miễn chủ trương cho một số dự án
+    ("kinh_doanh", AT, "not_applicable", "not_applicable", "not_applicable"),
+    ("unknown", AT, "check", "check", "check"),
+    ("unknown", date(2027, 3, 1), "check", "check", "check"),
+])
+def test_bidding_and_ppp_steps_follow_the_funding(invest: str, at: date, bidding: str, ppp: str, policy: str) -> None:
+    got = {i.id: need(i, PUBLIC | {"invest": invest}, at) for i in catalog().items if i.id in BIDDING | PPP | PPP_POLICY}
+    assert got == dict.fromkeys(BIDDING, bidding) | dict.fromkeys(PPP, ppp) | dict.fromkeys(PPP_POLICY, policy)
+
+
 def test_nothing_is_dropped_when_nothing_is_declared() -> None:
     dossier = build(None, AT)
     assert all(i.need != "not_applicable" for i in dossier.items)
@@ -147,7 +164,7 @@ def test_quotes_follow_the_amendment_date() -> None:
 
 def test_catalog_rejects_unknown_answers_and_sources() -> None:
     raw = catalog().model_dump(by_alias=True)
-    raw["items"][2]["when"][0]["report"]["need"] = ["khong-co"]
+    next(i for i in raw["items"] if i["id"] == "bcnckt")["when"][0]["report"]["need"] = ["khong-co"]
     with pytest.raises(ValidationError, match="câu trả lời lạ"):
         Catalog.model_validate(raw)
     raw = catalog().model_dump(by_alias=True)

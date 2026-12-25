@@ -1,4 +1,4 @@
-# Danh mục giấy tờ và bước pháp lý của dự án đường, cầu. Duet soạn 23/12/2026, bổ sung nghị định hướng dẫn 24/12/2026, môi trường, phòng cháy và thu hồi đất 25/12/2026, chưa có luật sư hay kỹ sư duyệt.
+# Danh mục giấy tờ và bước pháp lý của dự án đường, cầu. Duet soạn 23/12/2026, bổ sung nghị định hướng dẫn 24/12/2026, môi trường, phòng cháy, thu hồi đất, đấu thầu và PPP 25/12/2026, chưa có luật sư hay kỹ sư duyệt.
 # `quote` chép theo ảnh trang gốc (chữ OCR có lỗi dấu và số khoản), "…" là phần lược bớt. `page` là trang của tệp PDF.
 # `when`: danh sách trường hợp (chỉ cần đúng một). Trong một trường hợp mọi điều kiện phải đúng.
 #   need: câu trả lời làm mục này cần có; check: câu trả lời chưa đủ để biết; until: ngày cuối còn áp dụng trường hợp đó.
@@ -21,6 +21,8 @@ sources:
   46/VBHN-BNNMT: {title: Nghị định 102/2024/NĐ-CP (văn bản hợp nhất), url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/4/46-vbhn-bnnmt.pdf"}
   197/VBHN-VPQH: {title: "Luật Quy hoạch (văn bản hợp nhất), phần trích Luật Đất đai 47/2026/QH16", url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/12/197-vbhn-vpqh.signed.pdf"}
   "49/2026/NĐ-CP, Phụ lục": {title: Trình tự thu hồi đất theo Nghị quyết 254/2025/QH15, url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/01/49-ndcp.signed.pdf"}
+  193/2026/VBHN-LQ-VPQH: {title: Luật Đầu tư theo phương thức đối tác công tư (văn bản hợp nhất), url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/12/193-vbhn-vpqh.signed.pdf"}
+  74/VBHN-VPQH: {title: Luật Đấu thầu (văn bản hợp nhất), url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/3/74-vbhn-vpqh.pdf"}
 
 questions:
   - id: invest
@@ -96,6 +98,15 @@ items:
     note: Hệ thống không có dữ liệu quy hoạch, nên bạn cần đối chiếu với cơ quan quản lý.
     cites:
       - {doc: 135/2025/QH15, at: điểm a khoản 1 Điều 18, page: 12, quote: "Phù hợp với quy hoạch được sử dụng làm căn cứ lập dự án (nếu có), trừ các dự án duy tu, bảo dưỡng công trình hoặc dự án sửa chữa, cải tạo nhưng không làm thay đổi mục tiêu, quy mô, chức năng hiện hữu của các công trình xây dựng;"}
+  - id: chu-truong-ppp
+    stage: Chuẩn bị dự án
+    title: Quyết định chủ trương đầu tư dự án PPP
+    note: "Một số dự án được miễn bước này, ví dụ dự án không dùng vốn nhà nước. Hãy xem khoản 3 đến khoản 5 Điều 11."
+    when: [{invest: {check: [ppp, unknown]}}]
+    cites:
+      - {doc: 193/2026/VBHN-LQ-VPQH, at: điểm a khoản 1 Điều 11, page: 10, quote: "Lập, thẩm định báo cáo nghiên cứu tiền khả thi trình Quốc hội, Thủ tướng Chính phủ quyết định chủ trương đầu tư;"}
+      - {doc: 193/2026/VBHN-LQ-VPQH, at: điểm a khoản 2 Điều 11, page: 11, quote: "Lập, thẩm định báo cáo đề xuất chủ trương đầu tư, quyết định chủ trương đầu tư;"}
+      - {doc: 193/2026/VBHN-LQ-VPQH, at: khoản 3 Điều 11, page: 11, quote: "Các dự án sau đây không phải thực hiện thủ tục quyết định chủ trương đầu tư quy định tại điểm a khoản 2 Điều này: a) Dự án PPP không sử dụng vốn nhà nước quy định tại các điều 70, 71 và 72 của Luật này … d) Dự án áp dụng loại hợp đồng O&M; đ) Dự án áp dụng loại hợp đồng BT thanh toán bằng quỹ đất."}
   - id: bcnckt
     stage: Chuẩn bị dự án
     title: Báo cáo nghiên cứu khả thi, gồm thuyết minh và thiết kế cơ sở
@@ -318,6 +329,45 @@ items:
     title: Thiết kế bản vẽ thi công đã được phê duyệt
     cites:
       - {doc: 135/2025/QH15, at: điểm c khoản 1 Điều 48, page: 32, quote: "Có thiết kế bản vẽ thi công của phần công trình, hạng mục công trình, công trình khởi công đã được phê duyệt;"}
+  - id: ket-qua-nha-dau-tu
+    stage: Trước khi khởi công
+    title: Quyết định phê duyệt kết quả lựa chọn nhà đầu tư PPP
+    note: "Dự án BT không yêu cầu thanh toán không phải lựa chọn nhà đầu tư (khoản 5 Điều 11)."
+    when: [{invest: {need: [ppp], check: [unknown]}}]
+    cites:
+      - {doc: 193/2026/VBHN-LQ-VPQH, at: điểm đ khoản 1 Điều 28, page: 18, quote: "Trình, thẩm định, phê duyệt và công khai kết quả lựa chọn nhà đầu tư;"}
+      - {doc: 193/2026/VBHN-LQ-VPQH, at: khoản 5 Điều 11, page: 12, quote: "Dự án quy định tại khoản này không phải lựa chọn nhà đầu tư theo quy định tại Chương III …"}
+  - id: hop-dong-ppp
+    stage: Trước khi khởi công
+    title: Hợp đồng dự án PPP
+    when: [{invest: {need: [ppp], check: [unknown]}}]
+    cites:
+      - {doc: 193/2026/VBHN-LQ-VPQH, at: khoản 1 Điều 49, page: 30, quote: "Trừ dự án áp dụng loại hợp đồng BT không yêu cầu thanh toán, hợp đồng dự án PPP được ký kết trên cơ sở quyết định phê duyệt kết quả lựa chọn nhà đầu tư, kết quả đàm phán hợp đồng, …"}
+      - {doc: 193/2026/VBHN-LQ-VPQH, at: khoản 1 Điều 48, page: 29, quote: "Doanh nghiệp dự án PPP phải thực hiện biện pháp bảo đảm thực hiện hợp đồng trước thời điểm hợp đồng có hiệu lực."}
+  - id: quy-dinh-nha-thau-ppp
+    stage: Trước khi khởi công
+    title: Quy định lựa chọn nhà thầu của doanh nghiệp dự án PPP
+    note: "Dự án BT không yêu cầu thanh toán không phải thực hiện Điều 58 (khoản 5 Điều 11)."
+    when: [{invest: {need: [ppp], check: [unknown]}}]
+    cites:
+      - {doc: 193/2026/VBHN-LQ-VPQH, at: Điều 58, page: 37, quote: "Doanh nghiệp dự án PPP phải ban hành quy định về lựa chọn nhà thầu để áp dụng thống nhất trong doanh nghiệp trên cơ sở các nguyên tắc sau đây: …"}
+  - id: ke-hoach-nha-thau
+    stage: Trước khi khởi công
+    title: Kế hoạch lựa chọn nhà thầu đã được phê duyệt
+    note: "Gói thầu làm trước khi duyệt dự án, ví dụ tư vấn lập báo cáo, cần có kế hoạch sớm hơn. Từ 01/03/2027 có Luật Đấu thầu mới (60/2026/QH16, theo báo chí); hệ thống chưa có bản chính thức nên mục này chuyển thành cần xác định."
+    when: [{invest: {need: [cong], check: [unknown], until: 2027-02-28}}, {invest: {check: [cong, unknown]}}]
+    cites:
+      - {doc: 74/VBHN-VPQH, at: khoản 1 Điều 2, page: 2, quote: "Hoạt động lựa chọn nhà thầu của cơ quan, tổ chức, cá nhân sử dụng vốn ngân sách nhà nước theo quy định của Luật Ngân sách nhà nước, …"}
+      - {doc: 74/VBHN-VPQH, at: điểm a khoản 1 Điều 38, page: 43, quote: "Quyết định phê duyệt dự án và tài liệu có liên quan, trừ trường hợp gói thầu cần thực hiện trước khi phê duyệt dự án; …"}
+      - {doc: 74/VBHN-VPQH, at: khoản 2 Điều 40, page: 47, quote: "Chủ đầu tư tổ chức lập và phê duyệt kế hoạch lựa chọn nhà thầu."}
+  - id: ket-qua-nha-thau
+    stage: Trước khi khởi công
+    title: Quyết định phê duyệt kết quả lựa chọn nhà thầu
+    note: "Từ 01/03/2027 có Luật Đấu thầu mới (60/2026/QH16, theo báo chí); hệ thống chưa có bản chính thức nên mục này chuyển thành cần xác định."
+    when: [{invest: {need: [cong], check: [unknown], until: 2027-02-28}}, {invest: {check: [cong, unknown]}}]
+    cites:
+      - {doc: 74/VBHN-VPQH, at: điểm c khoản 1 Điều 65, page: 68, quote: "Quyết định phê duyệt kết quả lựa chọn nhà thầu."}
+      - {doc: 74/VBHN-VPQH, at: khoản 2 Điều 67, page: 69, quote: "Hợp đồng được ký kết giữa các bên phải phù hợp với nội dung trong hồ sơ mời thầu, hồ sơ yêu cầu, hồ sơ dự thầu, hồ sơ đề xuất, kết quả thương thảo hợp đồng (nếu có), quyết định phê duyệt kết quả lựa chọn nhà thầu, …"}
   - id: hop-dong
     stage: Trước khi khởi công
     title: Hợp đồng xây dựng với nhà thầu
@@ -373,5 +423,5 @@ items:
 no_basis:
   - "Môi trường: dự án nào phải xin giấy phép hoặc đăng ký môi trường."
   - "Đất đai: chuyển mục đích đất lúa, đất rừng; giá đất và mức bồi thường; trường hợp chủ đầu tư tự thỏa thuận với người dân; nội dung Nghị quyết 254/2025/QH15 và Luật Đất đai 47/2026/QH16 (áp dụng từ 01/07/2027)."
-  - "Chủ trương đầu tư, đấu thầu và thủ tục riêng của dự án PPP."
+  - "Chủ trương đầu tư của dự án đầu tư công và dự án kinh doanh; cách chọn nhà thầu, nhà đầu tư cho từng gói (đấu thầu rộng rãi, chỉ định thầu…); nội dung Luật Đấu thầu 60/2026/QH16."
   - "Cơ quan giải quyết, thời hạn và mẫu biểu của từng thủ tục."

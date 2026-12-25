@@ -194,6 +194,16 @@ const out = process.env.E2E_OUT;
     await dossier.locator('[data-item=danh-gia-moi-truong][data-need=required]').waitFor();
     await dossier.getByLabel(/thẩm định thiết kế phòng cháy/).selectOption('khong');
     await dossier.locator('[data-item=nghiem-thu-phong-chay]').waitFor({state:'detached'});
+    // Nguồn vốn quyết định nhánh đấu thầu hay PPP.
+    const invest = dossier.getByLabel(/^Hình thức đầu tư/);
+    const funding = await invest.inputValue();
+    await invest.selectOption('ppp');
+    await dossier.locator('[data-item=hop-dong-ppp][data-need=required]').waitFor();
+    await dossier.locator('[data-item=ke-hoach-nha-thau]').waitFor({state:'detached'});
+    await invest.selectOption('cong');
+    await dossier.locator('[data-item=ke-hoach-nha-thau]').waitFor();
+    await dossier.locator('[data-item=hop-dong-ppp]').waitFor({state:'detached'});
+    await invest.selectOption(funding);
     // Thu hồi đất: chỉ hỏi tái định cư khi có hộ phải chuyển chỗ ở.
     await dossier.getByLabel(/^Có phải thu hồi đất/).selectOption('co');
     await dossier.locator('[data-item=quyet-dinh-thu-hoi-dat][data-need=required]').waitFor();
