@@ -22,6 +22,7 @@ interface Found {
   earthwork: Earthwork | null; variant_earthworks: (Earthwork | null)[];
   surface_m2: number | null; variant_surfaces: (number | null)[];
   search_lines: { coordinates: Position[] }[]; search_reach_m: number;
+  bridge_revision: string | null; variant_bridge_warnings: string[][];
 }
 interface Revision { id: string; filename: string; created_at: string; current: boolean }
 
@@ -147,7 +148,7 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onHo
   function apply(rank: number) {
     if (!found) return;
     return run("Đang tạo phiên bản mới…", async () => {
-      await postJson(base + "/variants/apply", { revision: found.data.revision, rank, request: found.request });
+      await postJson(base + "/variants/apply", { revision: found.data.revision, rank, request: found.request, bridge_revision: found.data.bridge_revision });
       if (!alive.current) return;
       onPreview(null);
       await onChanged(false);
@@ -187,7 +188,8 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onHo
     {cheap.on && <>
       <PriceFields prices={prices} save={savePrices}/>
       <p className="msg warning">Khi số vi phạm như nhau, hệ thống chọn phương án rẻ hơn theo đơn giá đào, đắp và mặt đường bạn nhập. Đơn giá được gửi tới máy chủ để tính, không lưu lại ở đó.
-        Hệ thống chưa biết mực nước lũ và nền đất yếu, nên hãy đặt mức đổi cao độ mà bạn chấp nhận được. Mức nhỏ quá có thể không sửa hết lỗi độ dốc. Dự án có cầu thì chưa dùng được.</p>
+        Hệ thống chưa biết mực nước lũ và nền đất yếu, nên hãy đặt mức đổi cao độ mà bạn chấp nhận được. Mức nhỏ quá có thể không sửa hết lỗi độ dốc.
+        Nếu dự án có cầu, vị trí và cao độ cầu được giữ nguyên, hệ thống chỉ tìm chỗ rẻ hơn ở phần đường còn lại.</p>
     </>}
     {status && <p role="status">{status}</p>}
     {error && <p className="msg bad" role="alert">{error}</p>}
@@ -213,6 +215,7 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onHo
         </table></div>
         {variant.changes.some(c => c.parameter === "pvi_elev" || c.parameter === "vertical_curve") &&
           <ProfileCompare before={profile} after={variant.model.alignment.vertical}/>}
+        {found!.data.variant_bridge_warnings[found!.data.variants.indexOf(variant)]?.map(w => <p key={w} className="msg warning">{w}</p>)}
         <Volumes before={found!.data.earthwork} after={found!.data.variant_earthworks[found!.data.variants.indexOf(variant)]}/>
         <RouteHouses url={base + "/variants/buildings"} revision={found!.data.revision} rank={variant.rank} variants={found!.data.variants}
           lines={found!.data.search_lines.map(l => l.coordinates)} reach={found!.data.search_reach_m} known={found!.known} disabled={disabled} onHouses={onHouses}/>

@@ -32,7 +32,7 @@ from app.drawing.models import LineString, RoadModel, RuleMode
 from app.drawing.optimize import Bounds, Proposal, search
 from app.drawing.router import record_upload
 from app.drawing.rules import load_rules, rules_path
-from app.infra import store as infra_store
+from app.infra.hold import TOLERANCE, HeldBridge, held_bridges
 
 router = APIRouter(prefix="/drawing", tags=["drawing"])
 _SETTINGS = Annotated[Settings, Depends(get_settings)]
@@ -80,6 +80,8 @@ class VariantsResult(Proposal):
     # Để trình duyệt hỏi bản đồ nhà ở quanh: tim rút gọn của bản hiện tại rồi tới từng phương án, và bán kính (m).
     search_lines: list[LineString]
     search_reach_m: float
+    bridge_revision: str | None = None  # phiên bản cầu lúc tìm; gửi lại khi áp dụng
+    variant_bridge_warnings: list[list[str]] = Field(default_factory=list)  # cầu bị xê dịch thế nào, theo từng phương án
 
 
 class BuildingsRequest(BaseModel):
@@ -102,6 +104,7 @@ class ApplyRequest(BaseModel):
     revision: str = Field(description="Phiên bản đã dùng khi tìm phương án.")
     rank: int = Field(ge=1, le=10)
     request: VariantRequest = Field(default_factory=VariantRequest)
+    bridge_revision: str | None = Field(None, description="Phiên bản cầu lúc tìm phương án.")
 
 
 class VariantApplied(BaseModel):
@@ -133,15 +136,13 @@ def _current(settings: Settings, key: str) -> tuple[pipeline.LocalStorage, str, 
         raise HTTPException(422, f"Không đọc được bản vẽ: {exc}") from exc
 
 
-def _has_bridge(settings: Settings, key: str) -> bool:
-    store = pipeline.LocalStorage(settings.data_dir / "drawing")
-    try:
-        return bool(infra_store.load(store, key).structures)
-    except FileNotFoundError:
-        return False
+def _skip(model: RoadModel, bridges: list[HeldBridge]) -> list[tuple[float, float]]:
+    return [b.stretch_on(model) for b in bridges]
 
 
-def _cost(settings: Settings, model: RoadModel, prices: Prices) -> Callable[[RoadModel], float | None]:
+def _cost(
+    settings: Settings, model: RoadModel, prices: Prices, bridges: list[HeldBridge]
+) -> Callable[[RoadModel], float | None]:
     try:
         dem = DEM(settings.drawing_dem_path or DEFAULT_DEM)
     except (OSError, ValueError) as exc:
@@ -149,7 +150,7 @@ def _cost(settings: Settings, model: RoadModel, prices: Prices) -> Callable[[Roa
     step = max(20, sum(e.length for e in model.alignment.horizontal) / 60)  # thưa hơn bảng kết quả để tìm nhanh
 
     def cost(candidate: RoadModel) -> float | None:
-        volume = earthwork(candidate, dem, step)
+        volume = earthwork(candidate, dem, step, _skip(candidate, bridges))
         area = pavement_m2(candidate) if prices.surface else 0
         if volume is None or area is None or volume.covered_m < 0.999 * volume.length_m:
             return None
@@ -158,32 +159,79 @@ def _cost(settings: Settings, model: RoadModel, prices: Prices) -> Callable[[Roa
     return cost
 
 
-def _propose(settings: Settings, id: str, model: RoadModel, request: VariantRequest) -> Proposal:
-    if request.prices and _has_bridge(settings, id):
-        raise ValueError(
-            "dự án có cầu, mà hệ thống chưa tách được đào đắp dưới cầu. Hãy bỏ chọn ưu tiên rẻ hơn rồi tìm lại"
-        )
+def _propose(
+    settings: Settings, model: RoadModel, request: VariantRequest, bridge: str | None, bridges: list[HeldBridge]
+) -> Proposal:
+    bounds = request.bounds
+    if request.prices and bridge:
+        if not bridges:
+            raise ValueError(
+                "dự án có cầu nhưng cầu không khớp với tuyến đang xem, nên chưa biết phải giữ đoạn nào. "
+                "Hãy dựng lại cầu bằng biểu mẫu trên tuyến này, hoặc bỏ chọn ưu tiên rẻ hơn"
+            )
+        # Hạ cầu thì đỡ đắp nhưng mất tĩnh không, mà bộ tìm không biết bên dưới có gì: giữ nguyên cầu.
+        held = [s for b in bridges for s in b.stations()]
+        bounds = bounds.model_copy(update={
+            "fixed_stations": [*bounds.fixed_stations, *held],
+            "fixed_tolerance_m": min(bounds.fixed_tolerance_m, TOLERANCE),
+        })
     return search(
         model,
         load_rules(rules_path(model.project.road_class), allow_unverified=True),
         budget=request.budget,
-        bounds=request.bounds,
+        bounds=bounds,
         mode=request.mode,
         max_variants=request.max_variants,
         houses=house_counter(model, request.houses) if request.houses else None,
-        cost=_cost(settings, model, request.prices) if request.prices else None,
+        cost=_cost(settings, model, request.prices, bridges) if request.prices else None,
     )
 
 
+def _m(value: float) -> str:
+    return f"{value:.2f}".replace(".", ",")
+
+
+def _bridge_notes(bridge: str | None, bridges: list[HeldBridge], held: bool) -> list[str]:
+    if bridge and not bridges:
+        return ["Cầu của dự án không khớp với tuyến đang xem, nên chưa kiểm được phương án có làm cầu xê dịch hay không."]
+    notes = []
+    for b in bridges:
+        if held:
+            notes.append(
+                f"Giữ nguyên vị trí và cao độ của cầu {b.id} cùng cầu dẫn. Chi phí cầu không nằm trong phép so."
+            )
+        notes.append(f"Đào đắp không tính trong đoạn cầu {b.id} và cầu dẫn.")
+    return notes
+
+
+def _bridge_warnings(bridges: list[HeldBridge], model: RoadModel) -> list[str]:
+    """Phương án đụng tới cầu thế nào. Cầu không tự đổi theo tuyến."""
+    notes = []
+    for b in bridges:
+        plan, height = b.drift(model)
+        if max(plan, height) > 2 * TOLERANCE:
+            notes.append(
+                f"Phương án này làm tim cầu {b.id} lệch tới {_m(plan)} m trên mặt bằng và {_m(height)} m về cao độ. "
+                "Sau khi áp dụng, hãy dựng lại cầu rồi kiểm lại giao cắt và tĩnh không."
+            )
+        deck = b.station_on(model, b.deck)
+        if abs(deck - b.deck) > TOLERANCE:
+            notes.append(
+                f"Lý trình đầu cầu {b.id} đổi từ {_m(b.deck)} thành {_m(deck)} m. Hãy nhập lý trình mới khi dựng lại cầu."
+            )
+    return notes
+
+
 def _earthworks(
-    settings: Settings, model: RoadModel, variants: list[RoadModel]
+    settings: Settings, model: RoadModel, variants: list[RoadModel], bridges: list[HeldBridge]
 ) -> tuple[Earthwork | None, list[Earthwork | None]]:
     """Thiếu địa hình thì vẫn trả phương án, chỉ không có khối lượng."""
     if not variants:
         return None, []
     try:
         dem = DEM(settings.drawing_dem_path or DEFAULT_DEM)
-        return earthwork(model, dem), [earthwork(v, dem) for v in variants]
+        first, *rest = (earthwork(m, dem, skip=_skip(m, bridges)) for m in (model, *variants))
+        return first, rest
     except (OSError, ValueError):
         return None, [None] * len(variants)
 
@@ -196,15 +244,17 @@ def propose_variants(
 ) -> VariantsResult:
     """Tìm biến thể giảm vi phạm trên phiên bản bản vẽ mới nhất. Đề xuất để kỹ sư quyết định."""
     request = request or VariantRequest()
-    _, revision, model = _current(settings, id)
+    store, revision, model = _current(settings, id)
+    bridge, bridges = held_bridges(store, id, revision, model)
     try:
-        proposal = _propose(settings, id, model, request)
+        proposal = _propose(settings, model, request, bridge, bridges)
     except ValueError as exc:
         raise HTTPException(422, f"Không tìm được phương án: {exc}") from exc
     lines = [alignment_geojson(v.model, _step(v.model))[0] for v in proposal.variants]
-    before, after = _earthworks(settings, model, [v.model for v in proposal.variants])
+    before, after = _earthworks(settings, model, [v.model for v in proposal.variants], bridges)
     if before and not request.prices:
         proposal.notes.append(EARTHWORK_NOTE)
+    proposal.notes.extend(_bridge_notes(bridge, bridges, bool(request.prices)))
     return VariantsResult(
         project_id=id,
         revision=revision,
@@ -216,6 +266,8 @@ def propose_variants(
         variant_surfaces=[pavement_m2(v.model) for v in proposal.variants],
         search_lines=[search_line(m) for m in (model, *(v.model for v in proposal.variants))],
         search_reach_m=search_reach([model]),
+        bridge_revision=bridge,
+        variant_bridge_warnings=[_bridge_warnings(bridges, v.model) for v in proposal.variants],
         **proposal.model_dump(),
     )
 
@@ -256,8 +308,11 @@ def apply_variant(
     store, revision, model = _current(settings, id)
     if revision != body.revision:
         raise HTTPException(409, "Bản vẽ đã đổi sau khi tìm phương án. Hãy tìm lại phương án.")
+    bridge, bridges = held_bridges(store, id, revision, model)
+    if body.request.prices and bridge != body.bridge_revision:
+        raise HTTPException(409, "Cầu đã đổi sau khi tìm phương án. Hãy tìm lại phương án.")
     try:
-        proposal = _propose(settings, id, model, body.request)
+        proposal = _propose(settings, model, body.request, bridge, bridges)
     except ValueError as exc:
         raise HTTPException(422, f"Không tìm được phương án: {exc}") from exc
     chosen = next((v for v in proposal.variants if v.rank == body.rank), None)

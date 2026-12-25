@@ -5,6 +5,7 @@ phẳng ngang ở cao độ thiết kế; không trừ kết cấu áo đường
 hình bề mặt khoảng 30 m nên con số chỉ dùng để so các phương án với nhau, không dùng để lập dự toán.
 """
 
+from collections.abc import Sequence
 from itertools import pairwise
 from math import cos, radians, sin
 
@@ -78,12 +79,19 @@ def _side_area(heights, width: float, cut: float, fill: float) -> tuple[float, f
     return None
 
 
-def earthwork(model: RoadModel, dem: HeightSource, step: float = _STEP) -> Earthwork | None:
-    """None khi không có trắc dọc, mặt cắt hoặc không mặt cắt nào có địa hình."""
+def earthwork(
+    model: RoadModel, dem: HeightSource, step: float = _STEP, skip: Sequence[tuple[float, float]] = ()
+) -> Earthwork | None:
+    """None khi không có trắc dọc, mặt cắt hoặc không mặt cắt nào có địa hình.
+
+    `skip` là các đoạn lý trình không có nền đất (cầu, cầu dẫn): khối lượng bằng 0 nhưng vẫn coi là đã tính được.
+    """
     if len(model.alignment.vertical) < 2 or not model.typical_sections:
         return None
     stations = sample_stations(model, step)
     end = stations[-1]
+    ends = {s for pair in skip for s in pair if stations[0] <= s <= end}
+    stations = sorted(ends.union(stations))
     crs = model.project.crs
 
     def section_area(sta: float, section: TypicalSection) -> tuple[float, float] | None:
@@ -107,7 +115,15 @@ def earthwork(model: RoadModel, dem: HeightSource, step: float = _STEP) -> Earth
 
     cut = fill = covered = 0.0
     previous: tuple[float, tuple[float, float]] | None = None
+    last = stations[0]
     for sta in stations:
+        if any(a < sta <= b for a, b in skip):
+            covered += sta - last
+            # Mố nằm ở đầu đoạn sau: nền đất bắt đầu lại từ mặt cắt ngay tại đó.
+            previous = None
+            if any(a < sta < b for a, b in skip):
+                last = sta
+                continue
         section = next(
             (s for s in model.typical_sections if s.sta_from <= sta < s.sta_to or sta == end == s.sta_to), None
         )
@@ -118,6 +134,7 @@ def earthwork(model: RoadModel, dem: HeightSource, step: float = _STEP) -> Earth
             fill += (area[1] + previous[1][1]) / 2 * dx
             covered += dx
         previous = (sta, area) if area else None
+        last = sta
     if not covered:
         return None
     return Earthwork(cut_m3=cut, fill_m3=fill, covered_m=covered, length_m=end - stations[0])
