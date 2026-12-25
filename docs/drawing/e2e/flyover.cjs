@@ -126,6 +126,21 @@ const metres = (a, b) => Math.hypot((a[0] - b[0]) * M_LON, (a[1] - b[1]) * M_LAT
     await page.locator('.profile-chart text', { hasText: '+5,0%' }).waitFor();
     await page.getByRole('region', { name: 'Trắc dọc' }).scrollIntoViewIfNeeded();
     await shot('1-trac-doc');
+    // Đường một chiều: số đã nhập ở ô bị ẩn không được gửi đi. Chặn lần gửi này rồi bỏ dấu để làm tiếp đường hai chiều.
+    await page.getByLabel('Dải phân cách (m)').fill('2');
+    await page.getByLabel('Đường một chiều').check();
+    await page.getByLabel('Tổng số làn').waitFor();
+    assert.equal(await page.getByTestId('drawing-process').isEnabled(), false, 'Đổi chiều thì phải xác nhận lại');
+    await page.getByLabel('Tôi đã kiểm tra').check();
+    await page.route('**/sketch', route => route.fulfill({ status: 422, contentType: 'application/json', body: '{"detail":"chặn để thử"}' }));
+    const [oneWay] = await Promise.all([page.waitForRequest(r => r.url().endsWith('/sketch')), page.getByTestId('drawing-process').click()]);
+    const { one_way, median_width, right, section_changes } = oneWay.postDataJSON();
+    assert.deepEqual({ one_way, median_width, right, section_changes }, { one_way: true, median_width: 0, right: null, section_changes: [] });
+    await page.getByText('chặn để thử').waitFor();
+    await page.unroute('**/sketch');
+    await page.getByLabel('Đường một chiều').uncheck();
+    await page.getByLabel('Dải phân cách (m)').fill('');
+    await page.getByLabel('Tôi đã kiểm tra').check();
     const [sent] = await Promise.all([
       page.waitForRequest(r => r.url().endsWith('/sketch')),
       page.getByTestId('drawing-process').click(),
@@ -133,6 +148,7 @@ const metres = (a, b) => Math.hypot((a[0] - b[0]) * M_LON, (a[1] - b[1]) * M_LAT
     const sketch = sent.postDataJSON();
     assert.ok(metres(sketch.points[1], junction) < 60, 'Đỉnh giữa nằm tại nút Ngã Tư Sở');
     assert.deepEqual(sketch.curves, [{ point: 1, radius: 600, spiral: 20, superelevation: 4 }]);
+    assert.equal(sketch.one_way, false);
     assert.deepEqual([sketch.crown_pct, sketch.shoulder_width, sketch.median_width], [2, 0, 0]); // lề, phân cách để trống
     assert.deepEqual(sketch.profile[1], { sta: top, elev: 14, curve_length: 110 });
     await page.getByTestId('drawing-viewer').waitFor({ timeout: 30000 });

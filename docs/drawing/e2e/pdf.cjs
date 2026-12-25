@@ -98,6 +98,12 @@ trailer<</Root 1 0 R>>
     assert.equal(await confirm.isDisabled(), true);
     await page.getByLabel('Số làn mỗi chiều').fill('2');
     await page.getByLabel('Bề rộng làn (m)').fill('3,75');
+    // Đường một chiều: đổi nhãn, bỏ dải phân cách; bỏ dấu thì về như cũ.
+    await page.getByLabel('Đường một chiều').check();
+    assert.equal(await page.getByLabel('Tổng số làn').inputValue(), '2');
+    assert.equal(await page.getByLabel('Dải phân cách (m)').count(), 0);
+    await page.getByLabel('Đường một chiều').uncheck();
+    await page.getByLabel('Dải phân cách (m)').waitFor();
     await page.getByLabel('Lề mỗi bên (m)').fill('99');
     await page.getByTestId('pdf-missing').filter({ hasText: 'Lề mỗi bên (m) từ 0 đến 10' }).waitFor();
     await page.getByLabel('Lề mỗi bên (m)').fill('2,5');

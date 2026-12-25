@@ -248,6 +248,17 @@ def test_declared_section_reaches_the_model(
     assert any(text in w for w in model["source"]["warnings"])
 
 
+def test_one_way_road_reaches_the_model(client: TestClient, project_id: str) -> None:
+    data = make_plan_pdf()
+    assert _send(client, project_id, data, _body(data, one_way=True, median_width=1)).status_code == 422
+    assert _send(client, project_id, data, _body(data, one_way=True, lanes=3)).status_code == 201
+    client.post(f"/drawing/projects/{project_id}/process")
+    model = client.get(f"/drawing/projects/{project_id}/model").json()["model"]
+    lane = model["typical_sections"][0]["elements"][0]
+    assert (lane["side"], lane["count"]) == ("center", 3)
+    assert any("đường một chiều 3 làn" in w for w in model["source"]["warnings"])
+
+
 def test_section_changes_reach_the_model(client: TestClient, project_id: str) -> None:
     data = make_plan_pdf()
     changes = [{"sta": 50, "lanes": 1, "lane_width": 3.25}]

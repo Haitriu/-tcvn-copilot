@@ -223,6 +223,7 @@ export interface PdfConfirmation {
   median_width: number;
   crown_pct: number;
   right: SideWidths | null;
+  one_way: boolean;
   section_changes: { sta: number; lanes: number; lane_width: number; shoulder_width: number; median_width: number; taper: number; right: SideWidths | null }[];
   profile: { sta: number; elev: number; curve_length?: number }[];
   confirmed: boolean;
