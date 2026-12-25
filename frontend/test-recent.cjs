@@ -47,6 +47,8 @@ const { chromium } = require("../e2e/node_modules/playwright");
         case "/api/drawing/projects/sample/infra/bridge":
           return reply({ bridges: [], placed: false, declaration: null, road_changed: false, note: null });
         case "/api/drawing/clearance-presets": return reply([]);
+        case "/api/drawing/projects/sample/supplement":
+          return reply({ revision: "r1", missing: [], length_m: 100, current: null });
         default: blocked.push(url.pathname); return route.abort();
       }
     });
