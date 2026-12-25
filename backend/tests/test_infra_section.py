@@ -8,6 +8,7 @@ import ezdxf
 import numpy as np
 import pytest
 from app.drawing.geometry import elev_at, point_at, tangent_at
+from app.drawing.models import Superelevation
 from app.drawing.samples import build_model
 from app.infra.bridge import BridgeBuildError, bridge_meshes, corridor_origin
 from app.infra.models import Bridge, infra_from_road
@@ -26,6 +27,9 @@ def _curved() -> tuple:
     road = build_model()
     arc = next(e for e in road.alignment.horizontal if e.type == "arc")
     start = round(arc.sta_start + arc.length / 2 - 60, 2)
+    # Tuyến mẫu chỉ có dốc hai mái, nên thêm siêu cao đổi dần dọc cầu: trái cao, phải thấp.
+    tilt = [Superelevation(sta=start - 60, left_pct=2, right_pct=-3), Superelevation(sta=start + 130, left_pct=6, right_pct=-5)]
+    road = road.model_copy(update={"alignment": road.alignment.model_copy(update={"superelevation": tilt})})
     bridge = Bridge(
         id="C", alignment_id="A", sta_from=start, sta_to=start + 120,
         spans=[{"length": n, "girder_type": "I", "deck_depth": d} for n, d in ((40, 1.5), (45, 2.2), (35, 1.8))],

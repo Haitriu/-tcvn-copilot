@@ -61,11 +61,11 @@ def test_long_and_cross_sections_agree_on_a_curve(offset: float) -> None:
 def test_surface_follows_the_tilted_road(offset: float) -> None:
     road, bridge = _detailed()
     section = long_section(road, bridge, None, offset)
-    for sta in (bridge.sta_from, bridge.sta_to):
+    for sta in (bridge.sta_from, bridge.sta_from + 60, bridge.sta_to):
         strips = [(b.start, b.end) for b in cross_section(road, sta).surface]
         a, b = next((a, b) for a, b in strips if min(a[0], b[0]) <= offset <= max(a[0], b[0]))
         expected = a[1] + (b[1] - a[1]) * (offset - a[0]) / (b[0] - a[0])
-        assert next(z for s, z in section.surface if s == pytest.approx(sta)) == pytest.approx(expected)
+        assert np.interp(sta, [p[0] for p in section.surface], [p[1] for p in section.surface]) == pytest.approx(expected, abs=1e-3)
 
 
 def test_station_of_a_point_beside_a_curve() -> None:
