@@ -60,7 +60,7 @@ def test_place_is_kept_for_the_user_and_clearance_is_never_guessed() -> None:
     brief = read_brief("xây cầu vượt bắc qua 1 đoạn đường từ Láng qua Nguyễn Trãi")
     assert brief.place == "bắc qua 1 đoạn đường từ Láng qua Nguyễn Trãi"
     assert brief.said == [] and brief.unread == [] and brief.fields.clearance is None
-    assert brief.names == ["Láng", "Nguyễn Trãi"]
+    assert brief.names == ["đường Láng", "đường Nguyễn Trãi"]
     assert read_brief(FULL).place == "tại Ngã Tư Sở"
     assert read_brief(FULL).names == ["Ngã Tư Sở"]
 
@@ -69,13 +69,16 @@ def test_place_is_kept_for_the_user_and_clearance_is_never_guessed() -> None:
     ("place", "names"),
     [
         ("", []),
-        ("Từ Láng qua Nguyễn Trãi", ["Láng", "Nguyễn Trãi"]),
+        ("Từ Láng qua Nguyễn Trãi", ["đường Láng", "đường Nguyễn Trãi"]),
         ("tại Bắc Từ Liêm", ["Bắc Từ Liêm"]),
         ("qua đường Láng", ["đường Láng"]),
-        ("tại ngã tư Láng và Nguyễn Trãi", ["Láng", "Nguyễn Trãi"]),
+        ("bắc qua Nguyễn Trãi", ["đường Nguyễn Trãi"]),
+        ("bắc qua sông Tô Lịch", ["sông Tô Lịch"]),
+        ("từ phố Huế đến Hồ Gươm", ["phố Huế", "Hồ Gươm"]),
+        ("tại ngã tư Láng và Nguyễn Trãi", ["đường Láng", "đường Nguyễn Trãi"]),
         ("tại nút giao Mai Dịch", ["nút giao Mai Dịch"]),
-        ("đoạn đường Trường Chinh giao với Tôn Thất Tùng", ["đường Trường Chinh", "Tôn Thất Tùng"]),
-        ("tu Lang den Nguyen Trai", ["Lang", "Nguyen Trai"]),
+        ("đoạn đường Trường Chinh giao với Tôn Thất Tùng", ["đường Trường Chinh", "đường Tôn Thất Tùng"]),
+        ("tu Lang den Nguyen Trai", ["đường Lang", "đường Nguyen Trai"]),
         ("bắc qua một đoạn đường", []),
     ],
 )

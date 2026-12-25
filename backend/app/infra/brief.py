@@ -83,14 +83,20 @@ _PLACE = re.compile(r"(?:^|\s)((?:tại|ở|gần|bắc qua|đoạn|từ|qua|tai
 # Từ nối giữa các tên chỉ nhận chữ thường, vì "Từ Liêm", "Bắc Ninh" là tên riêng.
 _JOIN = re.compile(r"(?:^|(?<!nút)(?<!nut)\s)(?:giao với|giao|cắt|từ|qua|đến|tới|với|và|tại|ở|gần|cat|tu|den|toi|voi|va|tai|gan)(?=\s)")
 _NOT_NAMES = {"", "bac", "doan", "duong", "doan duong", "con duong", "1 doan duong", "mot doan duong"}
+_KIND = re.compile(r"(?:duong|pho|ngo|nga|nut|giao lo|vanh dai|dai lo|quoc lo|tinh lo|cao toc|cau|ham|song|kenh|phuong|xa|quan|huyen|khu|ga|cho|ho|san bay)\b")
 
 
 def place_names(place: str) -> list[str]:
-    """Tách "bắc qua 1 đoạn đường từ Láng qua Nguyễn Trãi" thành "Láng" và "Nguyễn Trãi"."""
+    """Tách "bắc qua 1 đoạn đường từ Láng qua Nguyễn Trãi" thành "đường Láng" và "đường Nguyễn Trãi".
+
+    Nói tới hai nơi, hoặc cầu bắc qua một nơi, thì đó là tên đường. Thiếu chữ "đường" thì bản đồ tìm ra phường, xã trùng tên.
+    """
     text = re.sub(r"^(?:tại|ở|gần|bắc qua|đoạn|từ|qua|tai|gan|bac qua|doan)\s+", "", place.strip(), flags=re.IGNORECASE)
     names = [n for part in _JOIN.split(text) if _plain(n := part.strip()) not in _NOT_NAMES]
     if len(names) > 1:
         names = [re.sub(r"^(?:nút giao|giao lộ|ngã tư|ngã ba)\s+", "", n, flags=re.IGNORECASE) for n in names]
+    if len(names) > 1 or re.match(r"(?:bac )?qua\s", _plain(place.strip())):
+        names = [n if _KIND.match(_plain(n)) else f"đường {n}" for n in names]
     return list(dict.fromkeys(names))[:4]
 
 
