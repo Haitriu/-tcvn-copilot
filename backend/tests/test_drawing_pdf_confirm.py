@@ -189,6 +189,9 @@ def test_picked_distance_is_compared_but_never_scales_the_route(
         ({"page": 3}, "không có trang 3"),
         ({"lanes": None}, "số làn"),
         ({"lane_width": 0}, "bề rộng làn"),
+        ({"shoulder_width": -1}, "bề rộng lề"),
+        ({"median_width": 51}, "dải phân cách"),
+        ({"crown_pct": 11}, "dốc ngang"),
         ({"profile": [{"sta": 0, "elev": 5}, {"sta": 200, "elev": 6}]}, "phủ từ lý trình 0"),
         ({"profile": [{"sta": 20, "elev": 5}, {"sta": -1, "elev": 6}]}, "trắc dọc"),
         ({"profile": [{"sta": 0, "elev": 5}, {"sta": 90, "elev": 5}, {"sta": 80, "elev": 6}]}, "tăng dần"),
@@ -219,6 +222,28 @@ def test_invalid_confirmation_is_rejected_without_saving(
     assert message in response.json()["detail"]
     assert client.get(f"/drawing/projects/{project_id}/revisions").json() == []
     assert not list((settings.data_dir / "drawing" / project_id).glob("*/source.pdf"))
+
+
+@pytest.mark.parametrize(
+    ("extra", "elements", "text"),
+    [
+        ({}, [("lan_xe", 3.75, None)], "không khai lề, không khai dải phân cách, mặt đường phẳng"),
+        (
+            {"shoulder_width": 2.5, "median_width": 1, "crown_pct": 2},
+            [("lan_xe", 3.75, -2), ("lan_dung_khan_cap", 2.5, -2), ("dai_phan_cach", 1, -2)],
+            "lề 2,5 m, dải phân cách 1 m, dốc ngang 2 %",
+        ),
+    ],
+)
+def test_declared_section_reaches_the_model(
+    client: TestClient, project_id: str, extra: dict, elements: list, text: str
+) -> None:
+    data = make_plan_pdf()
+    assert _send(client, project_id, data, _body(data, **extra)).status_code == 201
+    client.post(f"/drawing/projects/{project_id}/process")
+    model = client.get(f"/drawing/projects/{project_id}/model").json()["model"]
+    assert [(e["name"], e["width"], e["slope_pct"]) for e in model["typical_sections"][0]["elements"]] == elements
+    assert any(text in w for w in model["source"]["warnings"])
 
 
 @pytest.mark.parametrize("name", ["lanes", "lane_width", "profile", "start", "toward", "confirmed"])

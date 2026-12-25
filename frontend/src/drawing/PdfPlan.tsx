@@ -100,6 +100,9 @@ interface Props {
   onImage: () => void;
 }
 
+const extraFields = [["shoulder_width", "Lề mỗi bên (m)", 10], ["median_width", "Dải phân cách (m)", 50], ["crown_pct", "Dốc ngang ra hai mép (%)", 10]] as const;
+const noExtra = { shoulder_width: "", median_width: "", crown_pct: "" };
+
 export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft, onImage }: Props) {
   const [form, setForm] = useState(empty);
   const [applied, setApplied] = useState(empty);
@@ -109,6 +112,7 @@ export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft, onImage
   const [candidate, setCandidate] = useState("C1");
   const [lanes, setLanes] = useState("");
   const [laneWidth, setLaneWidth] = useState("");
+  const [extra, setExtra] = useState(noExtra);
   const [rows, setRows] = useState<Row[]>([blank, blank]);
 
   useEffect(() => {
@@ -146,11 +150,13 @@ export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft, onImage
     else if (placed && placed.picked < 1) items.push("hai điểm trên bản đồ cách xa nhau hơn");
     if (!(Number.isInteger(num(lanes)) && num(lanes) >= 1)) items.push("số làn mỗi chiều");
     if (!(num(laneWidth) > 0)) items.push("bề rộng làn");
+    for (const [key, label, max] of extraFields)
+      if (extra[key].trim() && !(num(extra[key]) >= 0 && num(extra[key]) <= max)) items.push(`${label} từ 0 đến ${max}`);
     if (profile.some(p => !Number.isFinite(p.elev))) items.push("cao độ ở mọi đỉnh trắc dọc");
     if (length !== null && profile.some((p, i) => i > 0 && !(p.sta > profile[i - 1].sta))) items.push("lý trình trắc dọc tăng dần");
     if (profile.some(p => p.curve_length !== undefined && !(p.curve_length > 0))) items.push("chiều dài cong đứng là số dương");
     return items;
-  }, [plan, main, stale, length, anchors, placed, lanes, laneWidth, profile]);
+  }, [plan, main, stale, length, anchors, placed, lanes, laneWidth, extra, profile]);
 
   const draft = useMemo((): PdfDraft | null => {
     if (!file || !plan || !main) return null;
@@ -160,10 +166,12 @@ export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft, onImage
       body: missing.length ? null : {
         page: plan.page, scale: optional(applied.scale), layer: applied.layer.trim() || null, color: applied.color.trim() || null,
         width: optional(applied.width), ...(applied.fit_tolerance_pt.trim() ? { fit_tolerance_pt: num(applied.fit_tolerance_pt) } : {}),
-        candidate: main.id, start: anchors[0], toward: anchors[1], lanes: num(lanes), lane_width: num(laneWidth), profile,
+        candidate: main.id, start: anchors[0], toward: anchors[1], lanes: num(lanes), lane_width: num(laneWidth),
+        shoulder_width: extra.shoulder_width.trim() ? num(extra.shoulder_width) : 0, median_width: extra.median_width.trim() ? num(extra.median_width) : 0,
+        crown_pct: extra.crown_pct.trim() ? num(extra.crown_pct) : 0, profile,
       },
     };
-  }, [file, plan, main, placed, missing, applied, anchors, lanes, laneWidth, profile]);
+  }, [file, plan, main, placed, missing, applied, anchors, lanes, laneWidth, extra, profile]);
   useEffect(() => { onDraft(draft); }, [draft, onDraft]);
   useEffect(() => () => onDraft(null), [onDraft]);
 
@@ -222,7 +230,9 @@ export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft, onImage
       <h3>Mặt cắt và trắc dọc</h3>
       <div className="site-dims">
         <label>Số làn mỗi chiều<input inputMode="numeric" value={lanes} onChange={e => setLanes(e.target.value)}/></label>
-        <label>Bề rộng làn (m)<input inputMode="decimal" value={laneWidth} onChange={e => setLaneWidth(e.target.value)}/></label></div>
+        <label>Bề rộng làn (m)<input inputMode="decimal" value={laneWidth} onChange={e => setLaneWidth(e.target.value)}/></label>
+        {extraFields.map(([key, label]) => <label key={key}>{label}<input inputMode="decimal" placeholder="Chưa khai" value={extra[key]}
+          onChange={e => setExtra({ ...extra, [key]: e.target.value })}/></label>)}</div>
       <div className="pdf-table"><table className="pdf-profile" data-testid="pdf-profile"><thead><tr><th>Lý trình (m)</th><th>Cao độ (m)</th><th>Cong đứng, dài (m)</th><th/></tr></thead>
         <tbody>{rows.map((r, i) => { const edge = i === 0 || i === rows.length - 1; return <tr key={i}>
           <td>{edge ? <span>{i === 0 ? "0 (đầu)" : length !== null ? fmt(length) + " (cuối)" : "cuối tuyến"}</span> :
@@ -231,7 +241,7 @@ export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft, onImage
           <td>{!edge && <input aria-label={`Chiều dài cong đứng đỉnh ${i + 1}`} inputMode="decimal" placeholder="không có" value={r.curve} onChange={e => setRow(i, { curve: e.target.value })}/>}</td>
           <td>{!edge && <button type="button" className="s" aria-label={`Xóa đỉnh ${i + 1}`} onClick={() => setRows(all => all.filter((_, k) => k !== i))}>Xóa</button>}</td></tr>; })}</tbody></table></div>
       <button type="button" className="s" onClick={() => setRows(all => [...all.slice(0, -1), blank, all[all.length - 1]])}>Thêm đỉnh trắc dọc</button>
-      <p className="muted">Bản vẽ PDF không cho biết đường cong chuyển tiếp, siêu cao và lề. Mặt đường dựng phẳng, mái taluy đào 1:1 và đắp 1:1,5 là giả định.</p>
+      <p className="muted">Bản vẽ PDF không cho biết đường cong chuyển tiếp và siêu cao. Lề, dải phân cách để trống thì luật tương ứng báo thiếu dữ liệu; dốc ngang để trống thì mặt đường phẳng. Mái taluy đào 1:1 và đắp 1:1,5 là giả định.</p>
       {!!missing.length && <p className="pdf-missing" data-testid="pdf-missing">Còn thiếu: {missing.join("; ")}.</p>}
     </>}
   </div>;
