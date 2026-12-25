@@ -202,6 +202,7 @@ const out = process.env.E2E_OUT;
     await dossier.locator('[data-item=ke-hoach-nha-thau]').waitFor({state:'detached'});
     await invest.selectOption('cong');
     await dossier.locator('[data-item=ke-hoach-nha-thau]').waitFor();
+    await dossier.locator('[data-item=chu-truong-cong][data-need=check]').waitFor();
     await dossier.locator('[data-item=hop-dong-ppp]').waitFor({state:'detached'});
     await invest.selectOption(funding);
     // Thu hồi đất: chỉ hỏi tái định cư khi có hộ phải chuyển chỗ ở.
