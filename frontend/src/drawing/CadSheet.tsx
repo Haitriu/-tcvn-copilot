@@ -7,7 +7,7 @@ import { CrossSectionDrawing, downloadSection, useCrossSection } from "./CrossSe
 
 type Element = { name: string; side: string; width: number; count?: number | null };
 type Section = { sta_from: number; sta_to: number; elements: Element[] };
-type Line = { sta_start: number; length: number; type?: string; start?: number[]; bearing_deg?: number };
+export type Line = { sta_start: number; length: number; type?: string; start?: number[]; bearing_deg?: number; radius?: number; dir?: string; A?: number };
 type Props = {
   id: string; drawing: Drawing; bridge: BridgeFile | null; station: number; cuts: Mark[]; side: Side;
   view: string; setView: (view:string)=>void;
@@ -32,12 +32,38 @@ export function spansOf(bridge: BridgeFile | null) {
   });
 }
 
-// Chỉ nội suy đoạn thẳng đã có tọa độ nguồn. Hình chiếu cung và clothoid chờ VIS-02A.
+/** Độ cong đầu yếu tố (dương là rẽ phải) và mức đổi theo mỗi mét, cùng quy ước với máy chủ. */
+function bend(lines: Line[], i: number): [number, number] | undefined {
+  const e = lines[i], sign = (l: Line) => l.dir === "right" ? 1 : -1;
+  if (e.type === "line") return [0, 0];
+  if (e.type === "arc") return e.radius ? [sign(e)/e.radius, 0] : undefined;
+  const before = lines[i-1]?.type === "arc", after = lines[i+1]?.type === "arc";
+  if (!e.A || before === after) return;
+  const rate = sign(lines[before ? i-1 : i+1])/e.A**2;
+  return before ? [rate*e.length, -rate] : [0, rate];
+}
+
+/** Tọa độ lưới và phương vị (rad) tại lý trình: đi từ đoạn thẳng gần nhất phía trước qua cung và clothoid. */
 export function gridPoint(lines: Line[], sta: number) {
-  const line = lines.find(l => l.sta_start <= sta && sta <= l.sta_start + l.length);
-  if (line?.type !== "line" || !line.start || line.bearing_deg === undefined) return;
-  const b = line.bearing_deg * Math.PI / 180, d = sta - line.sta_start;
-  return { x: line.start[0]+d*Math.sin(b), y: line.start[1]+d*Math.cos(b), b };
+  const at = lines.findIndex(l => l.sta_start <= sta && sta <= l.sta_start + l.length);
+  let i = at;
+  while (i >= 0 && !(lines[i].type === "line" && lines[i].start && lines[i].bearing_deg !== undefined)) i--;
+  if (i < 0) return;
+  let [x, y] = lines[i].start!, b = lines[i].bearing_deg!*Math.PI/180;
+  for (; i <= at; i++) {
+    const k = bend(lines, i), d = i === at ? sta - lines[i].sta_start : lines[i].length;
+    if (!k) return;
+    // Simpson: mỗi bước quay không quá 0,1 rad nên sai số không đáng kể; đoạn thẳng chỉ cần một bước.
+    const n = Math.max(1, Math.ceil(d*Math.max(Math.abs(k[0]), Math.abs(k[0] + k[1]*d))/.1)), h = d/n;
+    const turn = (s: number) => b + k[0]*s + k[1]*s*s/2;
+    for (let j = 0; j < n; j++) {
+      const [p, q, r] = [turn(j*h), turn((j+.5)*h), turn((j+1)*h)];
+      x += h/6*(Math.sin(p) + 4*Math.sin(q) + Math.sin(r));
+      y += h/6*(Math.cos(p) + 4*Math.cos(q) + Math.cos(r));
+    }
+    b = turn(d);
+  }
+  return { x, y, b };
 }
 
 export function widthsAt(drawing: Drawing, sta: number) {
@@ -97,7 +123,7 @@ export function CadSheet({ id, drawing, bridge, station, cuts, violations, selec
 
   function plan() {
     const origin = gridPoint(horizontal,start), last = gridPoint(horizontal,end);
-    if (!origin || !last || horizontal.some((l:Line)=>l.type !== "line")) {
+    if (!origin || !last || horizontal.some((l:Line)=>!gridPoint(horizontal,l.sta_start+l.length/2))) {
       const line = drawing.centerline.coordinates;
       if (!line.length) return <text x="55" y="170">Thiếu tim tuyến.</text>;
       const pts = line.map(([x,y])=>[(x-line[0][0])*Math.cos(line[0][1]*Math.PI/180),line[0][1]-y]);
@@ -112,7 +138,8 @@ export function CadSheet({ id, drawing, bridge, station, cuts, violations, selec
       const dx = p.x-origin.x + offset*Math.cos(p.b), dy = p.y-origin.y - offset*Math.sin(p.b);
       return [dx*Math.sin(theta)+dy*Math.cos(theta), dx*Math.cos(theta)-dy*Math.sin(theta)];
     };
-    const steps = [...horizontal.map(l=>l.sta_start),end];
+    const steps = [...horizontal.flatMap((l:Line)=>Array.from({length:l.type==="line"?1:24},
+      (_,i,n=l.type==="line"?1:24)=>l.sta_start+l.length*i/n)),end];
     const nodes = steps.map(s=>xy(s));
     const xs = nodes.map(p=>p[0]), ys = nodes.map(p=>p[1]);
     const l=Math.min(...xs), r=Math.max(...xs), top=Math.min(...ys), bottom=Math.max(...ys);
