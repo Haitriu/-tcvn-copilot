@@ -306,10 +306,8 @@ def test_coordinates_outside_project_zone_are_reported() -> None:
         return plan
 
     assert found() == []
-    (warning,) = found(scale=1000)
-    assert "milimét" in warning and project.crs in warning
     (warning,) = found(swap=True)
-    assert "đổi chỗ X và Y" in warning
+    assert "đổi chỗ X và Y" in warning and project.crs in warning
     (warning,) = found(scale=0.001)
     assert "kiểm tra đơn vị" in warning
 
@@ -342,3 +340,76 @@ def test_points_join_across_grid_cells_within_tolerance() -> None:
                 ]
             )
             assert len(groups) == count
+
+
+def _in_units(units: int, scale: float, name: str = "TIM_TUYEN") -> bytes:
+    """Tuyến thẳng, cong, thẳng vẽ theo đơn vị `scale`, kèm khung bản vẽ ở gốc và khai báo đơn vị `units`."""
+    data, _ = _kinked(0, scale=scale)
+    doc = ezdxf.read(StringIO(data.decode()))
+    doc.units = units
+    for entity in doc.modelspace():
+        entity.dxf.layer = name
+    doc.modelspace().add_line((0, 0), (420, 0), dxfattribs={"layer": "KHUNG"})
+    stream = StringIO()
+    doc.write(stream)
+    return stream.getvalue().encode()
+
+
+@pytest.mark.parametrize(("units", "scale", "name"), [
+    (4, 1000, "milimét"), (0, 1000, "milimét"), (6, 1000, "milimét"), (5, 100, "xentimét"), (2, 1 / 0.3048, "foot"),
+])  # fmt: skip
+def test_units_are_converted_when_only_then_the_line_is_in_the_project_zone(units: int, scale: float, name: str) -> None:
+    project = build_model().project
+    data, expected = _in_units(units, scale), parse_dxf(_in_units(6, 1), project)
+    model = parse_dxf(data, project)
+    assert [e.length for e in model.alignment.horizontal] == pytest.approx(
+        [e.length for e in expected.alignment.horizontal], abs=1e-5
+    )
+    assert model.alignment.horizontal[0].start == pytest.approx(expected.alignment.horizontal[0].start, abs=1e-5)
+    (arc,) = (e for e in model.alignment.horizontal if isinstance(e, Arc))
+    assert (arc.radius, arc.dir) == (pytest.approx(200), "left")
+    plan = read_dxf_plan(data, project)
+    best = next(c for c in plan.candidates if c.layer == "TIM_TUYEN")
+    assert best.length_m == pytest.approx(100 + 50 * pi + 80, abs=1e-4) and best.line
+    for warnings in (plan.warnings, model.source.warnings):
+        assert any(f"Bản vẽ dùng {name}: đã đổi tọa độ sang mét" in w for w in warnings)
+        assert not any("đọc tọa độ như mét" in w or "vùng hợp lý" in w for w in warnings)
+
+
+def test_metre_drawing_that_declares_millimetres_is_not_shrunk() -> None:
+    project = build_model().project
+    model = parse_dxf(_in_units(4, 1), project)
+    assert sum(e.length for e in model.alignment.horizontal) == pytest.approx(100 + 50 * pi + 80, abs=1e-4)
+    assert any("giữ nguyên là mét" in w for w in model.source.warnings)
+
+
+def test_local_coordinates_or_missing_zone_are_not_converted() -> None:
+    project = build_model().project
+    local = _dxf(lambda m: m.add_line((0, 0), (5000, 0), dxfattribs={"layer": "TIM_TUYEN"}))
+    assert parse_dxf(local, project).alignment.horizontal[0].length == 5000
+    assert parse_dxf(_in_units(4, 1000)).alignment.horizontal[0].length == pytest.approx(100_000)
+
+
+def test_long_stray_line_does_not_hide_the_units() -> None:
+    def draw(m) -> None:
+        m.add_line((0, 0), (1e9, 0), dxfattribs={"layer": "TIM"})
+        m.add_line((587e6, 2322e6), (587.3e6, 2322e6), dxfattribs={"layer": "TIM"})
+
+    project = build_model().project
+    chosen = next(c for c in read_dxf_plan(_dxf(draw), project).candidates if c.line)
+    model = parse_dxf(_dxf(draw), project, layer=chosen.layer, part=chosen.part)
+    assert chosen.length_m == model.alignment.horizontal[0].length == pytest.approx(300)
+
+
+def test_millimetre_drawing_through_api(settings: Settings, db: Session) -> None:
+    make_user(db, "designer", "contributor")
+    with TestClient(create_app(settings)) as client:
+        client.headers.update(login_headers(client, "designer"))
+        created = client.post("/drawing/projects", json=build_model().project.model_dump())
+        url = f"/drawing/projects/{created.json()['id']}"
+        upload = client.post(url + "/files", files={"file": ("mm.dxf", _in_units(4, 1000))})
+        assert upload.status_code == 200, upload.text
+        job = client.post(url + "/process")
+        assert client.get(f"/jobs/{job.json()['job_id']}").json()["status"] == "succeeded"
+        found = [v for v in client.get(url + "/violations").json() if v["rule_id"] == "H-RMIN"]
+        assert found and found[0]["measured"]["value"] == pytest.approx(200)
