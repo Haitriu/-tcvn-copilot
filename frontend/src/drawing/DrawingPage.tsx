@@ -15,7 +15,7 @@ import { parseProfile, ProfileTable, profileError, type ProfileRow } from "./Pro
 import { leftLabel, OneWay, parseSide, RightSide, sideError, type Side } from "./RightSide";
 import { parseSections, SectionChanges, sectionsError, type SectionRow } from "./SectionChanges";
 import { ClearancePanel, type ClearanceFinding, type Obstacle } from "./ClearancePanel";
-import { DxfPick } from "./DxfPick";
+import { DxfPick, placeShape } from "./DxfPick";
 import { ReviewSummary } from "./ReviewSummary";
 import { LegalPanel } from "./LegalPanel";
 import { VariantsPanel } from "./VariantsPanel";
@@ -95,7 +95,7 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
   const [mode,setMode]=useState<"file"|"map"|"pdf">("file");
   const [pdfFile,setPdfFile]=useState<File>();
   const [flat,setFlat]=useState<Flat>();
-  const [dxf,setDxf]=useState<{file:File;plan:DxfPlan;chosen:DxfCandidate|null}>();
+  const [dxf,setDxf]=useState<{file:File;plan:DxfPlan;chosen:DxfCandidate|null;unit?:number}>();
   const [pdf,setPdf]=useState<PdfDraft|null>(null);
   const onPdf=useCallback((next:PdfDraft|null)=>{setPdf(next);setConfirmed(false);},[]);
   const [area,setArea]=useState<XY[]>([]);
@@ -121,12 +121,14 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
     if(named){setProvince(named);setEnds([]);}
   },[brief.reply]);
   const route=anchors;
+  const placing=mode==="file"&&!!dxf?.chosen?.shape;
+  const placed=useMemo(()=>dxf?.chosen?.shape?placeShape(dxf.chosen.shape,anchors,dxf.unit):null,[dxf,anchors]);
   function pick(point:XY){
     if(drafting){if(!busy)setEnds(a=>a.length>=10?a:[...a,point]);return;}
     if(busy||tool==="pan")return;
     setConfirmed(false);
     if(tool==="boundary")setArea(a=>[...a,point]);
-    else setAnchors(a=>mode==="pdf"&&a.length>=2?[point]:[...a,point]);
+    else setAnchors(a=>mode!=="map"&&a.length>=2?[point]:[...a,point]);
   }
   function switchMode(next:typeof mode){
     if(mode!==next)setFilename("");if(next!=="pdf")setPdfFile(undefined);setFlat(undefined);if(next!=="file")setDxf(undefined);
@@ -172,10 +174,12 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
       return;
     }
     if (mode === "pdf") switchMode("file");
+    if (mode === "file") { setAnchors([]); setTool("pan"); }
     setDxf(undefined);
     return run("Đang tải bản vẽ lên…", async () => {
       const plan = await readPlan(id, file);
-      if (!plan.default_layer) {
+      // Có đúng lớp tim tuyến nhưng tọa độ cục bộ thì vẫn cần người dùng đặt lên bản đồ.
+      if (!plan.default_layer || !plan.candidates.some(c => c.line) && plan.candidates.some(c => c.shape)) {
         setDxf({ file, plan, chosen: null });
         return;
       }
@@ -184,8 +188,9 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
   }
 
   async function send(file: File, centerline?: DxfCandidate) {
-    const uploaded = await uploadFile(id, file, centerline);
+    const uploaded = await uploadFile(id, file, centerline, placed ?? undefined);
     setDxf(undefined);
+    if (mode === "file") { setAnchors([]); setTool("pan"); }
     setFilename(uploaded.filename);
     setWarnings(uploaded.warnings);
   }
@@ -346,11 +351,11 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
         {id&&<div className="row tools">
           <button className={tool==="pan"?"p":"s"} onClick={()=>setTool("pan")}>Di chuyển</button>
           <button className={tool==="boundary"?"p":"s"} onClick={()=>setTool("boundary")}>Khoanh vùng · {area.length}</button>
-          {mode!=="file"&&<button className={tool==="route"?"p":"s"} onClick={()=>setTool("route")}>{mode==="map"?"Vẽ tuyến":"Đặt hai mốc"} · {anchors.length}</button>}
+          {(mode!=="file"||placing)&&<button className={tool==="route"?"p":"s"} onClick={()=>setTool("route")}>{mode==="map"?"Vẽ tuyến":"Đặt hai mốc"} · {anchors.length}</button>}
           {tool!=="pan"&&<><button className="s" onClick={()=>{setConfirmed(false);if(tool==="route")setCurves(c=>c.slice(0,Math.max(0,anchors.length-3)));(tool==="route"?setAnchors:setArea)(a=>a.slice(0,-1));}}>Hoàn tác</button>
           <button className="s" onClick={()=>{setConfirmed(false);if(tool==="route")setCurves([]);(tool==="route"?setAnchors:setArea)([]);}}>Xóa {tool==="boundary"?"vùng":mode==="map"?"tuyến":"mốc"}</button></>}
         </div>}
-        <SiteMap province={province} names={drafting?brief.reply?.names:undefined} area={area} points={drafting?ends:route} line={drafting?brief.line:mode==="pdf"?pdf?.line??[]:mode==="file"&&dxf?dxf.chosen?.line??[]:mode==="map"&&curves.some(c=>c.radius.trim())?curvedLine(route,curves):undefined} onPoint={pick}/>
+        <SiteMap province={province} names={drafting?brief.reply?.names:undefined} area={area} points={drafting?ends:route} line={drafting?brief.line:mode==="pdf"?pdf?.line??[]:mode==="file"&&dxf?placed?.line??dxf.chosen?.line??[]:mode==="map"&&curves.some(c=>c.radius.trim())?curvedLine(route,curves):undefined} onPoint={pick}/>
         <p className="muted">{drafting?"Kéo để di chuyển, chụm hai ngón hoặc cuộn để phóng to.":id?"Kéo để di chuyển, cuộn để phóng to. Vùng cam tự khép từ 3 điểm. Tim tuyến màu xanh.":"Chọn khu vực để xem bản đồ. Kiểm tra lại mã EPSG của hồ sơ trước khi tạo dự án."}</p>
       </div>
       {drafting&&<BriefBuild brief={brief} busy={!!busy} points={ends} onClear={()=>setEnds([])} onUndo={()=>setEnds(a=>a.slice(0,-1))} onBuild={plan=>void buildBrief(plan)}/>}
@@ -364,7 +369,8 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
             onChange={e => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
           LandXML, DXF bình đồ, IFC 4.3 có tim tuyến, bình đồ PDF, bản quét hoặc ảnh chụp. Tệp DWG cần lưu thành DXF trước.
         </label>
-        {dxf&&<DxfPick plan={dxf.plan} file={dxf.file} chosen={dxf.chosen} onChoose={chosen=>setDxf({...dxf,chosen})}
+        {dxf&&<DxfPick plan={dxf.plan} file={dxf.file} chosen={dxf.chosen} anchors={anchors} placed={placed} onAnchors={setAnchors} onUnit={unit=>setDxf({...dxf,unit})}
+          onChoose={chosen=>{setDxf({...dxf,chosen,unit:undefined});setAnchors([]);setTool(chosen.shape?"route":"pan");}}
           onUse={()=>void run("Đang tải bản vẽ lên…",()=>send(dxf.file,dxf.chosen!))}/>}
         </>:mode==="pdf"?<>
         <PdfPlan key={pdfFile?pdfFile.name+pdfFile.size+pdfFile.lastModified:""} id={id} file={pdfFile} onFile={file=>void upload(file)}

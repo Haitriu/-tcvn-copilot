@@ -55,9 +55,43 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     await page.getByTestId('drawing-process').click();
     await page.getByText('H-RMIN').first().waitFor({ timeout: 60000 });
 
+    // Bản vẽ milimét quanh gốc tọa độ, trên khung điện thoại: người dùng đặt hai đầu nét lên bản đồ.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('button', { name: 'Dự án mới' }).click();
+    await page.getByPlaceholder('Tên tuyến đường').fill('DXF tọa độ cục bộ');
+    await page.getByTestId('drawing-new-project').click();
+    await page.getByTestId('drawing-upload').setInputFiles(path.resolve(__dirname, '../../../samples/drawing/binh_do_cuc_bo.dxf'));
+    await rows.first().waitFor();
+    assert.match(await rows.first().innerText(), /TIM_TUYEN[\s\S]*cần tự đặt lên bản đồ/);
+    await rows.first().getByRole('radio').check();
+    await page.getByTestId('dxf-shape').waitFor();
+    assert.equal(await use.isDisabled(), true);
+    const canvas = page.locator('.site-map canvas').first();
+    await canvas.click({ position: { x: 120, y: 200 } });
+    await page.waitForTimeout(400);
+    await canvas.click({ position: { x: 240, y: 160 } });
+    await page.getByTestId('dxf-distance').waitFor();
+    const place = async (label, text) => { const box = pick.getByLabel(label); await box.fill(text); await box.press('Enter'); };
+    await place('1. Điểm đầu tuyến', '105.9, 20.6');
+    await place('2. Điểm cuối tuyến', '105.9028, 20.6010');
+    await pick.getByText('319,5 m').waitFor();
+    assert.equal(await page.getByTestId('dxf-unit').inputValue(), '0.001'); // đơn vị suy từ khoảng cách hai điểm
+    for (const box of [await use.boundingBox(), await page.getByTestId('dxf-unit').boundingBox()]) assert.ok(box.height >= 43.5, `chỉ cao ${box.height}px`);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'tràn ngang');
+    await pick.scrollIntoViewIfNeeded();
+    await shot('dat-ban-do', true);
+    await page.getByTestId('dxf-unit').selectOption('1');
+    await pick.locator('.msg.warning', { hasText: 'chênh' }).waitFor(); // chọn sai đơn vị thì cảnh báo
+    await page.getByTestId('dxf-unit').selectOption('0.001');
+    await use.click();
+    await pick.waitFor({ state: 'detached' });
+    await page.getByTestId('drawing-process').click();
+    await page.getByText('H-RMIN').first().waitFor({ timeout: 60000 });
+    await shot('da-dat', true);
+
     assert.deepEqual(unexpected, []);
     assert.deepEqual(errors, []);
-    console.log('PASS DXF: liệt kê nét trên lớp lạ, người dùng chọn tim tuyến, bắt được bán kính nhỏ.');
+    console.log('PASS DXF: liệt kê nét trên lớp lạ, người dùng chọn tim tuyến, bắt được bán kính nhỏ; đặt bản vẽ milimét tọa độ cục bộ lên bản đồ bằng hai điểm.');
   } catch (error) { await shot('loi', true); throw error; }
   finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

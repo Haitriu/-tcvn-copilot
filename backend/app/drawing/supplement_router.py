@@ -100,6 +100,7 @@ def save_supplement(
         road_model=info.road_model,
         layer=info.layer,
         part=info.part,
+        place=info.place,
         supplement=given,
     )
     record_upload(db, store, id, created, info.filename, data, sketch=info.sketch)

@@ -102,6 +102,8 @@ export function saveSettings(id: string, body: ProjectSettings) {
 export const isIfc = (file: File) => /\.ifc$/i.test(file.name);
 export interface DxfCandidate {
   layer: string; part: number; length_m: number; segments: number; arcs: number; line: [number, number][] | null;
+  /** Hình nét theo đơn vị bản vẽ, có khi bản vẽ dùng tọa độ cục bộ và cần người dùng đặt lên bản đồ. */
+  shape: [number, number][] | null;
 }
 export interface DxfPlan { default_layer: boolean; candidates: DxfCandidate[]; warnings: string[] }
 
@@ -114,10 +116,12 @@ export function readPlan(id: string, file: File) {
   data.append("file", file);
   return postForm<DxfPlan>(`${root}/${id}/${isIfc(file) ? "ifc" : hasRoutes(file) ? "landxml" : "dxf"}-plan`, data);
 }
-export function uploadFile(id: string, file: File, centerline?: DxfCandidate) {
+export interface DxfPlacement { start: [number, number]; toward: [number, number]; unit: number }
+export function uploadFile(id: string, file: File, centerline?: DxfCandidate, place?: DxfPlacement) {
   const data = new FormData();
   data.append("file", file);
-  const query = centerline ? "?" + new URLSearchParams({ layer: centerline.layer, part: String(centerline.part) }) : "";
+  const query = centerline ? "?" + new URLSearchParams([["layer", centerline.layer], ["part", String(centerline.part)],
+    ...(place ? [...place.start.map(v => ["start", String(v)]), ...place.toward.map(v => ["toward", String(v)]), ["unit_m", String(place.unit)]] : [])]) : "";
   return postForm<{ filename: string; warnings: string[] }>(`${root}/${id}/files${query}`, data);
 }
 

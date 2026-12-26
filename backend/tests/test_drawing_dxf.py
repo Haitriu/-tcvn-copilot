@@ -10,7 +10,7 @@ from app.drawing.checks import evaluate
 from app.drawing.geo import from_wgs84
 from app.drawing.geometry import point_at
 from app.drawing.models import Arc, Line, Spiral
-from app.drawing.parsers.dxf import _groups, _Segment, parse_dxf, read_dxf_plan
+from app.drawing.parsers.dxf import DxfPlacement, _groups, _Segment, parse_dxf, read_dxf_plan
 from app.drawing.rules import load_rules
 from app.drawing.samples import DEFAULT_DIR, build_model
 from ezdxf.math import Vec2
@@ -299,9 +299,10 @@ def test_coordinates_outside_project_zone_are_reported() -> None:
 
     def found(**kind) -> list[str]:
         data, _ = _kinked(0, **kind)
-        plan = [w for w in read_dxf_plan(data, project).warnings if "vùng hợp lý" in w]
-        assert plan == [w for w in parse_dxf(data, project).source.warnings if "vùng hợp lý" in w]
-        return plan
+        parsed = [w for w in parse_dxf(data, project).source.warnings if "vùng hợp lý" in w]
+        plan = [w for w in read_dxf_plan(data, project).warnings if "đặt lên bản đồ" in w]
+        assert len(plan) == len(parsed) and all(project.crs in w for w in plan)
+        return parsed
 
     assert found() == []
     (warning,) = found(scale=0.001)
@@ -542,3 +543,81 @@ def test_block_budget_is_kept_for_the_centreline(monkeypatch: pytest.MonkeyPatch
     # Khối quá lớn chèn nhiều lần chỉ tốn công một lần, không lấy hết phần của khối khác.
     found = plan(25, 26)
     assert any(c.layer == "CAY" for c in found.candidates) and any("Bỏ qua 25 khối" in w for w in found.warnings)
+
+
+def _local(scale: float = 1, turn: int = 1) -> bytes:
+    """Tuyến 100 m thẳng, cung R=200 góc 45°, 80 m thẳng; vẽ từ gốc (40, 25), không theo hệ dự án."""
+    a = radians(45)
+    end = (200 * sin(a), turn * 200 * (1 - cos(a)))
+    points = [(-100, 0, 0), (0, 0, turn * tan(a / 4)), (*end, 0), (end[0] + 80 * cos(a), end[1] + turn * 80 * sin(a), 0)]
+    points = [((x + 40) * scale, (y + 25) * scale, b) for x, y, b in points]
+    return _dxf(lambda m: m.add_lwpolyline(points, format="xyb", dxfattribs={"layer": "TIM"}))
+
+
+_START, _TOWARD = (105.90, 20.60), (105.903, 20.601)
+
+
+@pytest.mark.parametrize("turn", [1, -1])
+@pytest.mark.parametrize(("scale", "unit"), [(1, 1), (10, 0.1), (100, 0.01), (1000, 0.001)])
+def test_local_drawing_is_placed_by_two_points_without_stretching(scale: float, unit: float, turn: int) -> None:
+    project = build_model().project
+    data = _local(scale, turn)
+    (candidate,) = read_dxf_plan(data, project).candidates
+    assert candidate.line is None and candidate.shape[0] == (0, 0)
+    assert candidate.shape[-1] == pytest.approx((scale * (100 + 280 * sin(pi / 4)), turn * scale * (200 - 120 * cos(pi / 4))))
+    model = parse_dxf(data, project, layer="TIM", part=1, place=DxfPlacement(start=_START, toward=_TOWARD, unit_m=unit))
+    length = 100 + 50 * pi + 80
+    assert [e.length for e in model.alignment.horizontal] == pytest.approx([100, 50 * pi, 80], abs=1e-6)
+    (arc,) = (e for e in model.alignment.horizontal if isinstance(e, Arc))
+    assert (arc.radius, arc.dir) == (pytest.approx(200), "left" if turn > 0 else "right")
+    first, toward = from_wgs84(project.crs, _START), from_wgs84(project.crs, _TOWARD)
+    assert point_at(model, 0) == pytest.approx(first, abs=1e-6)
+    last = point_at(model, length - 1e-9)
+    # Cuối tuyến nằm trên tia từ điểm 1 qua điểm 2, đúng khoảng cách của bản vẽ.
+    ray = [(b - a) / dist(first, toward) for a, b in zip(first, toward)]
+    drawn = dist((0, 0), candidate.shape[-1]) * unit
+    assert last == pytest.approx([a + drawn * r for a, r in zip(first, ray)], abs=1e-4)
+    assert any("do người dùng chọn trên bản đồ" in w and f"{unit:g} m" in w for w in model.source.warnings)
+    assert not any("vùng hợp lý" in w or "đọc tọa độ như mét" in w for w in model.source.warnings)
+
+
+def test_drawing_already_in_place_has_no_shape_to_place() -> None:
+    doc = ezdxf.read(StringIO(_kinked(0)[0].decode()))
+    doc.modelspace().add_line((0, 0), (300, 0), dxfattribs={"layer": "GHI_CHU"})
+    drawn, stray = read_dxf_plan(_bytes(doc), build_model().project).candidates
+    assert drawn.line and stray.line is None and drawn.shape is stray.shape is None
+
+
+@pytest.mark.parametrize(("place", "message"), [
+    ({"start": _START, "toward": _START}, "gần trùng nhau"),
+    ({"start": (2.35, 48.85), "toward": _TOWARD}, "ngoài vùng hỗ trợ"),
+])  # fmt: skip
+def test_unusable_placement_is_refused(place: dict, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        parse_dxf(_local(), build_model().project, layer="TIM", place=DxfPlacement(**place))
+
+
+def test_place_local_drawing_through_api(settings: Settings, db: Session) -> None:
+    make_user(db, "designer", "contributor")
+    with TestClient(create_app(settings)) as client:
+        client.headers.update(login_headers(client, "designer"))
+        created = client.post("/drawing/projects", json=build_model().project.model_dump())
+        url = f"/drawing/projects/{created.json()['id']}"
+        file = {"file": ("cuc-bo.dxf", _local(1000))}
+        params = {"layer": "TIM", "part": 1, "start": _START, "toward": _TOWARD, "unit_m": 0.001}
+        for bad in {"toward": None}, {"start": [105.9]}, {"unit_m": 0.5}, {"start": [205, 20]}:
+            sent = {k: v for k, v in (params | bad).items() if v is not None}
+            assert client.post(url + "/files", params=sent, files=file).status_code == 422
+        assert client.post(url + "/files", params=params, files={"file": ("a.xml", b"<a/>")}).status_code == 422
+        assert client.post(url + "/files", params=params, files=file).status_code == 200
+        # Khai thêm mặt cắt tạo phiên bản mới, chỗ đặt phải còn nguyên.
+        state = client.get(url + "/supplement").json()
+        section = {"lanes": 2, "lane_width": 3.5, "shoulder_width": 0, "median_width": 0, "crown_pct": 2}
+        saved = client.post(url + "/supplement", json={"revision": state["revision"], "confirmed": True, "section": section})
+        assert saved.status_code == 201, saved.text
+        job = client.post(url + "/process")
+        assert client.get(f"/jobs/{job.json()['job_id']}").json()["status"] == "succeeded"
+        line = client.get(url + "/model").json()["centerline"]["coordinates"]
+        assert line[0][:2] == pytest.approx(_START, abs=1e-7)
+        found = [v for v in client.get(url + "/violations").json() if v["rule_id"] == "H-RMIN"]
+        assert found and found[0]["measured"]["value"] == pytest.approx(200)
