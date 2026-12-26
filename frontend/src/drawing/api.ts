@@ -71,9 +71,18 @@ export const surfaces = {
 };
 export type Surface = keyof typeof surfaces | "";
 
-export function createProject(name: string, crs: string, speed: number, terrain: string, roadClass: string, surface: Surface = "") {
+/** Cấp đường đô thị và các tốc độ thiết kế ghi ở Bảng 3, QCVN 07-4:2023/BXD. */
+export const streets = {
+  cao_toc_do_thi: { label: "Đường cao tốc đô thị", speeds: [100, 80, 60] }, truc_chinh: { label: "Đường trục chính đô thị", speeds: [100, 80, 60] },
+  chinh_do_thi: { label: "Đường chính đô thị", speeds: [100, 80, 60] }, lien_khu_vuc: { label: "Đường liên khu vực", speeds: [80, 60] },
+  chinh_khu_vuc: { label: "Đường chính khu vực", speeds: [60, 50] }, khu_vuc: { label: "Đường khu vực", speeds: [50, 40] },
+  phan_khu_vuc: { label: "Đường phân khu vực", speeds: [40] }, nhom_nha_o: { label: "Đường nhóm nhà ở, đường cụt", speeds: [30, 20] },
+};
+export type Street = keyof typeof streets | "";
+
+export function createProject(name: string, crs: string, speed: number, terrain: string, roadClass: string, surface: Surface = "", street: Street = "") {
   return postJson<{ id: string; warning: string }>(root, {
-    name, crs, design_speed_kmh: speed, terrain, road_class: roadClass, surface: surface || null,
+    name, crs, design_speed_kmh: speed, terrain, road_class: roadClass, surface: surface || null, street: street || null,
   });
 }
 

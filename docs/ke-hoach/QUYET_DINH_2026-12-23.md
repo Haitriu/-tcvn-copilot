@@ -22,7 +22,7 @@ Chủ dự án giao Duet rà soát và quyết năm mục trong báo cáo sáng 
 
 **Chưa đưa vào luật**, vì mô hình chưa có dữ liệu cần thiết: nút giao, số làn và bề rộng đường theo cấp đường, dải phân cách, dốc ngang, tầm nhìn, giảm dốc ở cong nhỏ (Bảng 2), dốc tối đa 4 % ở đường lên cầu vượt có xe thô sơ (mục 2.2.2.3, trang 50).
 
-**Bổ sung 26/12/2026 (CCR-025):** đã đưa vào luật dốc ngang (Bảng 5) và giảm dốc ở cong nhỏ (Bảng 2). Các mục còn lại ở trên vẫn chưa có.
+**Bổ sung 26/12/2026 (CCR-025, CCR-026):** đã đưa vào luật dốc ngang (Bảng 5), giảm dốc ở cong nhỏ (Bảng 2), số làn (Bảng 3) và dải phân cách (mục 2.2.3.2.2). Các mục còn lại ở trên vẫn chưa có.
 
 **Vẫn cần TCVN 11823:2017** cho kết cấu cầu. TCVN 13592:2022 chỉ còn cần cho phần chi tiết hơn quy chuẩn.
 

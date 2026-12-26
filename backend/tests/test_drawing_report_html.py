@@ -446,11 +446,12 @@ def test_bridge_outside_the_profile_does_not_break_the_figure() -> None:
 
 
 def test_declared_surface_travels_from_the_project_to_the_report(client: TestClient) -> None:
-    path = _project(client, road_class="do_thi", design_speed_kmh=40, surface="be_tong")
+    path = _project(client, road_class="do_thi", design_speed_kmh=40, surface="be_tong", street="khu_vuc")
     assert client.post(path + "/sketch", json={**SKETCH, "crown_pct": 3}).status_code == 200
     assert client.post(path + "/process").status_code == 200
     rows = client.get(path + "/violations").json()
     [found] = [v for v in rows if v["rule_id"] == "X-FALL-DT"]
     assert (found["measured"]["value"], found["required"]["value"], found["confidence"]) == (3, 2.5, "needs_review")
     text = client.get(path + "/report.html").text
+    assert "Cấp đường đô thị" in text and "đường khu vực" in text
     assert "Loại mặt đường" in text and "bê tông nhựa, bê tông xi măng" in text

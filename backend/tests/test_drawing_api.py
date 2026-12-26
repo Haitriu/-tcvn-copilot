@@ -48,7 +48,7 @@ def test_drawing_write_stubs(drawing_client: TestClient, settings: Settings) -> 
     headers = login_headers(client, "drawing-contributor")
     created = client.post(_ROOT, headers=headers, json=_PROJECT)
     assert created.status_code == 201
-    assert created.json()["project"] == dict(_PROJECT, road_class="cao_toc", surface=None)
+    assert created.json()["project"] == dict(_PROJECT, road_class="cao_toc", surface=None, street=None)
 
     project_url = f"{_ROOT}/{created.json()['id']}"
     for endpoint, filename, expected in [("files", "tuyen.XML", "landxml"), ("layers", "ranh.kml", "kml")]:
