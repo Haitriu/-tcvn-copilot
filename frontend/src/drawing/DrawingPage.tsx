@@ -156,7 +156,8 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
     if (!file || busy) return;
     setFilename("");
     if (/\.(pdf|png|jpe?g)$/i.test(file.name)) { switchMode("pdf"); setPdfFile(file); return; }
-    if (file.type.startsWith("image/")) return run("Đang đọc ảnh…", async () => {
+    // Trình duyệt coi DXF là "image/vnd.dxf", nên chỉ xét loại ảnh khi đuôi tệp không phải CAD.
+    if (file.type.startsWith("image/") && !/\.(xml|dxf|ifc|dwg)$/i.test(file.name)) return run("Đang đọc ảnh…", async () => {
       const picture = await asJpeg(file);
       switchMode("pdf"); setPdfFile(picture);
     });
