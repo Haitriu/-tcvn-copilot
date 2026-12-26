@@ -1,7 +1,7 @@
 """Đọc bình đồ tuyến từ PDF dạng vector thành ứng viên tim tuyến chờ người xác nhận.
 
 Chỉ đọc đường vector (`page.get_drawings()`) và chữ có sẵn trong PDF (`get_text("dict")`). Không OCR,
-không đoán: thiếu tỉ lệ thì không ra số mét, PDF không có gốc tọa độ dự án nên tọa độ mét chỉ là
+không đoán. Trang chỉ có hình (bản quét, ảnh chụp) thì người dùng chạm lên nét, `raster.py` dò theo. Thiếu tỉ lệ thì không ra số mét, PDF không có gốc tọa độ dự án nên tọa độ mét chỉ là
 tọa độ cục bộ theo trang (gốc tại đầu ứng viên, trục y hướng lên mép trên trang, không phải hướng Bắc).
 
 Tệp PDF nhỏ vẫn có thể nở thành hàng triệu nét (nét lặp, Form XObject lồng nhau, luồng nén), nên việc đọc
@@ -23,13 +23,15 @@ import threading
 import unicodedata
 from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from math import atan2, degrees, dist, floor, hypot, isfinite, remainder, tau
 from typing import Literal
 
 import numpy as np
 import pymupdf
 from app.drawing.models import Alignment, Arc, Horizontal, Line, Project, Source
+from app.drawing.parsers.raster import MAX_SIDE, RasterTraceError, trace_ink
+from app.drawing.parsers.tangent_fit import fit_tangent
 from app.infra.models import AlignmentEntry, InfraModel, InfraProject, Provenance
 from pydantic import BaseModel
 from shapely.geometry import LineString as ShapelyLine
@@ -65,7 +67,7 @@ UNCONFIRMED_WARNING = (
 
 type XY = tuple[float, float]
 type BBox = tuple[float, float, float, float]
-type Selection = Literal["layer", "style", "longest"]
+type Selection = Literal["layer", "style", "longest", "trace"]
 
 
 class PdfPlanError(ValueError):
@@ -128,6 +130,8 @@ class PdfPlanResult(BaseModel):
     candidates: list[PdfCandidate]
     labels: list[PdfLabel]
     warnings: list[str]
+    page_size_pt: XY | None = None
+    fit_tolerance_pt: float | None = None  # dung sai đã dùng; dò trên hình không mịn hơn điểm ảnh
     confirmed: Literal[False] = False
 
 
@@ -631,6 +635,19 @@ class _Options:
     max_dist: float
     radius_pct: float
     samples: int
+    trace: list[XY] | None = None
+
+
+def is_image(data: bytes) -> str | None:
+    """Đuôi tệp nếu là ảnh PNG hoặc JPEG."""
+    if data.startswith(b"\x89PNG\r\n"):
+        return "png"
+    return "jpg" if data.startswith(b"\xff\xd8\xff") else None
+
+
+def render_page(data: bytes, page: int | None = None) -> bytes:
+    """Hình JPEG của một trang để người dùng chạm lên nét. Cùng giới hạn thời gian và bộ nhớ với việc đọc."""
+    return _guarded(data, {"render": page or 1})
 
 
 def read_pdf_plan(
@@ -646,12 +663,14 @@ def read_pdf_plan(
     label_max_distance_pt: float = 200.0,
     radius_tolerance_pct: float = 1.0,
     bezier_samples: int = 16,
+    trace: list[XY] | None = None,
 ) -> PdfPlanResult:
     """Đọc một trang PDF vector thành ứng viên tim tuyến chưa xác nhận.
 
     `page` đánh số từ 1; bỏ trống thì đọc trang đầu tiên có nét vector. `scale` là mẫu số tỉ lệ
     (1000 cho 1:1000) và được ưu tiên hơn chữ tỉ lệ trên bản vẽ. `layer`, `color` (#rrggbb), `width` (pt)
-    là bộ lọc nét do người dùng chọn. Các dung sai tính bằng point trên giấy, giả định minh họa, chưa duyệt.
+    là bộ lọc nét do người dùng chọn. `trace` là các điểm người dùng chạm lên hình của trang (0..1 theo bề
+    ngang và chiều cao, gốc góc trên trái): có thì dò nét trên hình thay cho nét vector. Các dung sai tính bằng point trên giấy, giả định minh họa, chưa duyệt.
     """
     for name, value in (
         ("fit_tolerance_pt", fit_tolerance_pt),
@@ -669,6 +688,8 @@ def read_pdf_plan(
         raise PdfPlanError("Bề rộng nét phải là số không âm.")
     if color is not None:
         _parse_hex(color)
+    if trace is not None and not (2 <= len(trace) <= 20 and all(0 <= v <= 1 for p in trace for v in p)):
+        raise PdfPlanError("Cần 2 đến 20 điểm chạm nằm trong hình.")
     options = _Options(
         page,
         scale,
@@ -680,7 +701,12 @@ def read_pdf_plan(
         label_max_distance_pt,
         radius_tolerance_pct,
         bezier_samples,
+        trace,
     )
+    return PdfPlanResult.model_validate_json(_guarded(data, asdict(options)))
+
+
+def _guarded(data: bytes, options: dict) -> bytes:
     # Chờ tối đa bằng hạn đọc một tệp, rồi báo bận thay vì giữ yêu cầu mãi.
     if not _READ_SLOTS.acquire(timeout=_READ_SECONDS):
         raise PdfBusyError("Máy chủ đang đọc nhiều tệp PDF khác. Hãy thử lại sau ít giây.")
@@ -690,7 +716,7 @@ def read_pdf_plan(
         _READ_SLOTS.release()
 
 
-def _run_child(data: bytes, options: _Options) -> PdfPlanResult:
+def _run_child(data: bytes, options: dict) -> bytes:
     env = {
         **os.environ,
         "PYTHONPATH": os.pathsep.join(p or os.getcwd() for p in sys.path),
@@ -700,7 +726,7 @@ def _run_child(data: bytes, options: _Options) -> PdfPlanResult:
     try:
         done = subprocess.run(
             [sys.executable, "-P", "-c", code],
-            input=json.dumps(asdict(options)).encode() + b"\n" + data,
+            input=json.dumps(options).encode() + b"\n" + data,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             env=env,
@@ -714,14 +740,14 @@ def _run_child(data: bytes, options: _Options) -> PdfPlanResult:
         raise PdfPlanError(_TOO_HEAVY)
     if done.stdout.startswith(b"!"):
         raise PdfPlanError(done.stdout[1:].decode())
-    return PdfPlanResult.model_validate_json(done.stdout)
+    return done.stdout
 
 
 def _child_main() -> None:
     """Điểm vào của tiến trình con: tùy chọn và PDF ở stdin, kết quả JSON (hoặc "!" và lỗi) ở stdout."""
     output = os.dup(1)
     os.dup2(2, 1)  # MuPDF in cảnh báo ra stdout
-    options = _Options(**json.loads(sys.stdin.buffer.readline()))
+    options = json.loads(sys.stdin.buffer.readline())
     data = sys.stdin.buffer.read()
     if resource is not None:
         try:
@@ -732,32 +758,66 @@ def _child_main() -> None:
         except (ValueError, OSError):  # hệ điều hành không hỗ trợ: còn hạn thời gian của tiến trình cha
             pass
     try:
-        reply = _read_data(data, options).model_dump_json()
+        if "render" in options:
+            reply = _open(data, options["render"], lambda doc: _render(doc[options["render"] - 1], 2000).tobytes("jpeg"))
+        else:
+            o = _Options(**options)
+            sha = hashlib.sha256(data).hexdigest()
+            reply = _open(data, o.page, lambda doc: _read(doc, sha, o)).model_dump_json().encode()
     except PdfPlanError as exc:
-        reply = f"!{exc}"
+        reply = f"!{exc}".encode()
     with os.fdopen(output, "wb") as stream:
-        stream.write(reply.encode())
+        stream.write(reply)
 
 
-def _read_data(data: bytes, o: _Options) -> PdfPlanResult:
-    sha = hashlib.sha256(data).hexdigest()
+def _open[T](data: bytes, page: int | None, work: Callable[[pymupdf.Document], T]) -> T:
     try:
-        doc = pymupdf.open(stream=data, filetype="pdf")
+        doc = pymupdf.open(stream=data, filetype=is_image(data) or "pdf")
     except Exception as exc:
         raise PdfPlanError("Không đọc được PDF, hãy kiểm tra tệp.") from exc
     with doc:
         if doc.needs_pass:
             raise PdfPlanError("PDF có mật khẩu, không đọc được.")
-        if o.page is not None and not 1 <= o.page <= doc.page_count:
-            raise PdfPlanError(f"Tệp có {doc.page_count} trang, không có trang {o.page}.")
+        if page is not None and not 1 <= page <= doc.page_count:
+            raise PdfPlanError(f"Tệp có {doc.page_count} trang, không có trang {page}.")
         try:
-            return _read(doc, sha, o)
+            return work(doc)
         except PdfPlanError:
             raise
         except MemoryError:
             raise PdfPlanError(_TOO_HEAVY) from None
         except Exception as exc:  # cấu trúc PDF hỏng giữa chừng
             raise PdfPlanError("Không đọc được nội dung PDF, hãy kiểm tra tệp.") from exc
+
+
+def _render(pg: pymupdf.Page, side: int) -> pymupdf.Pixmap:
+    longest = max(pg.rect.width, pg.rect.height, 1)
+    # Ảnh thì không phóng quá số điểm ảnh thật; trang PDF dò ở 200 dpi.
+    real = 200 / 72 if pg.parent.is_pdf else max(max(i["width"], i["height"]) for i in pg.get_image_info()) / longest
+    zoom = min(side / longest, real)
+    return pg.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), colorspace=pymupdf.csRGB, alpha=False)
+
+
+def _traced(pg: pymupdf.Page, o: _Options, warnings: list[str]) -> tuple[list[_Item], float]:
+    """Nét dò được trên hình của trang, và dung sai khớp không mịn hơn điểm ảnh."""
+    pix = _render(pg, MAX_SIDE)
+    rgb = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.stride)[:, : pix.width * 3]
+    try:
+        line, inked = trace_ink(
+            rgb.reshape(pix.height, pix.width, 3), [(x * (pix.width - 1), y * (pix.height - 1)) for x, y in o.trace or []]
+        )
+    except RasterTraceError as exc:
+        raise PdfPlanError(str(exc)) from None
+    pt = pg.rect.width / pix.width
+    points = np.column_stack([(line[:, 0] + 0.5) * pt, pg.rect.height - (line[:, 1] + 0.5) * pt])
+    if pix.width * pix.height < 500_000:
+        warnings.append("Hình có ít điểm ảnh nên bán kính và chiều dài kém chính xác. Nên dùng bản quét rõ hơn.")
+    warnings.append(
+        f"Tim tuyến dò trên hình theo {len(o.trace or [])} điểm người dùng chạm, mỗi điểm ảnh ứng {pt:.2f} pt trên trang"
+        + (f"; {100 * inked:.0f}% chiều dài có nét, phần còn lại nối qua chỗ hở" if inked < 0.95 else "")
+        + ". Hình quét hoặc ảnh chụp có thể bị nghiêng, méo; hãy đối chiếu bán kính ghi trên bản vẽ."
+    )
+    return [_Item("l", points[i : i + 2].copy(), 0) for i in range(len(points) - 1)], max(o.fit_tol, 1.5 * pt)
 
 
 def _has_strokes(pg: pymupdf.Page) -> bool:
@@ -801,6 +861,29 @@ def _polyline(chain: list[_Item]) -> np.ndarray:
     return np.vstack([chain[0].points] + [it.points[1:] for it in chain[1:]])
 
 
+def _tangent(points: np.ndarray, tol: float) -> list[tuple[PdfElement, np.ndarray]] | None:
+    out = []
+    for piece in fit_tangent(points, tol) or []:
+        start, end = np.array(piece.start), np.array(piece.end)
+        element = PdfElement(
+            type="line", start_pt=piece.start, end_pt=piece.end, length_pt=piece.length, max_residual_pt=piece.residual
+        )
+        ends = np.vstack([start, end])
+        if piece.curvature:
+            radius, sweep = 1 / abs(piece.curvature), piece.curvature * piece.length
+            heading = atan2(*(end - start)[::-1]) - sweep / 2
+            side = 1 if sweep > 0 else -1
+            center = start + side * radius * np.array([-np.sin(heading), np.cos(heading)])
+            element = element.model_copy(update={
+                "type": "arc", "radius_pt": radius, "center_pt": (float(center[0]), float(center[1])),
+                "dir": "left" if sweep > 0 else "right",
+            })
+            angles = atan2(*(start - center)[::-1]) + np.linspace(0, sweep, 17)
+            ends = center + radius * np.column_stack([np.cos(angles), np.sin(angles)])
+        out.append((element, ends))
+    return out or None
+
+
 def _candidate(
     n: int,
     chain: list[_Item],
@@ -814,8 +897,8 @@ def _candidate(
     flipped = _orient(chain, stations, o.max_dist)
     if flipped:
         chain = [it.reversed() for it in reversed(chain)]
-    segments = _segment(chain, o.fit_tol, warnings)
     points = _polyline(chain)
+    segments = (_tangent(points, o.fit_tol) if selection == "trace" else None) or _segment(chain, o.fit_tol, warnings)
     sta = 0.0
     elements = []
     for element, _ in segments:
@@ -899,7 +982,7 @@ def _attach_labels(
 def _read(doc: pymupdf.Document, sha: str, o: _Options) -> PdfPlanResult:
     warnings: list[str] = []
     numbers = [o.page] if o.page is not None else list(range(1, doc.page_count + 1))
-    vector_pages = [n for n in numbers if _has_strokes(doc[n - 1])]
+    vector_pages = [n for n in numbers if doc.is_pdf and _has_strokes(doc[n - 1])]
 
     def result(status: str, number: int | None, **extra: object) -> PdfPlanResult:
         fields: dict[str, object] = {
@@ -908,8 +991,11 @@ def _read(doc: pymupdf.Document, sha: str, o: _Options) -> PdfPlanResult:
             "meters_per_pt": None,
             "candidates": [],
             "labels": [],
+            "fit_tolerance_pt": o.fit_tol,
         }
         fields.update(extra)
+        if number is not None:
+            fields["page_size_pt"] = (doc[number - 1].rect.width, doc[number - 1].rect.height)
         return PdfPlanResult(
             status=status,
             file_sha256=sha,
@@ -919,17 +1005,19 @@ def _read(doc: pymupdf.Document, sha: str, o: _Options) -> PdfPlanResult:
             **fields,
         )
 
+    if o.trace:
+        return _read_trace(doc[numbers[0] - 1], o, warnings, lambda **extra: result("ok", numbers[0], **extra))
     if not vector_pages:
-        has_images = any(doc[n - 1].get_images() for n in numbers)
+        has_images = not doc.is_pdf or any(doc[n - 1].get_images() for n in numbers)
         has_text = any(doc[n - 1].get_text().strip() for n in numbers)
         if has_images and not has_text:
             warnings.append(
-                "PDF chỉ chứa ảnh (bản quét). Cần OCR hoặc bản vẽ vector; bộ đọc này không đoán từ ảnh."
+                "Tệp chỉ có hình (bản quét hoặc ảnh chụp). Hãy chạm hai đầu nét tim tuyến trên hình để dò."
             )
             return result("needs_ocr", numbers[0])
         warnings.append("Không có nét vector trên trang để đọc tim tuyến.")
         if has_images:
-            warnings.append("Trang có ảnh nhúng: nếu tuyến nằm trong ảnh thì cần OCR, chưa hỗ trợ.")
+            warnings.append("Trang có ảnh nhúng: nếu tuyến nằm trong ảnh, hãy chạm hai đầu nét trên hình để dò.")
         return result("no_vector", numbers[0])
     chosen = vector_pages[0]
     if o.page is None and doc.page_count > 1:
@@ -986,6 +1074,26 @@ def _read(doc: pymupdf.Document, sha: str, o: _Options) -> PdfPlanResult:
     return result("ok", chosen, **scale_fields, candidates=[c for c, _ in built])
 
 
+def _read_trace(
+    pg: pymupdf.Page, o: _Options, warnings: list[str], result: Callable[..., PdfPlanResult]
+) -> PdfPlanResult:
+    # Trang xoay thì hình dò theo chiều đang hiển thị, còn vị trí chữ theo trang gốc: chỉ dùng chữ tỉ lệ.
+    labels = [lb for lb in _labels(_texts(pg)) if lb.kind == "scale" or not pg.rotation] if pg.parent.is_pdf else []
+    denominator, source = _scale(labels, o.scale, warnings)
+    k = denominator * PT_TO_PAPER_M if denominator else None
+    items, tolerance = _traced(pg, o, warnings)
+    o = replace(o, fit_tol=tolerance)
+    stations = [lb for lb in labels if lb.kind == "station"]
+    path = _Path(layer="", color=None, width=None, items=items)
+    candidate, pieces = _candidate(1, items, [path], "trace", k, stations, o, warnings)
+    _attach_labels(candidate, pieces, labels, k, o, warnings)
+    warnings += [LOCAL_FRAME_WARNING, UNCONFIRMED_WARNING]
+    return result(
+        scale_denominator=denominator, scale_source=source, meters_per_pt=k, labels=labels,
+        candidates=[candidate], fit_tolerance_pt=tolerance,
+    )
+
+
 def heading(element: PdfElement) -> float:
     """Phương vị (độ, theo chiều kim đồng hồ từ trục y của trang) tại đầu yếu tố."""
     sx, sy = element.start_pt
@@ -1009,7 +1117,7 @@ def draft_infra(
         return None
     k = result.meters_per_pt
     origin = np.array(chosen.points_pt[0])
-    confidence = {"layer": 0.6, "style": 0.5, "longest": 0.3}[chosen.selection]
+    confidence = {"layer": 0.6, "style": 0.5, "longest": 0.3, "trace": 0.4}[chosen.selection]
     style = f"ứng viên {chosen.id}, lớp {chosen.layer or '-'}, màu {chosen.color or '-'}, nét {chosen.width or '-'} pt"
     horizontal: list[Horizontal] = []
     provenance: dict[str, Provenance] = {}

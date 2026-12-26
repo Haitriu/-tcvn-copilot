@@ -178,7 +178,7 @@ def test_scanned_pdf_needs_ocr_without_guessing() -> None:
     result = read_pdf_plan(doc.tobytes())
     assert result.status == "needs_ocr"
     assert result.candidates == [] and result.scale_denominator is None
-    assert any("OCR" in w for w in result.warnings)
+    assert any("chạm hai đầu nét" in w for w in result.warnings)
 
 
 def test_invalid_input_is_rejected() -> None:

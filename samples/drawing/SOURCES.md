@@ -4,5 +4,6 @@
 - `osm_waterways.geojson`, `osm_roads.geojson`, `osm_residential.geojson`: OpenStreetMap qua Overpass API, cùng vùng, 15/12/2026. © OpenStreetMap contributors, ODbL 1.0.
 - DEM ~30 m chỉ đủ cảnh báo sơ bộ; G-CUTFILL luôn là `needs_review`.
 - `binh_do_mau_gia.pdf`: bình đồ **mẫu giả** do `docs/drawing/e2e/make_pdf_sample.py` sinh ra để thử bộ đọc PDF và E2E. Không phải hồ sơ thiết kế thật, không dùng để đánh giá độ chính xác.
+- `ban_quet_gia.jpg`: bình đồ **mẫu giả** ở trên, làm giả như bản quét (nghiêng, sáng lệch, có nhiễu) bằng `docs/drawing/e2e/make_scan_sample.py`, để thử dò nét. Không phải bản quét thật.
 - `binh_do_lop_la.dxf`: tuyến mẫu với tim nằm trên lớp tên khác, do `docs/drawing/e2e/make_dxf_sample.py` sinh ra để thử việc chọn nét. **Mẫu giả**, không phải hồ sơ thiết kế thật.
 - `tuyen_ifc_viet_tay.ifc`: tim tuyến IFC 4.3 **viết tay**, không sinh từ bộ xuất của dự án, để thử bộ đọc IFC. **Mẫu giả**, không phải hồ sơ thiết kế thật. Đơn vị mm, góc độ, trục X của tệp hướng Bắc, Km 1+000 tại đầu tuyến (594000; 2278900), EPSG:5897. Đáp án: thẳng 200 m; cung trái R300 góc 30° (157,080 m); thẳng 100 m; clothoid 60 m (A = √24000); cung phải R400 dài 80 m; clothoid 60 m; thẳng 150 m; cuối tuyến (593816,098; 2279670,899). Trắc dọc: cao độ đầu 12 m, +2 %, đỉnh PVI Km 1+350 cao 19 m với parabol 100 m, rồi −1 %.

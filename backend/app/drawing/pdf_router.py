@@ -4,7 +4,7 @@ import json
 from pathlib import PurePath
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, ValidationError
 from pyproj.exceptions import ProjError
 from sqlalchemy.orm import Session
@@ -15,7 +15,15 @@ from app.core.config import Settings, get_settings
 from app.core.db import get_db, utcnow
 from app.drawing import pipeline
 from app.drawing.models import Project
-from app.drawing.parsers.pdf import PdfBusyError, PdfPlanError, PdfPlanResult, draft_infra, read_pdf_plan
+from app.drawing.parsers.pdf import (
+    PdfBusyError,
+    PdfPlanError,
+    PdfPlanResult,
+    draft_infra,
+    is_image,
+    read_pdf_plan,
+    render_page,
+)
 from app.drawing.pdf_confirm import PdfConfirmation, PlacedPlan, build_confirmed
 from app.drawing.router import record_upload
 from app.infra.models import InfraModel
@@ -43,9 +51,26 @@ def _read_upload(
     data = file.file.read(settings.max_upload_mb * 1024**2 + 1)
     if len(data) > settings.max_upload_mb * 1024**2:
         raise HTTPException(413, f"Tệp vượt quá giới hạn {settings.max_upload_mb} MiB.")
-    if b"%PDF-" not in data[:1024]:
-        raise HTTPException(422, "Tệp không phải PDF.")
+    if b"%PDF-" not in data[:1024] and not is_image(data):
+        raise HTTPException(422, "Tệp không phải PDF hoặc ảnh PNG, JPEG.")
     return store, project, data
+
+
+_TRACE = r"^\d(\.\d{1,6})?,\d(\.\d{1,6})?(;\d(\.\d{1,6})?,\d(\.\d{1,6})?){1,19}$"
+
+
+@router.post("/projects/{id}/pdf-plan/page", dependencies=_WRITE, response_class=Response)
+def pdf_plan_page(
+    id: str, file: Annotated[UploadFile, File()], settings: _SETTINGS, page: Annotated[int | None, Query(ge=1)] = None
+) -> Response:
+    """Hình JPEG của một trang (hoặc của tệp ảnh, đã xoay đúng chiều) để người dùng chạm lên nét tim tuyến."""
+    _, _, data = _read_upload(settings, id, file)
+    try:
+        return Response(render_page(data, page), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+    except PdfBusyError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except PdfPlanError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.post("/projects/{id}/pdf-plan", dependencies=_WRITE)
@@ -64,8 +89,12 @@ def read_pdf_plan_upload(
         float, Query(gt=0, le=20, description="Giả định minh họa, chưa duyệt.")
     ] = 0.5,
     candidate: Annotated[str, Query(pattern=r"^C\d{1,2}$")] = "C1",
+    trace: Annotated[
+        str | None,
+        Query(max_length=1000, pattern=_TRACE, description="Điểm chạm trên hình của trang, 0..1: 0.1,0.2;0.8,0.5."),
+    ] = None,
 ) -> PdfPlanResponse:
-    """Đọc một trang PDF vector thành ứng viên tim tuyến. Người dùng phải xác nhận trước khi chạy kiểm tra."""
+    """Đọc một trang PDF vector, hoặc dò nét trên hình, thành ứng viên tim tuyến. Người dùng phải xác nhận trước khi chạy kiểm tra."""
     _, project, data = _read_upload(settings, id, file)
     try:
         result = read_pdf_plan(
@@ -76,6 +105,7 @@ def read_pdf_plan_upload(
             color=color,
             width=width,
             fit_tolerance_pt=fit_tolerance_pt,
+            trace=[(float(x), float(y)) for x, y in (p.split(",") for p in trace.split(";"))] if trace else None,
         )
     except PdfBusyError as exc:
         raise HTTPException(503, str(exc)) from exc
@@ -98,7 +128,7 @@ class PdfPlanConfirmed(BaseModel):
 
 _FIELDS = {
     "page": "trang", "scale": "tỉ lệ", "layer": "lớp", "color": "màu nét", "width": "bề rộng nét",
-    "fit_tolerance_pt": "dung sai khớp", "candidate": "ứng viên", "start": "điểm đầu tuyến",
+    "fit_tolerance_pt": "dung sai khớp", "trace": "điểm chạm trên hình", "candidate": "ứng viên", "start": "điểm đầu tuyến",
     "toward": "điểm chỉ hướng", "lanes": "số làn", "lane_width": "bề rộng làn",
     "shoulder_width": "bề rộng lề", "median_width": "dải phân cách", "crown_pct": "dốc ngang", "section_changes": "chỗ đổi mặt cắt", "right": "bên phải mặt cắt", "profile": "trắc dọc",
 }  # fmt: skip
@@ -171,7 +201,7 @@ def confirm_pdf_plan(
         content,
         road_model=True,
         attachments={
-            "source.pdf": data,
+            f"source.{is_image(data) or 'pdf'}": data,
             "confirmation.json": json.dumps(record, ensure_ascii=False, indent=2, allow_nan=False).encode(),
         },
     )

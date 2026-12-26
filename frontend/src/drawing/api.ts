@@ -234,6 +234,7 @@ export interface PdfPlanResult {
   }[];
   labels: { kind: "station" | "radius" | "scale"; text: string; along_m: number | null }[];
   warnings: string[];
+  page_size_pt: PdfPoint | null;
 }
 interface SideWidths { lanes: number; lane_width: number; shoulder_width: number }
 export interface PdfConfirmation {
@@ -243,6 +244,8 @@ export interface PdfConfirmation {
   color: string | null;
   width: number | null;
   fit_tolerance_pt?: number;
+  trace?: PdfPoint[];
+  scale_from_points?: boolean;
   candidate: string;
   start: PdfPoint;
   toward: PdfPoint;
@@ -261,6 +264,12 @@ export function readPdfPlan(id: string, file: File, options: Record<string, stri
   const data = new FormData();
   data.append("file", file);
   return request<PdfPlanResult>(`${root}/${id}/pdf-plan?${new URLSearchParams(options)}`, { method: "POST", body: data, signal });
+}
+/** Hình của một trang PDF hoặc của tệp ảnh, đã xoay đúng chiều. */
+export async function pageImage(id: string, file: File, page: string, signal: AbortSignal) {
+  const data = new FormData();
+  data.append("file", file);
+  return (await requestResponse(`${root}/${id}/pdf-plan/page${page ? "?page=" + encodeURIComponent(page) : ""}`, { method: "POST", body: data, signal })).blob();
 }
 /** Gửi lại PDF cùng lựa chọn của người dùng. Máy chủ tự đọc lại hình học, không nhận tọa độ tuyến từ đây. */
 export function confirmPdfPlan(id: string, file: File, confirmation: PdfConfirmation) {
