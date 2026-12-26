@@ -265,6 +265,22 @@ export function readPdfPlan(id: string, file: File, options: Record<string, stri
   data.append("file", file);
   return request<PdfPlanResult>(`${root}/${id}/pdf-plan?${new URLSearchParams(options)}`, { method: "POST", body: data, signal });
 }
+export interface PdfProfile {
+  pages: number[];
+  start_chainage: number | null;
+  length_m: number;
+  points: { sta: number; elev: number; curve_length: number | null; curve_uncertainty: number | null; radius_m: number | null; label_radius_m: number | null }[];
+  stakes: PdfPoint[];
+  max_deviation_m: number;
+  source: "chainage" | "total" | "step";
+  warnings: string[];
+}
+/** Đề xuất trắc dọc từ bảng số trong PDF. Máy chủ không lưu gì. */
+export function readPdfProfile(id: string, file: File, page: string, signal: AbortSignal) {
+  const data = new FormData();
+  data.append("file", file);
+  return request<PdfProfile>(`${root}/${id}/pdf-profile${page ? "?page=" + encodeURIComponent(page) : ""}`, { method: "POST", body: data, signal });
+}
 /** Hình của một trang PDF hoặc của tệp ảnh, đã xoay đúng chiều. */
 export async function pageImage(id: string, file: File, page: string, signal: AbortSignal) {
   const data = new FormData();

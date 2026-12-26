@@ -379,7 +379,7 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
         {!oneWay&&<><RightSide left={dims} right={right} onChange={next=>{setRight(next);setConfirmed(false);}}/>
         <SectionChanges first={{...dims,right}} length={route.length>1?routeLength(route,curves):null} rows={sections} onChange={rows=>{setSections(rows);setConfirmed(false);}}/></>}
         {mode==="map"&&<CurveTable points={route} rows={curves} onChange={rows=>{setCurves(rows);setConfirmed(false);}}/>}
-        <ProfileTable length={routeLength(route,curves)} zStart={dims.z_start} zEnd={dims.z_end} rows={profile} onChange={rows=>{setProfile(rows);setConfirmed(false);}}/>
+        <ProfileTable id={id} onRead={p=>{setProfile(p.rows);setDims(d=>({...d,z_start:p.zStart,z_end:p.zEnd}));setConfirmed(false);}} length={routeLength(route,curves)} zStart={dims.z_start} zEnd={dims.z_end} rows={profile} onChange={rows=>{setProfile(rows);setConfirmed(false);}}/>
         <p className="msg warning">Mô hình sơ bộ, trắc dọc {profile.length?"theo các đỉnh bạn nhập":"nối thẳng hai cao độ"}, {Number(dims.crown_pct)>0?`dốc ngang ${dims.crown_pct.replace(".",",")}% ra hai mép`:"mặt đường phẳng"}{curves.some(c=>c.radius.trim()&&c.tilt.trim())?" ngoài đoạn có siêu cao":""}. Lề, dải phân cách để trống thì luật tương ứng báo thiếu dữ liệu. Cầu khai báo sau khi dựng tuyến, ở thẻ “Đặt cầu”.</p>
         <label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Tôi đã kiểm tra vị trí, nét tuyến và thông số.</label>
         </>}

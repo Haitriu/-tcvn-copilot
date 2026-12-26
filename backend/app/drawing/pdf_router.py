@@ -24,6 +24,7 @@ from app.drawing.parsers.pdf import (
     read_pdf_plan,
     render_page,
 )
+from app.drawing.parsers.pdf_profile import PdfProfileResult, read_pdf_profile
 from app.drawing.pdf_confirm import PdfConfirmation, PlacedPlan, build_confirmed
 from app.drawing.router import record_upload
 from app.infra.models import InfraModel
@@ -67,6 +68,22 @@ def pdf_plan_page(
     _, _, data = _read_upload(settings, id, file)
     try:
         return Response(render_page(data, page), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+    except PdfBusyError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except PdfPlanError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/projects/{id}/pdf-profile", dependencies=_WRITE)
+def read_pdf_profile_upload(
+    id: str, file: Annotated[UploadFile, File()], settings: _SETTINGS, page: Annotated[int | None, Query(ge=1)] = None
+) -> PdfProfileResult:
+    """Đề xuất đỉnh trắc dọc từ bảng số của bản vẽ trắc dọc PDF. Không lưu gì, người dùng xem lại rồi mới dùng."""
+    _, _, data = _read_upload(settings, id, file)
+    if is_image(data):
+        raise HTTPException(422, "Chưa đọc được bảng trắc dọc trên ảnh. Hãy chọn PDF xuất từ phần mềm, hoặc nhập tay.")
+    try:
+        return read_pdf_profile(data, page)
     except PdfBusyError as exc:
         raise HTTPException(503, str(exc)) from exc
     except PdfPlanError as exc:

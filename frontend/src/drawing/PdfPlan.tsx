@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { confirmPdfPlan, readPdfPlan, type PdfConfirmation, type PdfElement, type PdfPlanResult } from "./api";
 import { PageTrace } from "./PageTrace";
+import { ProfileRead } from "./ProfileRead";
 import type { XY } from "./trace";
 import { leftLabel, OneWay, parseSide, RightSide, sideError, type Side } from "./RightSide";
 import { parseSections, SectionChanges, sectionsError, type SectionRow } from "./SectionChanges";
@@ -278,6 +279,10 @@ export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft }: Props
       {!oneWay && <><RightSide left={{ lanes: dot(lanes), lane_width: dot(laneWidth), shoulder_width: dot(extra.shoulder_width) }} right={right} onChange={setRight}/>
       <SectionChanges first={{ lanes: dot(lanes), lane_width: dot(laneWidth), shoulder_width: dot(extra.shoulder_width), median_width: dot(extra.median_width), right }}
         length={length} rows={sections} onChange={setSections}/></>}
+      <ProfileRead id={id} length={length} onUse={p => {
+        const typed = (v: string) => v.replace(".", ",");
+        setRows([{ ...blank, elev: typed(p.zStart) }, ...p.rows.map(r => ({ sta: typed(r.sta), elev: typed(r.elev), curve: typed(r.curve_length) })), { ...blank, elev: typed(p.zEnd) }]);
+      }}/>
       <div className="pdf-table"><table className="pdf-profile" data-testid="pdf-profile"><thead><tr><th>Lý trình (m)</th><th>Cao độ (m)</th><th>Cong đứng, dài (m)</th><th/></tr></thead>
         <tbody>{rows.map((r, i) => { const edge = i === 0 || i === rows.length - 1; return <tr key={i}>
           <td>{edge ? <span>{i === 0 ? "0 (đầu)" : length !== null ? fmt(length) + " (cuối)" : "cuối tuyến"}</span> :

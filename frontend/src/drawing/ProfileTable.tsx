@@ -1,3 +1,4 @@
+import { ProfileRead, type ReadProfile } from "./ProfileRead";
 import { metres, ProfileChart, type Vertex } from "./ProfileChart";
 
 export type ProfileRow = { sta: string; elev: string; curve_length: string };
@@ -24,8 +25,8 @@ export function profileError(rows: ProfileRow[], length: number): string {
 }
 
 /** Bảng đỉnh trắc dọc trung gian của tuyến tự vẽ. Không có dòng nào thì trắc dọc nối thẳng hai đầu. */
-export function ProfileTable({ length, zStart, zEnd, rows, onChange }: {
-  length: number; zStart: string; zEnd: string; rows: ProfileRow[]; onChange: (rows: ProfileRow[]) => void;
+export function ProfileTable({ id, length, zStart, zEnd, rows, onChange, onRead }: {
+  id: string; length: number; zStart: string; zEnd: string; rows: ProfileRow[]; onChange: (rows: ProfileRow[]) => void; onRead: (profile: ReadProfile) => void;
 }) {
   const problem = rows.length ? profileError(rows, length) : "";
   const ends = zStart.trim() && zEnd.trim() && length > 0;
@@ -35,6 +36,7 @@ export function ProfileTable({ length, zStart, zEnd, rows, onChange }: {
   return <section className="profile-table" aria-label="Trắc dọc">
     <div className="table-heading"><strong>Đỉnh trắc dọc</strong>
       <span className="muted">{length > 0 ? <>Tuyến dài khoảng <b data-testid="route-length">{metres(length)}</b> m</> : "Vẽ tuyến để biết chiều dài"}</span></div>
+    <ProfileRead id={id} length={length > 0 ? length : null} onUse={onRead} />
     {rows.length > 0 && <table><thead><tr><th>Lý trình (m)</th><th>Cao độ (m)</th><th>Cong đứng (m)</th><th /></tr></thead>
       <tbody>{rows.map((r, i) => <tr key={i}>
         {([["sta", "Lý trình"], ["elev", "Cao độ"], ["curve_length", "Chiều dài cong đứng"]] as const).map(([key, label]) =>

@@ -123,7 +123,7 @@ export function SupplementPanel({ id, version, busy, onSaved }: {
             <input type="number" step="0.01" value={ends[key]} onChange={e => change(() => setEnds({ ...ends, [key]: e.target.value }))} />
           </label>)}
         </div>
-        <ProfileTable length={state.length_m} zStart={ends.z_start} zEnd={ends.z_end} rows={rows} onChange={next => change(() => setRows(next))} />
+        <ProfileTable id={id} onRead={p => change(() => { setRows(p.rows); setEnds({ z_start: p.zStart, z_end: p.zEnd }); })} length={state.length_m} zStart={ends.z_start} zEnd={ends.z_end} rows={rows} onChange={next => change(() => setRows(next))} />
       </>}
       {problem && <p className="msg warning">{problem}</p>}
       <label className="check"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} /> Tôi đã đối chiếu các số này với hồ sơ.</label>

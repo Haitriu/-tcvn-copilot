@@ -185,13 +185,32 @@ trailer<</Root 1 0 R>>
     await shot('6-quet-ti-le');
     await page.getByLabel('Số làn mỗi chiều').fill('2');
     await page.getByLabel('Bề rộng làn (m)').fill('3,75');
-    await page.getByLabel('Cao độ đỉnh 1').fill('4');
-    await page.getByLabel('Cao độ đỉnh 2').fill('6');
+    // Trắc dọc đọc từ bảng số trong PDF: xem trước rồi mới điền. Bản vẽ mẫu dài 803,17 m, tuyến ảnh dài hơn chút.
+    const read = page.getByTestId('profile-read');
+    await read.getByTestId('profile-upload').setInputFiles(path.resolve(__dirname, '../../../samples/drawing/binh_do_mau_gia.pdf'));
+    await read.getByRole('alert').getByText('Không tìm thấy dòng', { exact: false }).waitFor();
+    await read.getByTestId('profile-upload').setInputFiles(path.resolve(__dirname, '../../../samples/drawing/trac_doc_mau_gia.pdf'));
+    await read.getByText('48 cọc', { exact: false }).waitFor();
+    assert.equal(await page.getByLabel('Cao độ đỉnh 1').inputValue(), '', 'Chưa bấm dùng thì chưa điền');
+    assert.match(await read.locator('tbody tr').nth(1).innerText(), /250\s+6,25\s+80\s+3\.20\d\s+bản vẽ: 3\.200/);
+    await read.scrollIntoViewIfNeeded();
+    await shot('6-trac-doc');
+    const useProfile = read.getByRole('button', { name: 'Dùng trắc dọc này' });
+    if (await useProfile.isDisabled()) {
+      // Tỉ lệ suy từ bản đồ làm tuyến dài hơn trắc dọc: phải báo rõ, và nhập đúng tỉ lệ thì dùng được.
+      await read.getByText('không phủ hết tuyến', { exact: false }).waitFor();
+      await page.getByLabel('Tỉ lệ 1:').fill('2000');
+      await page.getByRole('button', { name: 'Đọc lại' }).first().click();
+      await page.getByTestId('pdf-distance').getByText('Chênh', { exact: false }).waitFor();
+    }
+    await useProfile.click();
+    assert.equal(await page.getByLabel('Cao độ đỉnh 1').inputValue(), '5');
+    assert.match(await page.getByLabel('Cao độ đỉnh 3').inputValue(), /^13,1[45]/);
     await page.getByTestId('pdf-missing').waitFor({ state: 'detached' });
     await confirm.check();
     const [scanned2] = await Promise.all([page.waitForResponse(r => r.url().endsWith('/pdf-plan/confirm')), start.click()]);
     assert.equal(scanned2.status(), 201, await scanned2.text());
-    assert.match(JSON.stringify(await scanned2.json()), /chưa được đối chiếu độc lập/);
+    assert.match(JSON.stringify(await scanned2.json()), /dò trên hình trang 1 theo 2 điểm/);
     await page.getByTestId('drawing-viewer').waitFor({ timeout: 30000 });
     await row.first().waitFor();
     await shot('7-quet-3d');

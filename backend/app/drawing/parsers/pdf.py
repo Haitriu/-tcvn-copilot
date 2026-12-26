@@ -760,6 +760,11 @@ def _child_main() -> None:
     try:
         if "render" in options:
             reply = _open(data, options["render"], lambda doc: _render(doc[options["render"] - 1], 2000).tobytes("jpeg"))
+        elif "profile" in options:
+            from app.drawing.parsers.pdf_profile import read_profile  # tránh nhập vòng
+
+            page = options["page"]
+            reply = _open(data, page, lambda doc: read_profile(doc, page)).model_dump_json().encode()
         else:
             o = _Options(**options)
             sha = hashlib.sha256(data).hexdigest()
