@@ -314,8 +314,8 @@ def _warnings(
         *(
             [
                 (
-                    "Có hai cung cùng chiều nối liền nhau. Nét dò trên hình không tách rõ chỗ đổi bán kính, "
-                    "nên bán kính thật của cung gắt hơn có thể nhỏ hơn nhiều so với số đọc được. Hãy đối chiếu bản vẽ."
+                    "Có các cung cùng chiều nối liền nhau. Chỗ đổi bán kính được suy từ nét dò trên hình, "
+                    "và đoạn cong chuyển tiếp cũng hiện thành các cung như vậy. Hãy đối chiếu từng bán kính với bản vẽ."
                 )
             ]
             if joined and request.trace
