@@ -12,7 +12,7 @@ const side = (h: HalfSection) => ({ lanes: String(h.lanes), lane_width: String(h
 const say = (h: HalfSection) => `${h.lanes} làn × ${metres(h.lane_width, 2)} m, lề ${metres(h.shoulder_width, 2)} m`;
 
 /** Đọc mặt cắt ngang trong PDF thành đề xuất. Chỉ điền vào ô khi người dùng bấm dùng. */
-export function SectionRead({ id, memory, onUse }: { id: string; memory?: SectionMemory; onUse: (section: ReadSection) => void }) {
+export function SectionRead({ id, source, memory, onUse }: { id: string; source?: File; memory?: SectionMemory; onUse: (section: ReadSection) => void }) {
   const [file, setFile] = useState(memory?.current?.file);
   const [page, setPage] = useState(memory?.current?.page ?? "");
   const [found, setFound] = useState(memory?.current?.found);
@@ -39,7 +39,8 @@ export function SectionRead({ id, memory, onUse }: { id: string; memory?: Sectio
 
   return <div className="profile-read section-read" data-testid="section-read">
     <div className="row tools">
-      <label className="pdf-change file-button">{file ? "Chọn bản mặt cắt khác" : "Đọc mặt cắt từ PDF"}
+      {source && file !== source && <button type="button" className="s" disabled={busy} onClick={() => { setPage(""); void read(source, ""); }}>Tìm mặt cắt trong tệp này</button>}
+      <label className="pdf-change file-button">{file ? "Chọn bản mặt cắt khác" : source ? "Đọc từ tệp khác" : "Đọc mặt cắt từ PDF"}
         <input type="file" accept=".pdf,application/pdf" data-testid="section-upload" disabled={busy}
           onChange={e => { const next = e.target.files?.[0]; e.target.value = ""; if (next) { setPage(""); void read(next, ""); } }} /></label>
       {file && <><label className="page-pick">Trang<input inputMode="numeric" placeholder="tự tìm" value={page} onChange={e => setPage(e.target.value.replace(/\D/g, ""))} /></label>

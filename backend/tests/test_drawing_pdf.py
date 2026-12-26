@@ -10,6 +10,7 @@ import pymupdf
 import pytest
 from app.api.main import create_app
 from app.core.config import Settings
+from app.drawing.geo import SAMPLE_DIR
 from app.drawing.models import Project
 from app.drawing.parsers import pdf
 from app.drawing.parsers.pdf import PdfPlanError, _chains, _Item, draft_infra, read_pdf_plan
@@ -438,3 +439,39 @@ def test_small_pdf_that_expands_is_rejected(monkeypatch: pytest.MonkeyPatch) -> 
     with pytest.raises(PdfPlanError, match="quá nặng"):
         read_pdf_plan(_stream_pdf(b"0 0 m 9 9 l S\n", forms=9), scale=1000)
     assert perf_counter() - start < 6
+
+
+def _titled(*titles: str) -> bytes:
+    with pymupdf.open() as doc:
+        for title in titles:
+            page = doc.new_page(width=600, height=400)
+            page.insert_text((40, 40), title)
+            page.draw_line((50, 200), (550, 200))
+        return doc.tobytes()
+
+
+@pytest.mark.parametrize(
+    ("titles", "page"),
+    [
+        (("TRAC DOC", "MAT CAT NGANG", "BINH DO TUYEN"), 3),
+        (("DANH MUC BAN VE: BINH DO, TRAC DOC", "TRAC DOC", "BINH DO TUYEN"), 3),  # trang mục lục cũng có chữ bình đồ
+        (("TRAC DOC", "BINH DO - TRAC DOC"), 2),
+        (("MAT CAT NGANG", "KHONG TEN"), 2),
+        (("KHONG TEN", "KHONG TEN"), 1),
+    ],
+)
+def test_plan_page_is_chosen_by_title(titles: tuple[str, ...], page: int) -> None:
+    result = read_pdf_plan(_titled(*titles))
+    assert result.page == page
+    assert any(f"Đang đọc trang {page}," in w for w in result.warnings)
+
+
+def test_whole_set_in_one_file() -> None:
+    from app.drawing.parsers.pdf_profile import read_pdf_profile
+    from app.drawing.parsers.pdf_section import read_pdf_section
+
+    data = (SAMPLE_DIR / "bo_ho_so_mau_gia.pdf").read_bytes()
+    plan = read_pdf_plan(data)
+    assert plan.page == 3 and plan.candidates[0].length_m == pytest.approx(803.17, abs=0.1)
+    assert read_pdf_profile(data).pages == [2]
+    assert [s.page for s in read_pdf_section(data).sections] == [1]
