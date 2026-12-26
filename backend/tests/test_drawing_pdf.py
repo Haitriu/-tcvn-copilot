@@ -367,7 +367,7 @@ def test_approval_date_or_no_scale_is_never_a_scale(text: str) -> None:
     assert result.scale_denominator is None and result.meters_per_pt is None
     assert result.candidates[0].length_m is None
     assert not [lb for lb in result.labels if lb.kind == "scale"]
-    assert any("hãy nhập tham số scale" in w for w in result.warnings)
+    assert any("hãy nhập tỉ lệ" in w for w in result.warnings)
 
 
 @pytest.mark.parametrize(("text", "scale"), [
@@ -384,6 +384,44 @@ def test_no_scale_note_beside_a_real_scale_or_an_entered_one_is_warned() -> None
     for result in (read_pdf_plan(data), read_pdf_plan(data, scale=1000)):
         assert result.scale_denominator == 1000
         assert any("NO SCALE" in w for w in result.warnings)
+
+
+@pytest.mark.parametrize("text", [
+    "TỈ LỆ: 1:1000 (A1), 1:2000 (A3)", "TỈ LỆ A1: 1/1000; A3: 1/2000", "TL 1:1000 (A1)<br>TL 1:2000 (A3)",
+    "SCALE 1:1.000 @A1 / 1:2.000 @A3", "TỶ LỆ<br>KHỔ A3: 1/2000<br>KHỔ A1: 1/1000", "TL 1:2000 (KHỔ GIẤY A3)",
+])  # fmt: skip
+def test_scale_is_taken_for_the_paper_size_of_the_page(text: str) -> None:
+    result = read_pdf_plan(make_plan_pdf(scale_text=text))  # trang 1190 x 842 điểm là khổ A3
+    assert (result.scale_denominator, result.scale_source) == (2000, "text")
+    assert any("Trang này khổ A3 nên dùng 1:2000" in w for w in result.warnings)
+
+
+@pytest.mark.parametrize("text", [
+    "TL 1:1000 (A1)",  # bản in thu nhỏ mà chỉ ghi tỉ lệ của khổ lớn
+    "TL 1:1000 (A1), 1:1500 (A3)",  # không khớp mức thu nhỏ
+    "TL 1:1000 (A1), 1:2000 (A3)<br>SƠ ĐỒ VỊ TRÍ TL 1:25000", "TL 1:1000 (A1), 1:2000 (A2)",
+])  # fmt: skip
+def test_unclear_paper_scales_are_asked_for(text: str) -> None:
+    result = read_pdf_plan(make_plan_pdf(scale_text=text))
+    assert result.scale_denominator is None and result.meters_per_pt is None
+    assert any("hãy nhập tỉ lệ" in w for w in result.warnings)
+    assert read_pdf_plan(make_plan_pdf(scale_text=text), scale=2000).scale_denominator == 2000
+
+
+def test_page_of_another_size_does_not_pick_a_paper_scale() -> None:
+    data = make_plan_pdf(scale_text="TL 1:1000 (A1), 1:2000 (A3)")
+    for size, scale in ((1684, 2384), 1000), ((842, 1786), None):
+        with pymupdf.open(stream=data) as small, pymupdf.open() as doc:
+            page = doc.new_page(width=size[1], height=size[0])
+            page.show_pdf_page(page.rect, small, 0)
+            result = read_pdf_plan(doc.tobytes())
+        assert result.scale_denominator == scale
+
+
+@pytest.mark.parametrize("text", ["BẢN VẼ SỐ A1-05<br>TL 1:1000", "TL 1:1000 A1-05", "TL 1:1000<br>A1.05"])
+def test_drawing_number_is_not_a_paper_size(text: str) -> None:
+    result = read_pdf_plan(make_plan_pdf(scale_text=text))
+    assert (result.scale_denominator, result.scale_source) == (1000, "text")
 
 
 def test_conflicting_scale_texts_are_not_guessed() -> None:
