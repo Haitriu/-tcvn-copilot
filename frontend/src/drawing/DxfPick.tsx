@@ -7,24 +7,29 @@ const units: [number, string][] = [[1, "mét"], [.1, "đêximét"], [.01, "xenti
 
 export interface Placed extends DxfPlacement { line: XY[]; picked: number; drawn: number }
 
+/** Đổi chỗ hai trục: bản vẽ trắc địa hay ghi X là hướng Bắc, hiện lên thì bị lật. */
+const flip = (shape: XY[]) => shape.map(([x, y]): XY => [y, x]);
+
 /** Đặt nét có tọa độ cục bộ theo hai điểm trên bản đồ. Chưa chọn đơn vị thì lấy đơn vị gần khoảng cách hai điểm nhất. */
-export function placeShape(shape: XY[], anchors: XY[], unit?: number): Placed | null {
+export function placeShape(source: XY[], anchors: XY[], unit?: number, flipped = false): Placed | null {
   if (anchors.length !== 2) return null;
+  const shape = flipped ? flip(source) : source;
   const [start, toward] = anchors, raw = place(shape, start, toward);
   if (raw.picked < 1 || !raw.drawn) return null;
   const off = (u: number) => Math.abs(Math.log(raw.picked / (raw.drawn * u)));
   const u = unit ?? units.map(([v]) => v).reduce((a, b) => off(b) < off(a) ? b : a);
   const { line, picked, drawn } = place(shape.map(([x, y]): XY => [x * u, y * u]), start, toward);
-  return drawn < 1 ? null : { line, picked, drawn, start, toward, unit: u };
+  return drawn < 1 ? null : { line, picked, drawn, start, toward, unit: u, flipped };
 }
 
 /** Hình nét để người dùng biết đầu nào là đầu tuyến, vì tệp chưa có vị trí thật. */
 function Shape({ points }: { points: XY[] }) {
   const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
   const x0 = Math.min(...xs), y1 = Math.max(...ys), w = Math.max(...xs) - x0, h = y1 - Math.min(...ys);
-  const span = Math.max(w, h * 1.6) || 1, pad = span * .12, size = span * .045, left = (span - w) / 2;
-  const at = ([x, y]: XY) => [x - x0 + left + pad, y1 - y + pad];
-  return <svg className="pdf-figure" data-testid="dxf-shape" viewBox={`0 0 ${span + 2 * pad} ${h + 2 * pad}`} role="img" aria-label="Hình nét đã chọn, đánh dấu đầu và cuối">
+  // Quy về khung rộng 1000: trình duyệt giới hạn cỡ chữ, bản vẽ milimét để nguyên số thì chữ bé tí.
+  const span = 1000, k = span / (Math.max(w, h * 1.6) || 1), pad = span * .12, size = span * .045, left = (span - w * k) / 2;
+  const at = ([x, y]: XY) => [(x - x0) * k + left + pad, (y1 - y) * k + pad];
+  return <svg className="pdf-figure" data-testid="dxf-shape" viewBox={`0 0 ${span + 2 * pad} ${h * k + 2 * pad}`} role="img" aria-label="Hình nét đã chọn, đánh dấu đầu và cuối">
     <polyline className="line" points={points.map(p => at(p).join(",")).join(" ")}/>
     {([["Đầu", points[0], "start"], ["Cuối", points[points.length - 1], "end"]] as const).map(([label, p, kind]) => {
       const [x, y] = at(p);
@@ -34,9 +39,9 @@ function Shape({ points }: { points: XY[] }) {
 }
 
 /** Bản vẽ không nói rõ tim tuyến (DXF không có lớp TIM_TUYEN, IFC và LandXML có nhiều tuyến) hoặc chưa có vị trí thật: để người dùng chỉ ra. */
-export function DxfPick({ plan, file, chosen, anchors, placed, onAnchors, onUnit, onChoose, onUse }: {
-  plan: DxfPlan; file: File; chosen: DxfCandidate | null; anchors: XY[]; placed: Placed | null;
-  onAnchors: (points: XY[]) => void; onUnit: (unit: number) => void; onChoose: (c: DxfCandidate) => void; onUse: () => void;
+export function DxfPick({ plan, file, chosen, anchors, placed, flipped, onAnchors, onUnit, onFlip, onChoose, onUse }: {
+  plan: DxfPlan; file: File; chosen: DxfCandidate | null; anchors: XY[]; placed: Placed | null; flipped: boolean;
+  onAnchors: (points: XY[]) => void; onUnit: (unit: number) => void; onFlip: (flipped: boolean) => void; onChoose: (c: DxfCandidate) => void; onUse: () => void;
 }) {
   const routes = hasRoutes(file);
   const item = routes ? "tuyến" : "nét";
@@ -58,7 +63,8 @@ export function DxfPick({ plan, file, chosen, anchors, placed, onAnchors, onUnit
     </table></div>}
     {shape && <>
       <h3>Đặt lên bản đồ</h3>
-      <Shape points={shape}/>
+      <Shape points={flipped ? flip(shape) : shape}/>
+      <label className="dxf-flip"><input type="checkbox" checked={flipped} onChange={e => onFlip(e.target.checked)}/> Lật hình (đánh dấu khi tuyến rẽ ngược chiều so với thực tế)</label>
       <p className="muted">Bấm trên bản đồ chỗ đầu tuyến, rồi chỗ cuối tuyến. Bấm lần thứ ba để đặt lại từ đầu.</p>
       <div className="pdf-points">
         <PointInput label="1. Điểm đầu tuyến" value={anchors[0]} onPoint={p => onAnchors([p, ...anchors.slice(1)])}/>

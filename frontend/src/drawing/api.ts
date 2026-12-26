@@ -116,12 +116,12 @@ export function readPlan(id: string, file: File) {
   data.append("file", file);
   return postForm<DxfPlan>(`${root}/${id}/${isIfc(file) ? "ifc" : hasRoutes(file) ? "landxml" : "dxf"}-plan`, data);
 }
-export interface DxfPlacement { start: [number, number]; toward: [number, number]; unit: number }
+export interface DxfPlacement { start: [number, number]; toward: [number, number]; unit: number; flipped: boolean }
 export function uploadFile(id: string, file: File, centerline?: DxfCandidate, place?: DxfPlacement) {
   const data = new FormData();
   data.append("file", file);
   const query = centerline ? "?" + new URLSearchParams([["layer", centerline.layer], ["part", String(centerline.part)],
-    ...(place ? [...place.start.map(v => ["start", String(v)]), ...place.toward.map(v => ["toward", String(v)]), ["unit_m", String(place.unit)]] : [])]) : "";
+    ...(place ? [...place.start.map(v => ["start", String(v)]), ...place.toward.map(v => ["toward", String(v)]), ["unit_m", String(place.unit)], ["swap_axes", String(place.flipped)]] : [])]) : "";
   return postForm<{ filename: string; warnings: string[] }>(`${root}/${id}/files${query}`, data);
 }
 

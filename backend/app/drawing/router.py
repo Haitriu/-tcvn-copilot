@@ -251,6 +251,7 @@ def upload_drawing(
     start: Annotated[list[float] | None, Query(description="Kinh, vĩ độ điểm đầu nét của DXF dùng tọa độ cục bộ")] = None,
     toward: Annotated[list[float] | None, Query(description="Kinh, vĩ độ điểm chỉ hướng về cuối nét")] = None,
     unit_m: Annotated[float, Query(description="Một đơn vị bản vẽ dài bao nhiêu mét, dùng cùng start và toward")] = 1,
+    swap_axes: Annotated[bool, Query(description="Lật hình vì bản vẽ ghi X là hướng Bắc, dùng cùng start và toward")] = False,
 ) -> UploadResult:
     info = _upload_result(id, file, settings, _DRAWING_FORMATS)
     store = _store(settings, id)
@@ -261,7 +262,7 @@ def upload_drawing(
         if info.format != "dxf":
             raise HTTPException(422, "Chỉ đặt lên bản đồ được bản vẽ DXF.")
         try:
-            place = DxfPlacement(start=start, toward=toward, unit_m=unit_m)
+            place = DxfPlacement(start=start, toward=toward, unit_m=unit_m, swap_axes=swap_axes)
         except ValidationError:
             raise HTTPException(422, "Hai điểm đặt hoặc đơn vị bản vẽ không hợp lệ.") from None
     data = file.file.read()
