@@ -284,7 +284,7 @@ export function PdfPlan({ id, file, onFile, flat, onFlat, anchors, onAnchors, on
         Chênh <strong>{signed(placed.picked - placed.drawn, 1)} m ({signed((placed.picked - placed.drawn) / placed.drawn * 100, 1)}%)</strong>. Tuyến giữ đúng chiều dài bản vẽ. Nếu đã bấm đúng hai đầu tuyến mà vẫn chênh nhiều, hãy xem lại tỉ lệ.</p>}
 
       <h3>Mặt cắt và trắc dọc</h3>
-      <SectionRead id={id} memory={readSection} onUse={s => {
+      <SectionRead id={id} source={isPicture(file) ? undefined : file} memory={readSection} onUse={s => {
         const typed = (v: string) => v.replace(".", ",");
         setOneWay(false); setLanes(s.lanes); setLaneWidth(typed(s.lane_width)); setRight(s.right);
         setExtra(e => ({ ...e, shoulder_width: typed(s.shoulder_width), median_width: typed(s.median_width) }));
@@ -298,7 +298,7 @@ export function PdfPlan({ id, file, onFile, flat, onFlat, anchors, onAnchors, on
       {!oneWay && <><RightSide left={{ lanes: dot(lanes), lane_width: dot(laneWidth), shoulder_width: dot(extra.shoulder_width) }} right={right} onChange={setRight}/>
       <SectionChanges first={{ lanes: dot(lanes), lane_width: dot(laneWidth), shoulder_width: dot(extra.shoulder_width), median_width: dot(extra.median_width), right }}
         length={length} rows={sections} onChange={setSections}/></>}
-      <ProfileRead id={id} length={length} memory={readProfile} onUse={p => {
+      <ProfileRead id={id} length={length} source={isPicture(file) ? undefined : file} memory={readProfile} onUse={p => {
         const typed = (v: string) => v.replace(".", ",");
         setRows([{ ...blank, elev: typed(p.zStart) }, ...p.rows.map(r => ({ sta: typed(r.sta), elev: typed(r.elev), curve: typed(r.curve_length) })), { ...blank, elev: typed(p.zEnd) }]);
       }}/>

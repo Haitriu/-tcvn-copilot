@@ -153,6 +153,12 @@ class _Path:
     items: list[_Item]
 
 
+_PLAN_TITLE = re.compile(r"\bBINH\s+DO\b|\bMAT\s+BANG\b|\b(?:SITE|LAYOUT|ALIGNMENT)\s+PLAN\b|\bPLAN\s+VIEW\b")
+_OTHER_TITLE = re.compile(
+    r"\bTRAC\s+(?:DOC|NGANG)\b|\bMAT\s+CAT\b|\bMUC\s+LUC\b|\bDANH\s+MUC\b|\bPROFILE\b|\bCROSS[\s-]+SECTION|\bCAO\s+DO\s+THIET\s+KE\b"
+)
+
+
 def _plain(text: str) -> str:
     """Bỏ dấu tiếng Việt và viết hoa để so khớp từ khóa."""
     text = unicodedata.normalize("NFD", text).replace("đ", "d").replace("Đ", "D")
@@ -521,6 +527,13 @@ def _texts(page: pymupdf.Page) -> list[tuple[str, BBox, bool]]:
 
 def _number(raw: str) -> float:
     return float(raw.replace(",", "."))
+
+
+def _plan_rank(page: pymupdf.Page) -> int:
+    """Trang nào giống bình đồ hơn thì số nhỏ hơn, theo tên bản vẽ ghi trên trang. Bằng nhau thì lấy trang trước."""
+    text = _plain(page.get_text())
+    plan, other = bool(_PLAN_TITLE.search(text)), bool(_OTHER_TITLE.search(text))
+    return (1 if other else 0) if plan else (3 if other else 2)
 
 
 def _says_no_scale(texts: list[tuple[str, BBox, bool]]) -> bool:
@@ -1029,11 +1042,11 @@ def _read(doc: pymupdf.Document, sha: str, o: _Options) -> PdfPlanResult:
         if has_images:
             warnings.append("Trang có ảnh nhúng: nếu tuyến nằm trong ảnh, hãy chạm hai đầu nét trên hình để dò.")
         return result("no_vector", numbers[0])
-    chosen = vector_pages[0]
+    chosen = min(vector_pages, key=lambda n: _plan_rank(doc[n - 1])) if len(vector_pages) > 1 else vector_pages[0]
     if o.page is None and doc.page_count > 1:
         warnings.append(
             f"Tệp có {doc.page_count} trang, trang có nét vector: {', '.join(map(str, vector_pages))}. "
-            f"Đang đọc trang {chosen}; chọn trang khác bằng tham số page."
+            f"Đang đọc trang {chosen}, chọn theo tên bản vẽ ghi trên trang. Nếu không phải bình đồ thì nhập số trang khác."
         )
     pg = doc[chosen - 1]
     if pg.rotation:

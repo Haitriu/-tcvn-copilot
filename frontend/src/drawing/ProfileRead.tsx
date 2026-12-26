@@ -7,8 +7,9 @@ export type ReadProfile = { zStart: string; zEnd: string; rows: { sta: string; e
 export type ProfileMemory = MutableRefObject<{ file: File; page: string; found: PdfProfile } | undefined>;
 
 /** Đọc bảng trắc dọc trong PDF thành đề xuất. Chỉ điền vào bảng khi người dùng bấm dùng.
+ * `source` là tệp bình đồ đang mở: hồ sơ thường gộp các bản vẽ trong một tệp.
  * `memory` giữ kết quả khi khung này tạm bị gỡ, ví dụ lúc đọc lại bình đồ với tỉ lệ khác. */
-export function ProfileRead({ id, length, memory, onUse }: { id: string; length: number | null; memory?: ProfileMemory; onUse: (profile: ReadProfile) => void }) {
+export function ProfileRead({ id, length, source, memory, onUse }: { id: string; length: number | null; source?: File; memory?: ProfileMemory; onUse: (profile: ReadProfile) => void }) {
   const [file, setFile] = useState(memory?.current?.file);
   const [page, setPage] = useState(memory?.current?.page ?? "");
   const [found, setFound] = useState(memory?.current?.found);
@@ -54,7 +55,8 @@ export function ProfileRead({ id, length, memory, onUse }: { id: string; length:
 
   return <div className="profile-read" data-testid="profile-read">
     <div className="row tools">
-      <label className="pdf-change file-button">{file ? "Chọn bản trắc dọc khác" : "Đọc trắc dọc từ PDF"}
+      {source && file !== source && <button type="button" className="s" disabled={busy} onClick={() => { setPage(""); void read(source, ""); }}>Tìm trắc dọc trong tệp này</button>}
+      <label className="pdf-change file-button">{file ? "Chọn bản trắc dọc khác" : source ? "Đọc từ tệp khác" : "Đọc trắc dọc từ PDF"}
         <input type="file" accept=".pdf,application/pdf" data-testid="profile-upload" disabled={busy}
           onChange={e => { const next = e.target.files?.[0]; e.target.value = ""; if (next) { setPage(""); void read(next, ""); } }} /></label>
       {file && <><label className="page-pick">Trang<input inputMode="numeric" placeholder="tự tìm" value={page} onChange={e => setPage(e.target.value.replace(/\D/g, ""))} /></label>
