@@ -242,41 +242,63 @@ def _lonlat(crs: str, points: list[Vec2]) -> list[tuple[float, float]] | None:
     return line if all(isfinite(x) and isfinite(y) and in_vietnam(x, y) for x, y in line) else None
 
 
-def _unit_scale(units: int, crs: str, segments: Iterable[_Segment]) -> tuple[float, list[str]]:
-    """Hệ số đổi cả bản vẽ sang mét, khác 1 chỉ khi tọa độ phải đổi đơn vị mới khớp hệ dự án.
+def _swap(p: Vec2) -> Vec2:
+    return Vec2(p.y, p.x)
+
+
+@dataclass(frozen=True)
+class _Frame:
+    """Cách đưa tọa độ bản vẽ về mét theo trục Đông, Bắc."""
+
+    scale: float = 1
+    swapped: bool = False
+
+    def apply(self, segments: list[_Segment]) -> list[_Segment]:
+        k = self.scale
+        if self.swapped:  # đổi chỗ hai trục là phép lật nên chiều rẽ cũng đảo
+            return [_Segment(_swap(s.start) * k, _swap(s.end) * k, s.length * k, -s.turn) for s in segments]
+        return segments if k == 1 else [_Segment(s.start * k, s.end * k, s.length * k, s.turn) for s in segments]
+
+
+def _frame(units: int, crs: str, segments: Iterable[_Segment]) -> tuple[_Frame, list[str]]:
+    """Khung tọa độ của cả bản vẽ, khác mặc định chỉ khi có đổi mới khớp hệ dự án.
 
     Đơn vị khai trong tệp hay sai (AutoCAD tự ghi milimét cho bản vẽ bằng mét), nên tọa độ mới là căn cứ.
     """
     name, declared = _UNITS.get(units, ("", 1))
     longest = nlargest(200, (s for s in segments if isfinite(s.length)), key=lambda s: s.length)
-
-    def fits(k: float) -> bool:
-        return any(_lonlat(crs, [s.start * k, s.end * k]) for s in longest)
-
-    if crs and fits(1):
-        note = f"Tệp khai báo đơn vị {name} nhưng tọa độ khớp hệ dự án khi đọc là mét, nên giữ nguyên là mét."
-        return 1, [note] if name else []
-    for unit, k in ((name, declared), ("milimét", 0.001)):
-        if crs and k != 1 and fits(k):
-            note = f"Bản vẽ dùng {unit}: đã đổi tọa độ sang mét vì chỉ khi đó mới khớp hệ dự án."
-            return k, [f"{note} Hãy đối chiếu chiều dài tuyến."]
+    scales = [("mét", 1), *([(name, declared)] if name else []), ("milimét", 0.001)]
+    for swapped in (False, True):
+        for unit, k in scales:
+            frame = _Frame(k, swapped)
+            if not crs or not any(_lonlat(crs, [s.start, s.end]) for s in frame.apply(longest)):
+                continue
+            notes = []
+            if swapped:
+                notes.append(
+                    "Bản vẽ ghi X là hướng Bắc, Y là hướng Đông: đã đổi chỗ hai trục vì chỉ khi đó mới khớp hệ dự án. "
+                    "Hãy đối chiếu vị trí và chiều rẽ của tuyến trên bản đồ."
+                )
+            if k != 1:
+                notes.append(
+                    f"Bản vẽ dùng {unit}: đã đổi tọa độ sang mét vì chỉ khi đó mới khớp hệ dự án. "
+                    "Hãy đối chiếu chiều dài tuyến."
+                )
+            elif name:
+                notes.append(
+                    f"Tệp khai báo đơn vị {name} nhưng tọa độ khớp hệ dự án khi đọc là mét, nên giữ nguyên là mét."
+                )
+            return frame, notes
     note = f"Tệp khai báo đơn vị {name}, hệ thống đọc tọa độ như mét. Hãy kiểm tra chiều dài tuyến."
-    return 1, [note] if name else []
-
-
-def _scaled(segments: list[_Segment], k: float) -> list[_Segment]:
-    return segments if k == 1 else [_Segment(s.start * k, s.end * k, s.length * k, s.turn) for s in segments]
+    return _Frame(), [note] if name else []
 
 
 def _place_warning(project: Project, points: list[Vec2]) -> list[str]:
-    """Cảnh báo khi tuyến nằm ngoài vùng hợp lý của hệ dự án, kèm nguyên nhân hay gặp nếu nhận ra. Không tự sửa."""
+    """Cảnh báo khi tuyến nằm ngoài vùng hợp lý của hệ dự án, sau khi đã thử đổi đơn vị và đổi trục."""
     if not project.crs or _lonlat(project.crs, points):
         return []
     p = points[0]
-    if _lonlat(project.crs, [Vec2(q.y, q.x) for q in points]):
-        hint = "Tọa độ khớp nếu đổi chỗ X và Y: hãy kiểm tra thứ tự trục Đông, Bắc."
-    else:
-        hint = "Hãy kiểm tra đơn vị bản vẽ (cần mét), gốc tọa độ và hệ tọa độ dự án."
+    hint = "Hãy kiểm tra đơn vị bản vẽ (cần mét), gốc tọa độ và hệ tọa độ dự án."
     where = f"Tọa độ bản vẽ (X={p.x:.0f}, Y={p.y:.0f}) nằm ngoài vùng hợp lý của hệ {project.crs}"
     return [f"{where}; chiều dài và vị trí tuyến có thể sai. {hint}"]
 
@@ -302,11 +324,11 @@ def read_dxf_plan(data: bytes, project: Project) -> DxfPlan:
         ) from None
     except Exception as exc:
         raise ValueError("Không đọc được DXF, hãy kiểm tra tệp và số liệu.") from exc
-    scale, warnings = _unit_scale(doc.units, project.crs, (s for _, group in layers.values() for s in group))
+    frame, warnings = _frame(doc.units, project.crs, (s for _, group in layers.values() for s in group))
     found: list[tuple[float, DxfCandidate, list[_Segment]]] = []
     ready = False
     for name, segments in layers.values():
-        usable = _scaled([s for s in segments if isfinite(s.length) and s.length > 0], scale)
+        usable = frame.apply([s for s in segments if isfinite(s.length) and s.length > 0])
         for n, group in enumerate(_groups(usable), start=1):
             try:
                 chain = _chain(group)
@@ -507,12 +529,12 @@ def parse_dxf(
         doc = _open(data.encode() if isinstance(data, str) else data)
         parts = list(_segments(doc, layer))
         drawn = (s for entity in doc.modelspace() for s in _entity_segments(entity))
-        scale, units = _unit_scale(doc.units, project.crs if project else crs or "", drawn)
+        frame, units = _frame(doc.units, project.crs if project else crs or "", drawn)
     except Exception as exc:
         raise ValueError("Không đọc được DXF, hãy kiểm tra tệp và số liệu.") from exc
     if not parts:
         raise ValueError(f"Không tìm thấy tim tuyến trên layer {layer} trong DXF.")
-    parts = _scaled(parts, scale)
+    parts = frame.apply(parts)
     if part is not None:
         groups = _groups([s for s in parts if isfinite(s.length) and s.length > 0])
         if not 1 <= part <= len(groups):
