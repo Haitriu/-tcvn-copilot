@@ -32,6 +32,7 @@ import pymupdf
 from app.drawing.models import Alignment, Arc, Horizontal, Line, Project, Source
 from app.drawing.parsers.raster import MAX_SIDE, RasterTraceError, trace_ink
 from app.drawing.parsers.tangent_fit import fit_tangent
+from app.drawing.viet_fonts import decode, encoding_of, page_text
 from app.infra.models import AlignmentEntry, InfraModel, InfraProject, Provenance
 from pydantic import BaseModel
 from shapely.geometry import LineString as ShapelyLine
@@ -512,7 +513,7 @@ def _texts(page: pymupdf.Page) -> list[tuple[str, BBox, bool]]:
         lines = []
         for line in block.get("lines", []):
             text = unicodedata.normalize(
-                "NFC", "".join(span.get("text", "") for span in line.get("spans", []))
+                "NFC", "".join(decode(s.get("text", ""), encoding_of(s.get("font", ""))) for s in line.get("spans", []))
             )
             if text.strip():
                 a, b, c, d = line["bbox"]
@@ -531,7 +532,7 @@ def _number(raw: str) -> float:
 
 def _plan_rank(page: pymupdf.Page) -> int:
     """Trang nào giống bình đồ hơn thì số nhỏ hơn, theo tên bản vẽ ghi trên trang. Bằng nhau thì lấy trang trước."""
-    text = _plain(page.get_text())
+    text = _plain(page_text(page))
     plan, other = bool(_PLAN_TITLE.search(text)), bool(_OTHER_TITLE.search(text))
     return (1 if other else 0) if plan else (3 if other else 2)
 
