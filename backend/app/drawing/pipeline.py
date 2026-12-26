@@ -25,11 +25,14 @@ from app.drawing.models import (
     Conclusion,
     LineString,
     Project,
+    ProjectSettings,
     RoadModel,
     RuleMode,
     RuleOutcome,
     Violation,
     conclude,
+    same_settings,
+    with_settings,
 )
 from app.drawing.parsers.dxf import DEFAULT_LAYER, parse_dxf
 from app.drawing.parsers.ifc import parse_ifc
@@ -137,6 +140,13 @@ def project_for(store: Storage, key: str) -> Project:
     return Project.model_validate_json(store.read(f"{key}/project.json"))
 
 
+def update_settings(store: Storage, key: str, settings: ProjectSettings) -> Project:
+    """Đổi phần khai báo. Kết quả đã tính theo khai báo cũ tự hết hiệu lực, xem `result_for`."""
+    project = project_for(store, key).model_copy(update=settings.model_dump())
+    store.write(f"{key}/project.json", project.model_dump_json().encode())
+    return project
+
+
 def upload(
     store: Storage,
     key: str,
@@ -196,7 +206,8 @@ def read_model(store: Storage, key: str, revision: str) -> RoadModel:
 
 def read_input(info: Upload, data: bytes, project: Project) -> RoadModel:
     if info.road_model:
-        return RoadModel.model_validate_json(data)
+        model = RoadModel.model_validate_json(data)
+        return model.model_copy(update={"project": with_settings(model.project, project)})
     if info.sketch:
         model = build_sketch(Sketch.model_validate_json(data), project)
     elif info.is_dxf:
@@ -210,8 +221,12 @@ def read_input(info: Upload, data: bytes, project: Project) -> RoadModel:
 
 
 def result_for(store: Storage, key: str) -> Result:
+    """Kết quả của phiên bản hiện hành. Tính theo khai báo cũ (tốc độ, cấp đường...) thì coi như chưa có kết quả."""
     revision = current(store, key)
-    return Result.model_validate_json(store.read(f"{key}/{revision}/result.json"))
+    result = Result.model_validate_json(store.read(f"{key}/{revision}/result.json"))
+    if not same_settings(result.model.project, project_for(store, key)):
+        raise FileNotFoundError("Kết quả tính theo khai báo cũ của dự án.")
+    return result
 
 
 def corridor_for(store: Storage, key: str) -> tuple[bytes, XYZ]:

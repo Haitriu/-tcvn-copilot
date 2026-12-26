@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, FiniteFloat
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 
 # Các loại mặt đường của Bảng 5, QCVN 07-4:2023/BXD.
 type Surface = Literal["be_tong", "be_tong_lap_ghep", "nhua_khac", "lat_da", "da_dam"]
@@ -29,6 +29,27 @@ class Project(BaseModel):
     # Người dùng khai; None là chưa biết, không được tự đoán.
     surface: Surface | None = None
     street: Street | None = None
+
+
+class ProjectSettings(BaseModel):
+    """Phần khai báo sửa được sau khi tạo dự án. Tên và hệ tọa độ thì không: bản vẽ đã đọc theo hệ tọa độ đó."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    design_speed_kmh: int = Field(ge=20, le=120)
+    road_class: Literal["cao_toc", "do_thi"]
+    terrain: Literal["dong_bang", "doi", "nui"]
+    surface: Surface | None
+    street: Street | None
+
+
+def with_settings[P: Project](target: P, project: Project) -> P:
+    """Chép phần khai báo hiện hành của dự án sang mô hình đã lưu từ trước."""
+    return target.model_copy(update={name: getattr(project, name) for name in ProjectSettings.model_fields})
+
+
+def same_settings(a: Project, b: Project) -> bool:
+    return all(getattr(a, name) == getattr(b, name) for name in ProjectSettings.model_fields)
 
 
 class HorizontalElement(BaseModel):

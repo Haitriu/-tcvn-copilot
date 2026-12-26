@@ -7,7 +7,8 @@ sửa. Phép đặt lên bản đồ được tính lại từ bản thiết k�
 from hashlib import sha256
 from uuid import uuid4
 
-from app.drawing.pipeline import LocalStorage, Storage
+from app.drawing.models import with_settings
+from app.drawing.pipeline import LocalStorage, Storage, project_for
 from app.infra.declare import BridgeRecord
 from app.infra.models import InfraModel
 from app.infra.sight import SightRecord
@@ -41,14 +42,29 @@ def current(store: Storage, key: str) -> str:
 
 
 def load(store: Storage, key: str, *, placed: bool = False, revision: str | None = None) -> InfraModel:
-    """Bản đã đặt nếu `placed` và đã có, ngược lại bản thiết kế. Thiếu bản thiết kế thì FileNotFoundError."""
+    """Bản đã đặt nếu `placed` và đã có, ngược lại bản thiết kế. Thiếu bản thiết kế thì FileNotFoundError.
+
+    Cầu khai bằng biểu mẫu nằm trên tuyến của dự án nên theo tốc độ, loại đường hiện hành. Mô hình tải lên giữ khai báo riêng.
+    """
     revision = revision or current(store, key)
-    if placed:
-        try:
-            return InfraModel.model_validate_json(store.read(f"{key}/infra/{revision}/{PLACED}"))
-        except FileNotFoundError:
-            pass
-    return InfraModel.model_validate_json(store.read(f"{key}/infra/{revision}/{DESIGN}"))
+    try:
+        raw = store.read(f"{key}/infra/{revision}/{PLACED if placed else DESIGN}")
+    except FileNotFoundError:
+        if not placed:
+            raise
+        raw = store.read(f"{key}/infra/{revision}/{DESIGN}")
+    infra = InfraModel.model_validate_json(raw)
+    if not _exists(store, f"{key}/infra/{revision}/{DECLARED}"):
+        return infra
+    return infra.model_copy(update={"project": with_settings(infra.project, project_for(store, key))})
+
+
+def _exists(store: Storage, path: str) -> bool:
+    try:
+        store.read(path)
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def has_placement(store: Storage, key: str) -> bool:

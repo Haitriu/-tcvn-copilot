@@ -854,7 +854,7 @@ def collect(db: Session, settings: Settings, key: str, at: date) -> ReportData:
     """Đọc mọi thứ của phiên bản hiện hành. FileNotFoundError khi chưa có dự án, bản vẽ hoặc kết quả."""
     local = pipeline.LocalStorage(settings.data_dir / "drawing")
     revision = pipeline.current(local, key)
-    result = pipeline.Result.model_validate_json(local.read(f"{key}/{revision}/result.json"))
+    result = pipeline.result_for(local, key)
     road_class = result.model.project.road_class
     runs = [r for r in index.list_runs(db, key) or [] if r.revision_id == revision]
     finished = [r for r in runs if r.conclusion and r.finished_at]

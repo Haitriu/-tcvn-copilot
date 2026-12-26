@@ -156,6 +156,7 @@ def test_every_stored_string_is_escaped(client: TestClient, settings: Settings) 
     stored = folder / (folder / "current").read_text() / "result.json"
     result = json.loads(stored.read_text(encoding="utf-8"))
     result["model"]["project"].update(name=EVIL, crs=EVIL, road_class=EVIL, terrain=EVIL)
+    (folder / "project.json").write_text(json.dumps(result["model"]["project"]), encoding="utf-8")
     result["model"]["source"].update(file=EVIL, warnings=[EVIL, "H-RMIN " + EVIL])
     for v in result["violations"]:
         v.update(id=EVIL, title=EVIL, explanation=EVIL, citation=dict.fromkeys(("doc", "clause", "table"), EVIL))

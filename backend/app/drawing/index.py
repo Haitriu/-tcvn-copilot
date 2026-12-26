@@ -120,6 +120,13 @@ def record_project(db: Session, key: str, name: str, road_class: str, owner_id: 
     db.commit()
 
 
+def set_road_class(db: Session, key: str, road_class: str) -> None:
+    project = db.get(DrawingProject, key)
+    if project is not None:
+        project.road_class = road_class
+        db.commit()
+
+
 def record_revision(
     db: Session, key: str, revision: str, filename: str, data: bytes, *, sketch: bool = False
 ) -> None:

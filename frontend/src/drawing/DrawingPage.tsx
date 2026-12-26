@@ -1,5 +1,5 @@
 import { useMemo, lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { createProject, streets, surfaces, type Street, type Surface, processProject, uploadFile, readPlan, sendArea, sendSketch, saveDrawing, openReport, loadProject, type DxfCandidate, type DxfPlan, type Position, type RecentProject, type RuleMode } from "./api";
+import { createProject, saveSettings, type ProjectSettings, processProject, uploadFile, readPlan, sendArea, sendSketch, saveDrawing, openReport, loadProject, type DxfCandidate, type DxfPlan, type Position, type RecentProject, type RuleMode } from "./api";
 import { RuleCoverage, RuleModeSelect } from "./RuleCoverage";
 import { RecentProjects } from "./RecentProjects";
 import { MapViewer } from "./MapViewer";
@@ -20,6 +20,7 @@ import { ReviewSummary } from "./ReviewSummary";
 import { LegalPanel } from "./LegalPanel";
 import { VariantsPanel } from "./VariantsPanel";
 import type { Pvi } from "./ProfileCompare";
+import { newRoad, RoadFields, RoadNote, settingsOf, SettingsPanel } from "./ProjectSettings";
 import { SupplementPanel } from "./SupplementPanel";
 import { ViolationPanel } from "./ViolationPanel";
 import { SightPanel } from "./SightPanel";
@@ -43,11 +44,6 @@ const provinces: Record<string, string> = {
 type Tab = "rules" | "legal" | "variants" | "place" | "clearance";
 const tabs: [Tab, string][] = [["rules","Kiểm tiêu chuẩn"],["legal","Pháp lý"],["variants","Phương án"],["place","Đặt cầu"],["clearance","Giao cắt"]];
 
-const roadClasses = {
-  cao_toc: { label: "Đường cao tốc", speeds: [100, 120, 80] },
-  do_thi: { label: "Đường đô thị", speeds: [60, 100, 80, 50, 40, 30, 20] },
-};
-
 const dimFields=[["lanes","Số làn mỗi chiều",1],["lane_width","Bề rộng làn (m)",0.01],["shoulder_width","Lề mỗi bên (m)",0.01],
   ["median_width","Dải phân cách (m)",0.01],["crown_pct","Dốc ngang ra hai mép (%)",0.1],["z_start","Cao độ đầu (m)",0.01],["z_end","Cao độ cuối (m)",0.01]] as const;
 type Dims=Record<(typeof dimFields)[number][0],string>;
@@ -58,11 +54,7 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
   const [restored, setRestored] = useState(false);
   const [name, setName] = useState("");
   const [province, setProvince] = useState("Hà Nam");
-  const [speed, setSpeed] = useState(100);
-  const [roadClass, setRoadClass] = useState<keyof typeof roadClasses>("cao_toc");
-  const [terrain, setTerrain] = useState("dong_bang");
-  const [surface, setSurface] = useState<Surface>("");
-  const [street, setStreet] = useState<Street>("");
+  const [road, setRoad] = useState(newRoad);
   const [id, setId] = useState("");
   const [filename, setFilename] = useState("");
   const [ruleMode,setRuleMode] = useState<RuleMode>("demo");
@@ -132,15 +124,16 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
   async function run(message: string, action: () => Promise<void>) {
     setBusy(message);
     setError("");
-    try { await action(); }
+    try { await action(); return true; }
     catch (e) {
       setError(e instanceof Error && !(e instanceof TypeError) ? e.message : "Không kết nối được máy chủ. Hãy thử lại.");
+      return false;
     } finally { setBusy(""); }
   }
 
   function create() {
     return run("Đang tạo dự án…", async () => {
-      const project = await createProject(name.trim(), provinces[province], speed, terrain, roadClass, roadClass === "do_thi" ? surface : "", roadClass === "do_thi" ? street : "");
+      const project = await createProject(name.trim(), provinces[province], road.design_speed_kmh, road.terrain, road.road_class, road.surface ?? "", road.street ?? "");
       setId(project.id);
       setWarnings([project.warning]);
     });
@@ -201,7 +194,7 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
   /** Sau khi áp dụng phương án hoặc quay lại bản cũ: lấy kết quả của bản hiện hành, chưa có thì chạy kiểm. */
   async function reload(ready: boolean) {
     setSelection({});
-    if (!ready) return process(false);
+    if (!ready) { await process(false); return; }
     await run("Đang mở kết quả…", async () => {
       controller.current = new AbortController();
       const { signal } = controller.current;
@@ -209,6 +202,15 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
       setWarnings([...new Set([data.warning, ...data.drawing.model.source.warnings, ...data.drawing.advisories.map(v => v.explanation)])]);
       setResult(data);
     });
+  }
+
+  /** Lưu khai báo mới rồi kiểm lại ngay: kết quả cũ tính theo khai báo cũ nên không còn dùng được. */
+  async function changeSettings(next: ProjectSettings) {
+    const saved = await saveSettings(id, next);
+    setRoad(settingsOf(saved));
+    if (!result) return;
+    setSelection({});
+    if (!await process(false)) setError(e => "Đã lưu khai báo mới nhưng chưa kiểm lại được. Kết quả bên dưới còn theo khai báo cũ. " + e);
   }
 
   function openSample(sample: Sample) {
@@ -249,9 +251,14 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
   }
 
   async function show(r: { id: string; name: string }, signal: AbortSignal){
-    const data=await loadProject(r.id,signal);
+    // Đổi khai báo xong mà chưa kịp kiểm lại thì dự án chưa có kết quả mới: kiểm luôn khi mở.
+    const data=await loadProject(r.id,signal).catch(e=>{
+      if(!(e instanceof Error&&e.message==="Chưa có kết quả xử lý bản vẽ."))throw e;
+      return processProject(r.id,signal,setBusy);
+    });
     setName(r.name);
     setId(r.id);
+    setRoad(settingsOf(data.drawing.model.project));
     setRestored(true);
     setRuleMode(data.coverage?.mode ?? "demo");
     setFilename("");
@@ -264,6 +271,7 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
 
   function reset() {
     setRestored(false);
+    setRoad(newRoad);
     setRuleMode("demo");
     setId("");
     setArea([]);switchMode("file");setDims(emptyDims);setRight(null);setOneWay(false);
@@ -299,52 +307,18 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
             {Object.entries(provinces).map(([p, crs]) => <option key={p} value={p}>{p} · {crs}</option>)}
           </select>
         </label>
-        <label>Loại đường
-          <select data-testid="road-class" value={roadClass} onChange={e => {
-            const next = e.target.value as keyof typeof roadClasses;
-            setRoadClass(next); setSpeed(roadClasses[next].speeds[0]); setStreet("");
-          }}>
-            {Object.entries(roadClasses).map(([key, c]) => <option key={key} value={key}>{c.label}</option>)}
-          </select>
-        </label>
-        <label>Tốc độ thiết kế
-          <select value={speed} onChange={e => {
-            const next = Number(e.target.value);
-            setSpeed(next); if (street && !streets[street].speeds.includes(next)) setStreet("");
-          }}>
-            {roadClasses[roadClass].speeds.map(n => <option key={n} value={n}>{n} km/h</option>)}
-          </select>
-        </label>
-        <label>Địa hình
-          <select value={terrain} onChange={e => setTerrain(e.target.value)}>
-            <option value="dong_bang">Đồng bằng</option><option value="doi">Đồi</option><option value="nui">Núi</option>
-          </select>
-        </label>
-        {roadClass === "do_thi" && <label>Cấp đường
-          <select data-testid="street" value={street} onChange={e => setStreet(e.target.value as Street)}>
-            <option value="">Chưa rõ</option>
-            {Object.entries(streets).filter(([, s]) => s.speeds.includes(speed)).map(([key, s]) => <option key={key} value={key}>{s.label}</option>)}
-          </select>
-        </label>}
-        {roadClass === "do_thi" && <label>Loại mặt đường
-          <select data-testid="surface" value={surface} onChange={e => setSurface(e.target.value as Surface)}>
-            <option value="">Chưa rõ</option>
-            {Object.entries(surfaces).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-          </select>
-        </label>}
+        <RoadFields value={road} onChange={setRoad}/>
         <button className="p" data-testid="drawing-new-project" disabled={!!busy || !name.trim()}>Tạo dự án</button>
-        {roadClass !== "cao_toc" && <p className="msg info">Đường đô thị được kiểm theo QCVN 07-4:2023/BXD. Các ngưỡng này chưa có kỹ sư duyệt.
-          Hệ thống chưa kiểm nút giao và hè phố.
-          {!street && " Chưa chọn cấp đường thì không kiểm được số làn và dải phân cách. Nếu chỉ vẽ riêng cầu vượt, hãy để “Chưa rõ” vì cầu có thể ít làn hơn đường."}
-          {!surface && " Chưa chọn loại mặt đường thì không kiểm được dốc ngang."}</p>}
+        <RoadNote value={road}/>
       </fieldset>
     </form> : <>
       <div className="drawing-heading" ref={heading}>
-        <div><strong>{name}</strong>{restored ? " · Kết quả đã lưu" : ` · ${province} · ${provinces[province]} · ${speed} km/h`}
+        <div><strong>{name}</strong>{restored ? " · Kết quả đã lưu" : ` · ${province} · ${provinces[province]} · ${road.design_speed_kmh} km/h`}
           {filename && <div className="muted">{filename} · {result ? "Đã xử lý" : "Đã tải lên"}</div>}
         </div>
         <button className="s" disabled={!!busy} onClick={reset}>Dự án mới</button>
       </div>
+      <SettingsPanel key={id+JSON.stringify(road)} value={road} checked={!!result} busy={!!busy} onSave={changeSettings}/>
     </>}
     {error && <div className="msg bad" role="alert">{error}</div>}
     {!result && <div className="site-work">
@@ -440,7 +414,7 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
           <LegalPanel key={id} id={id} active={tab==="legal"} version={result}/>
         </div>
         <div role="tabpanel" id="panel-variants" aria-labelledby="tab-variants" hidden={tab!=="variants"}>
-          <VariantsPanel key={id} id={id} active={tab==="variants"} mode={ruleMode} busy={!!busy} profile={result.drawing.model.alignment.vertical as Pvi[]}
+          <VariantsPanel key={id+JSON.stringify(road)} id={id} active={tab==="variants"} mode={ruleMode} busy={!!busy} profile={result.drawing.model.alignment.vertical as Pvi[]}
             onPreview={setPreview} onHouses={setHouses} onChanged={reload}/>
         </div>
         <div role="tabpanel" id="panel-place" aria-labelledby="tab-place" hidden={tab!=="place"}>
