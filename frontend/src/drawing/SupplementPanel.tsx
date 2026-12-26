@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { postJson, request } from "../api";
+import { SectionRead } from "./SectionRead";
 import { parseProfile, profileError, ProfileTable, type ProfileRow } from "./ProfileTable";
 import { leftLabel, OneWay, parseSide, RightSide, sideError, type Side } from "./RightSide";
 import { parseSections, SectionChanges, sectionsError, type SectionRow } from "./SectionChanges";
@@ -109,6 +110,10 @@ export function SupplementPanel({ id, version, busy, onSaved }: {
     <p className="muted">Lấy số từ hồ sơ của bạn. Số liệu được ghi rõ trong báo cáo là do người dùng khai. Tệp gốc giữ nguyên.</p>
     {state.drawn && <DrawnSection drawn={state.drawn} />}
     <fieldset disabled={busy || saving}>
+      {need("section") && <SectionRead id={id} onUse={s => change(() => {
+        setOneWay(false); setRight(s.right);
+        setSection(d => ({ ...d, lanes: s.lanes, lane_width: s.lane_width, shoulder_width: s.shoulder_width, median_width: s.median_width }));
+      })} />}
       {need("section") && <OneWay on={oneWay} onChange={next => change(() => setOneWay(next))} />}
       {need("section") && <div className="site-dims" role="group" aria-label="Mặt cắt ngang">
         {sectionFields.filter(([key]) => !(oneWay && key === "median_width")).map(([key, label, step]) => <label key={key}>{leftLabel(label, right, oneWay)}

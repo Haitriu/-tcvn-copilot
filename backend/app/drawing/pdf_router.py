@@ -25,6 +25,7 @@ from app.drawing.parsers.pdf import (
     render_page,
 )
 from app.drawing.parsers.pdf_profile import PdfProfileResult, read_pdf_profile
+from app.drawing.parsers.pdf_section import PdfSectionResult, read_pdf_section
 from app.drawing.pdf_confirm import PdfConfirmation, PlacedPlan, build_confirmed
 from app.drawing.router import record_upload
 from app.infra.models import InfraModel
@@ -84,6 +85,22 @@ def read_pdf_profile_upload(
         raise HTTPException(422, "Chưa đọc được bảng trắc dọc trên ảnh. Hãy chọn PDF xuất từ phần mềm, hoặc nhập tay.")
     try:
         return read_pdf_profile(data, page)
+    except PdfBusyError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except PdfPlanError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/projects/{id}/pdf-section", dependencies=_WRITE)
+def read_pdf_section_upload(
+    id: str, file: Annotated[UploadFile, File()], settings: _SETTINGS, page: Annotated[int | None, Query(ge=1)] = None
+) -> PdfSectionResult:
+    """Đề xuất mặt cắt ngang từ dãy kích thước trong PDF. Không lưu gì, người dùng xem lại rồi mới dùng."""
+    _, _, data = _read_upload(settings, id, file)
+    if is_image(data):
+        raise HTTPException(422, "Chưa đọc được mặt cắt trên ảnh. Hãy chọn PDF xuất từ phần mềm, hoặc nhập tay.")
+    try:
+        return read_pdf_section(data, page)
     except PdfBusyError as exc:
         raise HTTPException(503, str(exc)) from exc
     except PdfPlanError as exc:

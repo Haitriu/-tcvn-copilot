@@ -1,0 +1,126 @@
+"""Đọc mặt cắt ngang từ dãy kích thước trong PDF. Bản vẽ tự sinh, không gọi mạng."""
+
+import importlib.util
+from collections.abc import Iterator
+from pathlib import Path
+
+import pymupdf
+import pytest
+from app.api.main import create_app
+from app.core.config import Settings
+from app.drawing.geo import SAMPLE_DIR
+from app.drawing.parsers.pdf import PdfPlanError
+from app.drawing.parsers.pdf_section import read_pdf_section
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
+from tests.conftest import login_headers, make_user
+
+_PATH = Path(__file__).resolve().parents[2] / "docs/drawing/e2e/make_section_sample.py"
+_SPEC = importlib.util.spec_from_file_location("make_section_sample", _PATH)
+sample = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(sample)
+
+
+def _read(*pages: dict, page: int | None = None):
+    with pymupdf.open() as doc:
+        for one in pages:
+            sample.draw(doc, **one)
+        return read_pdf_section(doc.tobytes(), page).sections
+
+
+def _half(half) -> tuple:
+    return (half.lanes, half.lane_width, half.shoulder_width)
+
+
+def test_sample_section() -> None:
+    (section,) = read_pdf_section((SAMPLE_DIR / "mat_cat_mau_gia.pdf").read_bytes()).sections
+    assert section.total_width == 24
+    assert _half(section.left) == (2, 3.75, 3) and section.right is None and section.median_width == 1.5
+    assert [s.kind for s in section.strips] == ["soil", "shoulder", "lane", "median", "lane", "shoulder", "soil"]
+    assert [s.label is None for s in section.strips] == [False] * 4 + [True] * 3  # bên phải suy từ đối xứng
+    assert len(section.warnings) == 1 and "lề đất (0.75 + 0.75 m)" in section.warnings[0]
+
+
+@pytest.mark.parametrize(
+    ("factor", "note"), [(1000, ""), (100, ""), (1000, "Don vi: mm"), (100, "Kich thuoc ghi bang cm")]
+)
+def test_units(factor: int, note: str) -> None:
+    parts = [
+        (f"2x{width / 2 * factor:.0f}" if "x" in size else f"{width * factor:.0f}", width, name)
+        for size, width, name in sample.PARTS
+    ]
+    (section,) = _read({"parts": parts, "note": note})
+    assert section.total_width == 24 and _half(section.left) == (2, 3.75, 3)
+
+
+def test_different_sides_and_separate_lanes() -> None:
+    parts = [
+        ("2,50", 2.5, "LE GIA CO"), ("3,50", 3.5, "LAN XE 1"), ("3,50", 3.5, "LAN XE 2"), ("2,00", 2, "DAI PHAN CACH"),
+        ("3,50", 3.5, "LAN XE 1"), ("3,50", 3.5, "LAN XE 2"), ("3,50", 3.5, "LAN XE 3"), ("1,00", 1, "LE GIA CO"),
+    ]  # fmt: skip
+    (section,) = _read({"parts": parts})
+    assert _half(section.left) == (2, 3.5, 2.5) and _half(section.right) == (3, 3.5, 1)
+    assert section.median_width == 2
+
+
+def test_no_median_is_split_at_the_middle_only_when_mirrored() -> None:
+    parts = [("1.00", 1, "LE GIA CO"), ("2x3.50", 7, "LAN XE"), ("1.00", 1, "LE GIA CO")]
+    (section,) = _read({"parts": parts})
+    assert _half(section.left) == (1, 3.5, 1) and section.median_width == 0
+    (section,) = _read({"parts": [("0.50", 0.5, "LE GIA CO"), *parts[1:]]})
+    assert section.left is None and "một chiều" in section.warnings[0]
+
+
+@pytest.mark.parametrize(
+    ("parts", "reason"),
+    [
+        ([("1.50", 1.5, "LE GIA CO"), ("7.50", 7.5, "PHAN XE CHAY"), ("2.00", 2, "PHAN CACH"), ("7.50", 7.5, ""), ("1.50", 1.5, "")], "không ghi mấy làn"),
+        ([("1.50", 1.5, "LE GIA CO"), ("3.50", 3.5, "LAN XE"), ("3.75", 3.75, "LAN XE"), ("2.00", 2, "PHAN CACH"), ("3.75", 3.75, ""), ("3.50", 3.5, ""), ("1.50", 1.5, "")], "rộng khác nhau"),
+        ([("1.50", 1.5, ""), ("3.50", 3.5, "LAN XE"), ("2.00", 2, "PHAN CACH"), ("3.50", 3.5, "LAN XE"), ("1.50", 1.5, "")], "không ghi tên các dải rộng 1.5, 1.5 m"),
+    ],
+)  # fmt: skip
+def test_unclear_sections_are_shown_but_not_filled(parts: list, reason: str) -> None:
+    (section,) = _read({"parts": parts})
+    assert section.left is None and section.right is None and reason in section.warnings[0]
+
+
+def test_numbers_that_do_not_sit_to_scale_are_ignored() -> None:
+    with pytest.raises(PdfPlanError, match="Không tìm thấy mặt cắt"):
+        _read({"squeeze": 1.01})
+
+
+def test_several_pages_best_first_and_no_repeats() -> None:
+    unnamed = [("1.50", 1.5, ""), ("3.50", 3.5, "LAN XE"), ("2.00", 2, "PHAN CACH"), ("3.50", 3.5, "LAN XE"), ("1.50", 1.5, "")]
+    sections = _read({"parts": unnamed}, {}, {})
+    assert [(s.page, s.left is not None) for s in sections] == [(2, True), (1, False)]
+    assert [s.page for s in _read({"parts": unnamed}, {}, page=1)] == [1]
+
+
+def test_other_drawings_are_refused() -> None:
+    for name in ("trac_doc_mau_gia.pdf", "binh_do_mau_gia.pdf"):
+        with pytest.raises(PdfPlanError, match="Không tìm thấy mặt cắt"):
+            read_pdf_section((SAMPLE_DIR / name).read_bytes())
+    with pymupdf.open() as doc:
+        doc.new_page()
+        with pytest.raises(PdfPlanError, match="bản quét"):
+            read_pdf_section(doc.tobytes())
+
+
+@pytest.fixture
+def client(settings: Settings, db: Session) -> Iterator[TestClient]:
+    make_user(db, "ky-su", "contributor")
+    with TestClient(create_app(settings)) as value:
+        value.headers.update(login_headers(value, "ky-su"))
+        yield value
+
+
+def test_api(client: TestClient) -> None:
+    body = {"name": "MC", "crs": "EPSG:5897", "design_speed_kmh": 60, "road_class": "do_thi", "terrain": "dong_bang"}
+    url = f"/drawing/projects/{client.post('/drawing/projects', json=body).json()['id']}/pdf-section"
+    data = (SAMPLE_DIR / "mat_cat_mau_gia.pdf").read_bytes()
+    sent = client.post(url, files={"file": ("mc.pdf", data, "application/pdf")})
+    assert sent.status_code == 200 and sent.json()["sections"][0]["left"]["lanes"] == 2
+    assert client.post(url, files={"file": ("mc.pdf", data, "application/pdf")}, params={"page": 2}).status_code == 422
+    picture = (SAMPLE_DIR / "ban_quet_gia.jpg").read_bytes()
+    assert "ảnh" in client.post(url, files={"file": ("a.jpg", picture, "image/jpeg")}).json()["detail"]

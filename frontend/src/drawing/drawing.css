@@ -157,6 +157,20 @@ main:has(.pdf-plan) { max-width: 1500px; }
 .profile-read table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
 .profile-read :is(th, td) { padding: 5px 4px; text-align: right; border-bottom: 1px solid var(--line); }
 .profile-read td small { display: block; color: var(--muted, #667085); }
+.section-read section { display: grid; gap: 8px; }
+.section-read section > * { margin: 0; }
+.section-read table :is(th, td):first-child { text-align: left; }
+.section-read td small { display: inline; }
+.strips { display: flex; height: 26px; border-radius: 4px; overflow: hidden; }
+.strips .strip { flex-basis: 0; min-width: 2px; border-right: 1px solid #fff; }
+.strip-key { display: inline-block; width: 12px; height: 12px; margin-right: 6px; border-radius: 2px; vertical-align: -1px; }
+:is(.strip, .strip-key).lane { background: #5b6573; }
+:is(.strip, .strip-key).shoulder { background: #a3adb9; }
+:is(.strip, .strip-key).soil { background: #b98d5a; }
+:is(.strip, .strip-key).median { background: #4f9d62; }
+:is(.strip, .strip-key):is(.safety, .other) { background: #d9b44a; }
+:is(.strip, .strip-key).sidewalk { background: #d5c3b0; }
+:is(.strip, .strip-key).none { background: repeating-linear-gradient(45deg, #ec3055 0 3px, #fff 3px 6px); }
 .page-trace { display: grid; gap: 8px; }
 .page-trace > * { margin: 0; min-width: 0; }
 .page-frame { overflow: auto; max-height: 60vh; border: 1px solid var(--line); border-radius: 8px; background: #e9edf2; }
