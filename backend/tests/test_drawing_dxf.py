@@ -3,6 +3,7 @@ from math import cos, dist, pi, radians, sin, tan
 from time import perf_counter
 
 import ezdxf
+import numpy as np
 import pytest
 from app.api.main import create_app
 from app.core.config import Settings
@@ -638,3 +639,160 @@ def test_place_local_drawing_through_api(settings: Settings, db: Session) -> Non
         assert [e["dir"] for e in elements if e["type"] == "arc"] == ["right"]
         found = [v for v in client.get(url + "/violations").json() if v["rule_id"] == "H-RMIN"]
         assert found and found[0]["measured"]["value"] == pytest.approx(200)
+
+
+def _design(shares: list[float], radius: float, side: int, step: float = 10) -> tuple[list[tuple[float, float]], float]:
+    """Điểm cách `step` m trên tuyến thẳng, chuyển tiếp, cung, chuyển tiếp, thẳng; và hướng cuối (rad)."""
+    marks = np.cumsum([0, *shares])
+    s = np.linspace(0, marks[-1], round(marks[-1] / 0.05) + 1)
+    k = np.interp(s, marks[1:5], [0, 1, 1, 0], left=0, right=0) * side / radius
+    h = s[1]
+    angle = np.concatenate([[0], np.cumsum((k[1:] + k[:-1]) / 2) * h])
+    path = complex(*_ORIGIN) + np.concatenate([[0], np.cumsum(np.exp(1j * (angle[1:] + angle[:-1]) / 2)) * h])
+    return [(p.real, p.imag) for p in path[:: round(step / h)]], angle[-1]
+
+
+def _shape(model) -> list[tuple[str, float]]:
+    return [(e.type, e.length) for e in model.alignment.horizontal]
+
+
+_TIM = {"layer": "TIM_TUYEN"}
+
+
+@pytest.mark.parametrize("side", [1, -1])
+@pytest.mark.parametrize("scale", [1, 1000])
+def test_one_spline_gives_back_the_designed_curve(side: int, scale: float) -> None:
+    points, _ = _design([60, 70, 120, 50, 100], 250, side)
+    project = build_model().project
+    data = _dxf(lambda m: m.add_spline([(x * scale, y * scale) for x, y in points], dxfattribs=_TIM))
+    plan = read_dxf_plan(data, project)
+    assert plan.default_layer and plan.candidates[0].length_m == pytest.approx(400, abs=0.01)
+    model = parse_dxf(data, project)
+    kinds = ["line", "spiral", "arc", "spiral", "line"]
+    assert [k for k, _ in _shape(model)] == kinds
+    assert [v for _, v in _shape(model)] == pytest.approx([60, 70, 120, 50, 100], abs=0.1)
+    arc = model.alignment.horizontal[2]
+    assert (arc.radius, arc.dir) == (pytest.approx(250, abs=0.1), "left" if side > 0 else "right")
+    last = model.alignment.horizontal[-1]
+    for n, p in enumerate(points):
+        assert dist(point_at(model, min(10 * n, last.sta_start + last.length)), p) < 0.05
+    assert any("Bán kính là số suy ra" in w for w in model.source.warnings)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_spline_transitions_between_line_and_arc(reverse: bool) -> None:
+    before, _ = _design([0, 80, 0, 0, 0.001], 300, 1, 5)
+    whole, end = _design([0, 80, 150, 80, 0], 300, 1, 5)
+    assert dist(before[-1], whole[16]) < 0.01
+    first, last = whole[:17], whole[46:]
+    if reverse:
+        first, last = first[::-1], last[::-1]
+    middle = whole[31]
+    a, b = whole[16], whole[46]
+    chord = dist(a, b)
+    rise = dist(middle, ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2))
+
+    def build(msp) -> None:
+        msp.add_line((_ORIGIN[0] - 100, _ORIGIN[1]), _ORIGIN, dxfattribs=_TIM)
+        msp.add_spline(first, dxfattribs=_TIM)
+        msp.add_lwpolyline([(*a, 2 * rise / chord), (*b, 0)], format="xyb", dxfattribs=_TIM)
+        msp.add_spline(last, dxfattribs=_TIM)
+        tip = whole[-1]
+        msp.add_line(tip, (tip[0] + 120 * cos(end), tip[1] + 120 * sin(end)), dxfattribs=_TIM)
+
+    data, project = _dxf(build), build_model().project
+    model = parse_dxf(data, project)
+    assert [k for k, _ in _shape(model)] == ["line", "spiral", "arc", "spiral", "line"]
+    assert [v for _, v in _shape(model)] == pytest.approx([100, 80, 150, 80, 120], abs=0.02)
+    assert model.alignment.horizontal[2].radius == pytest.approx(300, abs=0.05)
+    assert not any("gãy góc" in w for w in model.source.warnings)
+    # Chỉ liệt kê cả tuyến, không liệt kê lại từng mảnh của nó.
+    (found,) = read_dxf_plan(data, project).candidates
+    assert (found.length_m, found.segments) == (pytest.approx(530, abs=0.02), 5)
+    assert _shape(parse_dxf(data, project, layer="TIM_TUYEN", part=found.part)) == _shape(model)
+
+
+def test_straight_and_round_curves_keep_their_exact_shape() -> None:
+    project = build_model().project
+    x, y = _ORIGIN
+    straight = parse_dxf(_dxf(lambda m: m.add_spline([(x, y), (x + 30, y + 40), (x + 60, y + 80)], dxfattribs=_TIM)), project)
+    assert _shape(straight) == [("line", pytest.approx(100))]
+
+    def quarter(msp) -> None:
+        msp.add_line((x - 50, y), (x, y), dxfattribs=_TIM)
+        msp.add_ellipse((x, y + 200), (200, 0), 1, 1.5 * pi, 2 * pi, dxfattribs=_TIM)
+
+    model = parse_dxf(_dxf(quarter), project)
+    assert _shape(model) == [("line", pytest.approx(50)), ("arc", pytest.approx(100 * pi))]
+    assert model.alignment.horizontal[1].radius == pytest.approx(200)
+    assert not any("suy ra" in w for w in model.source.warnings)
+
+
+def test_spline_inside_a_block_and_in_local_coordinates() -> None:
+    points, _ = _design([60, 70, 120, 50, 100], 250, 1)
+    x, y = _ORIGIN
+    doc = ezdxf.new()
+    doc.blocks.new("TUYEN").add_spline([(u - x, v - y) for u, v in points], dxfattribs={"layer": "0"})
+    doc.modelspace().add_blockref("TUYEN", _ORIGIN, dxfattribs=_TIM)
+    project = build_model().project
+    model = parse_dxf(_bytes(doc), project)
+    assert [v for _, v in _shape(model)] == pytest.approx([60, 70, 120, 50, 100], abs=0.1)
+
+    local = _dxf(lambda m: m.add_spline([(v - y, u - x) for u, v in points], dxfattribs=_TIM))
+    place = DxfPlacement(start=_START, toward=_TOWARD, swap_axes=True)
+    placed = parse_dxf(local, project, place=place)
+    assert [v for _, v in _shape(placed)] == pytest.approx([60, 70, 120, 50, 100], abs=0.1)
+    assert placed.alignment.horizontal[2].dir == "left"
+    shape = read_dxf_plan(local, project).candidates[0].shape
+    assert len(shape) > 20 and shape[0] == (0, 0)
+
+
+def test_free_curves_are_refused_and_loose_ones_reported() -> None:
+    project = build_model().project
+    x, y = _ORIGIN
+    free = [(x, y), (x + 300, y + 40), (x + 500, y + 200), (x + 900, y + 210), (x + 1300, y - 50)]
+    with pytest.raises(ValueError, match="cong tự do"):
+        parse_dxf(_dxf(lambda m: m.add_spline(free, dxfattribs=_TIM)), project)
+
+    def loose(msp) -> None:
+        msp.add_line((x, y), (x + 100, y), dxfattribs=_TIM)
+        msp.add_spline([(u, v + 500) for u, v in free], dxfattribs=_TIM)
+        msp.add_ellipse((x, y), (5, 0), 0.5, dxfattribs=_TIM)  # khép kín
+
+    model = parse_dxf(_dxf(loose), project)
+    assert _shape(model) == [("line", pytest.approx(100))]
+    assert any("còn 1 nét SPLINE" in w for w in model.source.warnings)
+
+
+def test_oval_is_read_as_several_arcs() -> None:
+    project = build_model().project
+    model = parse_dxf(_dxf(lambda m: m.add_ellipse(_ORIGIN, (300, 0), 0.5, 0, pi / 2, dxfattribs=_TIM)), project)
+    end = sum(v for _, v in _shape(model))
+    for t in np.linspace(0, pi / 2, 30):
+        p = (_ORIGIN[0] + 300 * cos(t), _ORIGIN[1] + 150 * sin(t))
+        assert min(dist(point_at(model, s), p) for s in np.linspace(0, end, 1500)) < 0.2
+    assert any("Bán kính là số suy ra" in w for w in model.source.warnings)
+
+
+def test_layers_full_of_curves_and_broken_curves_are_reported() -> None:
+    project = build_model().project
+    x, y = _ORIGIN
+
+    def build(msp) -> None:
+        msp.add_line((x, y), (x + 100, y), dxfattribs=_TIM)
+        msp.add_spline(dxfattribs=_TIM).control_points = [(x, y, 0), (x + 5, y, 0)]  # thiếu điểm, bộ đọc tự xóa
+        flat = msp.add_spline(dxfattribs=_TIM)
+        flat.control_points, flat.knots = [(x, y), (x + 5, y), (x + 9, y + 1), (x + 12, y)], [0] * 8
+        for i in range(3000):
+            msp.add_spline([(x + 10 * j, y + i + j % 2) for j in range(20)], dxfattribs={"layer": "DONG_MUC"})
+
+    data = _dxf(build)
+    start = perf_counter()
+    plan = read_dxf_plan(data, project)
+    assert perf_counter() - start < 5
+    assert [c.layer for c in plan.candidates] == ["TIM_TUYEN"]
+    assert any("DONG_MUC có 3000 nét" in w for w in plan.warnings)
+    warnings = parse_dxf(data, project).source.warnings
+    assert any("TIM_TUYEN có 1 nét SPLINE hoặc ELLIPSE bị lỗi" in w for w in warnings)
+    assert any("Tệp có 1 nét SPLINE hoặc ELLIPSE bị lỗi" in w for w in warnings)
+    assert not any("DONG_MUC" in w for w in warnings)
