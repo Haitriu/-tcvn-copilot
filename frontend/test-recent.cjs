@@ -32,7 +32,7 @@ const { chromium } = require("../e2e/node_modules/playwright");
           return reply({ items, limit: 20, offset: 0, total: 21 });
         }
         case "/api/drawing/projects/sample/model": return reply({
-          model: { source: { warnings: [] }, alignment: { start_station: 0, horizontal: [], vertical: [] }, typical_sections: [] },
+          model: { project: { design_speed_kmh: 100, road_class: "cao_toc", terrain: "dong_bang" }, source: { warnings: [] }, alignment: { start_station: 0, horizontal: [], vertical: [] }, typical_sections: [] },
           centerline: { type: "LineString", coordinates: [[105.82, 21.00, 0], [105.821, 21.001, 0]] },
           km_posts: [], advisories: [],
         });

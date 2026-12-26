@@ -23,7 +23,16 @@ from app.drawing.checks.geographic import row_polygon
 from app.drawing.explain import ExplainOut, explain
 from app.drawing.geo import SAMPLE_DIR, KmPost, grid_convergence
 from app.drawing.legal_router import project_dossier, project_legal
-from app.drawing.models import Conclusion, LineString, Project, RoadModel, RuleMode, RuleOutcome, Violation
+from app.drawing.models import (
+    Conclusion,
+    LineString,
+    Project,
+    ProjectSettings,
+    RoadModel,
+    RuleMode,
+    RuleOutcome,
+    Violation,
+)
 from app.drawing.parsers.dxf import DEFAULT_LAYER, DxfPlan, parse_dxf, read_dxf_plan
 from app.drawing.parsers.ifc import parse_ifc, read_ifc_plan
 from app.drawing.parsers.landxml import parse_landxml, read_landxml_plan
@@ -138,6 +147,16 @@ def create_project(
     key = pipeline.create(pipeline.LocalStorage(settings.data_dir / "drawing"), project)
     index.record_project(db, key, project.name, project.road_class, user.id)
     return ProjectCreated(id=key, project=project, warning="Bộ luật có ngưỡng chưa xác minh.")
+
+
+@router.put("/projects/{id}/settings", dependencies=_WRITE)
+def update_settings(
+    id: str, body: ProjectSettings, settings: _SETTINGS, db: Annotated[Session, Depends(get_db)]
+) -> Project:
+    """Sửa tốc độ, loại đường, cấp đường, mặt đường, địa hình. Cần chạy kiểm tra lại mới có kết quả mới."""
+    project = pipeline.update_settings(_store(settings, id), id, body)
+    index.set_road_class(db, id, project.road_class)
+    return project
 
 
 def _store(settings: Settings, key: str) -> pipeline.LocalStorage:

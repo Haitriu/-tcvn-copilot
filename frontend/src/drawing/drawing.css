@@ -53,7 +53,7 @@ main:has(.drawing-results) { max-width: 1760px; }
 .drawing-panel .reference {display:block;padding:8px 12px;color:var(--brand);background:#fff3f1;font-size:14px}
 @media(max-width:650px){.site-map {height:380px}.site-work {padding:8px}.drawing .tools button {font-size:13px}}
 /* Biểu mẫu tạo dự án: đủ lớn để chạm trên điện thoại. */
-.new-project :is(input, select, button) { min-height: 44px; }
+:is(.new-project, .project-settings) :is(input, select, button) { min-height: 44px; }
 
 .recent-projects { display: grid; gap: .55rem; padding-left: 1.15rem; }
 .recent-projects li > * { margin-inline-end: .8rem; }
@@ -237,9 +237,9 @@ section.section-changes fieldset { margin: 0 0 10px; padding: 8px 10px 10px; bor
 .sight-panel :is(button, input) { min-height: 44px; }
 .sight-panel caption { text-align: left; font-weight: 600; padding: 6px 0; }
 .sight-panel [data-status=short] strong { color: #a61b1b; }
-.supplement summary { min-height: 44px; display: flex; align-items: center; font-weight: 600; cursor: pointer; }
-.supplement summary::before { content: "▸"; margin-right: 8px; }
-.supplement[open] summary::before { content: "▾"; }
+:is(.supplement, .project-settings) summary { min-height: 44px; display: flex; align-items: center; font-weight: 600; cursor: pointer; }
+:is(.supplement, .project-settings) summary::before { content: "▸"; margin-right: 8px; }
+:is(.supplement, .project-settings)[open] summary::before { content: "▾"; }
 .supplement fieldset { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 0; padding: 0; border: 0; }
 .drawn-section { margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
 .drawn-section table { width: 100%; border-collapse: collapse; font-size: 14px; }

@@ -25,7 +25,7 @@ from app.drawing.geometry.tangents import (
 from app.drawing.models import Arc, Line, RoadModel, Spiral, VerticalPoint
 from app.drawing.optimize import LABEL, Bounds, propose_variants, search
 from app.drawing.parsers.landxml import parse_landxml
-from app.drawing.pipeline import LocalStorage
+from app.drawing.pipeline import LocalStorage, create
 from app.drawing.rules import load_rules
 from app.drawing.samples import DEFAULT_DIR
 from app.drawing.variants_router import Prices, _bridge_warnings, _cost
@@ -657,16 +657,17 @@ def test_cost_leaves_out_the_ground_under_the_bridge(settings: Settings) -> None
 def test_bridge_placed_elsewhere_is_not_held(tmp_path: Path) -> None:
     model = _wavy()
     store = LocalStorage(tmp_path)
+    key = create(store, model.project)
     form = BridgeForm.model_validate(FORM)
     infra, _ = declare(model, form, note="thử")
     record = BridgeRecord(form=form, declared_by="a", declared_at=datetime.now(UTC), road_revision="r1", road_file="t.xml")
     same = apply_placement(infra, Placement(infra.project.crs, 0.0, (0.0, 0.0)))
-    revision = infra_store.save_design(store, "k", infra, record=record, placement=(b"{}", same))
-    assert held_bridges(store, "k", "r1", model) == (revision, [_bridge_on(model)])
-    assert held_bridges(store, "k", "r2", model) == (revision, [])
+    revision = infra_store.save_design(store, key, infra, record=record, placement=(b"{}", same))
+    assert held_bridges(store, key, "r1", model) == (revision, [_bridge_on(model)])
+    assert held_bridges(store, key, "r2", model) == (revision, [])
     moved = apply_placement(infra, Placement(infra.project.crs, 0.0, (30.0, 0.0)))
-    infra_store.save_placement(store, "k", revision, b"{}", moved)
-    assert held_bridges(store, "k", "r1", model) == (revision, [])
+    infra_store.save_placement(store, key, revision, b"{}", moved)
+    assert held_bridges(store, key, "r1", model) == (revision, [])
     assert held_bridges(store, "khac", "r1", model) == (None, [])
 
 

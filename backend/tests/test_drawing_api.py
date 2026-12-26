@@ -161,7 +161,7 @@ def test_drawing_openapi_describes_stub_endpoints() -> None:
         f"{_ROOT}/{{id}}/pdf-plan/confirm",
         *(f"{_ROOT}/{{id}}/{name}" for name in
           ("files", "process", "model", "corridor.glb", "violations", "report.xlsx", "report.html", "layers", "coverage",
-           "revisions", "revisions/{revision}/restore", "runs", "variants", "variants/apply", "variants/buildings", "variants/area", "legal", "legal-dossier")),
+           "revisions", "revisions/{revision}/restore", "runs", "variants", "variants/apply", "variants/buildings", "variants/area", "legal", "legal-dossier", "settings")),
     }
     binary = paths[f"{_ROOT}/{{id}}/corridor.glb"]["get"]["responses"]["200"]
     assert "X-Placement-Matrix" in binary["headers"]

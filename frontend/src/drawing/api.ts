@@ -32,6 +32,7 @@ export interface Violation {
 
 export interface Drawing {
   model: {
+    project: ProjectSettings;
     source: { file?: string; warnings: string[] };
     alignment: {
       start_station: number;
@@ -84,6 +85,18 @@ export function createProject(name: string, crs: string, speed: number, terrain:
   return postJson<{ id: string; warning: string }>(root, {
     name, crs, design_speed_kmh: speed, terrain, road_class: roadClass, surface: surface || null, street: street || null,
   });
+}
+
+export const roadClasses = {
+  cao_toc: { label: "Đường cao tốc", speeds: [100, 120, 80] },
+  do_thi: { label: "Đường đô thị", speeds: [60, 100, 80, 50, 40, 30, 20] },
+};
+/** Phần khai báo sửa được sau khi tạo dự án. */
+export interface ProjectSettings {
+  design_speed_kmh: number; road_class: string; terrain: string; surface: Surface | null; street: Street | null;
+}
+export function saveSettings(id: string, body: ProjectSettings) {
+  return request<ProjectSettings>(`${root}/${encodeURIComponent(id)}/settings`, { method: "PUT", body: JSON.stringify(body) });
 }
 
 export const isIfc = (file: File) => /\.ifc$/i.test(file.name);
