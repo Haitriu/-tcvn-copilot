@@ -14,7 +14,8 @@ backup() {
   mkdir -p "$OUT/.dang-lam"
   # Cơ sở dữ liệu trước, tệp sau: tệp chỉ được thêm nên mọi tệp được nhắc tới đều có trong bản sao.
   pg_dump -Fc -f "$OUT/.dang-lam/db.dump"
-  tar -C "$DATA" -czf "$OUT/.dang-lam/data.tar.gz" . || [ $? -eq 1 ]  # 1: có tệp vừa đổi trong lúc đọc
+  # Không chép models/: tải lại được, và thiếu thì hệ thống tra theo từ.
+  tar -C "$DATA" --exclude=./models -czf "$OUT/.dang-lam/data.tar.gz" . || [ $? -eq 1 ]  # 1: có tệp vừa đổi trong lúc đọc
   mv "$OUT/.dang-lam" "$OUT/$name"
   echo "$name"
 }

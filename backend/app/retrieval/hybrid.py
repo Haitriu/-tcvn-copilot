@@ -1,8 +1,8 @@
-"""Truy xuất lai: BM25 theo từ và một thứ hạng thứ hai, hợp nhất bằng RRF, lọc hiệu lực, rerank tùy chọn.
+"""Truy xuất lai: nhiều thứ hạng hợp nhất bằng RRF, lọc hiệu lực, rerank tùy chọn.
 
-Thứ hạng thứ hai là vector khi embedder hiểu nghĩa. Embedder băm từ không hiểu nghĩa và kéo kết quả xuống (đo trên bộ
-câu hỏi mẫu), nên khi đó dùng BM25 theo cả từ và cặp từ, cộng thêm hạng của cả điều chứa đoạn: câu hỏi thường dùng từ ở
-nhiều khoản của một điều, trong khi mỗi đoạn chỉ là một khoản.
+Luôn có BM25 theo từ, BM25 theo cả từ và cặp từ, và hạng của cả điều chứa đoạn: câu hỏi thường dùng từ ở nhiều khoản
+của một điều, trong khi mỗi đoạn chỉ là một khoản. Embedder hiểu nghĩa thì thêm thứ hạng theo vector. Embedder băm từ
+kéo kết quả xuống (đo trên bộ câu hỏi mẫu) nên không được tính.
 """
 
 from collections.abc import Callable
@@ -24,6 +24,8 @@ from app.retrieval.rerank import NoopReranker, Reranker
 from app.validity.service import resolve
 
 RRF_K = 60
+# Đo ngày 26/12/2026 với e5-small-uint8 trên 164 câu mẫu, hit@5: không vector 137, trọng số 1 được 145, 1,5 đến 2 được 146 đến 148.
+MEANING_WEIGHT = 2.0
 SAME_TEXT = 0.8  # phần từ chung để coi hai khoản cùng số ở hai văn bản là một
 
 
@@ -86,9 +88,8 @@ class Retriever:
         words = {line: tokens(line) for line in set(chain.from_iterable(lines))}
         texts = [[w for line in ls for w in words[line]] for ls in lines]
         self.bm25 = _BM25([t or ["_"] for t in texts]) if self.ids else None
-        self.phrases = None if embedder.semantic or not self.ids else _BM25([_with_pairs(t) for t in texts])
-        self.articles = None
-        if self.phrases is not None:
+        if self.ids:
+            self.phrases = _BM25([_with_pairs(t) for t in texts])
             groups: dict[tuple, list[str]] = {}
             keys = [(self._doc_of[i], *_article(rows[i].path)) for i in self.ids]
             for key, ls in zip(keys, lines, strict=True):
@@ -142,20 +143,17 @@ class Retriever:
             return []
         at = at_date or date.today()
         bm_rank = _ranks(self.bm25.get_scores(tokens(query) or ["_"]), pool, positive=True)
-        dense_rank: dict[int, int] = {}
-        if self.phrases is None:
-            dense_rank = second = _ranks(self.matrix @ self.embedder.embed([query])[0], pool)
-        else:
-            second = _ranks(self.phrases.get_scores(_words_and_pairs(query)), pool, positive=True)
+        phrase_rank = _ranks(self.phrases.get_scores(_words_and_pairs(query)), pool, positive=True)
+        # Câu trống không có nghĩa để so.
+        dense_rank = _ranks(self.matrix @ self.embedder.embed_query(query), pool) if self.embedder.semantic and tokens(query) else {}
         fused: dict[int, float] = {}
-        for ranks in (second, bm_rank):
+        for ranks, weight in ((phrase_rank, 1.0), (bm_rank, 1.0), (dense_rank, MEANING_WEIGHT)):
             for i, r in ranks.items():
-                fused[i] = fused.get(i, 0.0) + 1.0 / (RRF_K + r)
-        if self.articles is not None:
-            by_article = _ranks(self.articles.get_scores(_words_and_pairs(query)), pool, positive=True)
-            for i in fused:
-                if r := by_article.get(self._article_of[i]):
-                    fused[i] += 1.0 / (RRF_K + r)
+                fused[i] = fused.get(i, 0.0) + weight / (RRF_K + r)
+        by_article = _ranks(self.articles.get_scores(_words_and_pairs(query)), pool, positive=True)
+        for i in fused:
+            if r := by_article.get(self._article_of[i]):
+                fused[i] += 1.0 / (RRF_K + r)
         cache: dict[int, str] = {}
         ordered = sorted(fused, key=fused.__getitem__, reverse=True)
         if not include_expired:

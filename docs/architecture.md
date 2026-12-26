@@ -47,4 +47,4 @@ Chỉ lập chỉ mục các đoạn thuộc dataset `legal_corpus` có bản gh
 ## Tầng model LLM (cấu hình qua env)
 - `LLM_MODEL_EXTRACT` = `claude-haiku-5-5` (trích xuất số liệu, rẻ)
 - `LLM_MODEL_JUDGE` = `claude-sonnet-5-5` (phán định, trả lời)
-- Embedding: `EMBEDDER=fake|bge-m3`.
+- Embedding: `EMBEDDER=auto|fake|e5-small|bge-m3`. `auto` dùng e5-small (ONNX, CPU, 118 MB, `python -m app.retrieval.model_files` để tải) khi đã có tệp, không thì tra theo từ.

@@ -14,7 +14,7 @@ from app.jobs.registry import job_handler
 from app.retrieval.embed import Embedder, get_embedder
 from app.retrieval.models import IndexVersion
 
-BATCH = 64
+BATCH = 512
 
 
 def public_corpus_chunks() -> Select[tuple[int, str, int]]:
@@ -39,7 +39,10 @@ def write_index(db: Session, version: IndexVersion, corpus: Select, embedder: Em
     """Ghi vector và danh sách đoạn của `corpus` vào thư mục riêng của `version`."""
     chunks = db.execute(corpus.order_by(Chunk.id)).all()
     ids = [c.id for c in chunks]
-    parts = [embedder.embed([c.text for c in chunks[i:i + BATCH]]) for i in range(0, len(chunks), BATCH)]
+    # Tên văn bản đi kèm từng đoạn, vì khoản thường không nhắc lại mình thuộc luật nào.
+    titles = dict(db.execute(select(SourceDocument.id, SourceDocument.title)).all())
+    texts = [f"{titles.get(c.source_document_id) or ''}\n{c.text}" for c in chunks]
+    parts = [embedder.embed(texts[i:i + BATCH]) for i in range(0, len(texts), BATCH)]
     matrix = np.vstack(parts) if parts else np.zeros((0, embedder.dim), dtype=np.float32)
     version.n_chunks = len(ids)
     db.add(version)
