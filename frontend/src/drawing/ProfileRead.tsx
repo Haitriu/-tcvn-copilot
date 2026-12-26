@@ -1,14 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { readPdfProfile, type PdfProfile } from "./api";
 import { metres, ProfileChart, profileAt } from "./ProfileChart";
 
 export type ReadProfile = { zStart: string; zEnd: string; rows: { sta: string; elev: string; curve_length: string }[] };
 
-/** Đọc bảng trắc dọc trong PDF thành đề xuất. Chỉ điền vào bảng khi người dùng bấm dùng. */
-export function ProfileRead({ id, length, onUse }: { id: string; length: number | null; onUse: (profile: ReadProfile) => void }) {
-  const [file, setFile] = useState<File>();
-  const [page, setPage] = useState("");
-  const [found, setFound] = useState<PdfProfile>();
+export type ProfileMemory = MutableRefObject<{ file: File; page: string; found: PdfProfile } | undefined>;
+
+/** Đọc bảng trắc dọc trong PDF thành đề xuất. Chỉ điền vào bảng khi người dùng bấm dùng.
+ * `memory` giữ kết quả khi khung này tạm bị gỡ, ví dụ lúc đọc lại bình đồ với tỉ lệ khác. */
+export function ProfileRead({ id, length, memory, onUse }: { id: string; length: number | null; memory?: ProfileMemory; onUse: (profile: ReadProfile) => void }) {
+  const [file, setFile] = useState(memory?.current?.file);
+  const [page, setPage] = useState(memory?.current?.page ?? "");
+  const [found, setFound] = useState(memory?.current?.found);
   const [busy, setBusy] = useState(false);
   const [used, setUsed] = useState(false);
   const [error, setError] = useState("");
@@ -19,7 +22,13 @@ export function ProfileRead({ id, length, onUse }: { id: string; length: number 
     controller.current?.abort();
     const mine = controller.current = new AbortController();
     setFile(next); setBusy(true); setError(""); setFound(undefined); setUsed(false);
-    try { const result = await readPdfProfile(id, next, at.trim(), mine.signal); if (!mine.signal.aborted) setFound(result); }
+    if (memory) memory.current = undefined;
+    try {
+      const result = await readPdfProfile(id, next, at.trim(), mine.signal);
+      if (mine.signal.aborted) return;
+      setFound(result);
+      if (memory) memory.current = { file: next, page: at, found: result };
+    }
     catch (e) { if (!mine.signal.aborted) setError(e instanceof Error && !(e instanceof TypeError) ? e.message : "Không kết nối được máy chủ. Hãy thử lại."); }
     finally { if (!mine.signal.aborted) setBusy(false); }
   }
@@ -27,7 +36,7 @@ export function ProfileRead({ id, length, onUse }: { id: string; length: number 
   const known = length !== null && length > 0;
   const gap = found && known ? found.length_m - length : 0;
   // Trắc dọc dài hơn tuyến thì cắt ở cuối tuyến; ngắn hơn hẳn thì thiếu số liệu, không kéo dài hộ.
-  const short = known && gap < -Math.max(1, 0.002 * length);
+  const short = known && gap < -Math.max(1, 0.003 * length);
   const inner = found?.points.slice(1, -1).filter(p => !known || p.sta + (p.curve_length ?? 0) / 2 < length) ?? [];
   const cut = !!found && inner.length < found.points.length - 2;
 
@@ -63,7 +72,7 @@ export function ProfileRead({ id, length, onUse }: { id: string; length: number 
           <td>{p.curve_length ? metres(p.curve_length, 0) : "–"}</td>
           <td>{p.radius_m ? metres(p.radius_m, 0) : "–"}{p.label_radius_m ? <small> bản vẽ: {metres(p.label_radius_m, 0)}</small> : null}</td></tr>)}</tbody></table>
       {found.warnings.map(w => <p className="msg warning" key={w}>{w}</p>)}
-      {known && Math.abs(gap) > Math.max(1, 0.002 * length) && <p className="msg warning" role="alert">Trắc dọc dài {metres(found.length_m, 1)} m nhưng tuyến dài {metres(length, 1)} m.
+      {known && Math.abs(gap) > Math.max(1, 0.003 * length) && <p className="msg warning" role="alert">Trắc dọc dài {metres(found.length_m, 1)} m nhưng tuyến dài {metres(length, 1)} m.
         {short ? " Trắc dọc không phủ hết tuyến, hãy kiểm tra lại tỉ lệ, chọn đúng bản vẽ hoặc nhập tay." : ` Phần dư ở cuối sẽ bị bỏ${cut ? ", kể cả đỉnh nằm ở đó" : ""}. Hãy kiểm tra hai bản vẽ có cùng đoạn tuyến không.`}</p>}
       <button type="button" className={used ? "s" : "p"} disabled={short} onClick={use}>{used ? "Đã điền vào bảng dưới" : "Dùng trắc dọc này"}</button>
       {!known && <p className="muted">Chưa biết chiều dài tuyến nên chưa đối chiếu được.</p>}

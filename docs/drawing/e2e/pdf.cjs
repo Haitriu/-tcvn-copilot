@@ -201,13 +201,12 @@ trailer<</Root 1 0 R>>
     await read.scrollIntoViewIfNeeded();
     await shot('6-trac-doc');
     const useProfile = read.getByRole('button', { name: 'Dùng trắc dọc này' });
-    if (await useProfile.isDisabled()) {
-      // Tỉ lệ suy từ bản đồ làm tuyến dài hơn trắc dọc: phải báo rõ, và nhập đúng tỉ lệ thì dùng được.
-      await read.getByText('không phủ hết tuyến', { exact: false }).waitFor();
-      await page.getByLabel('Tỉ lệ 1:').fill('2000');
-      await page.getByRole('button', { name: 'Đọc lại' }).first().click();
-      await page.getByTestId('pdf-distance').getByText('Chênh', { exact: false }).waitFor();
-    }
+    // Tỉ lệ suy từ bản đồ làm tuyến dài hơn trắc dọc: phải báo rõ, và nhập đúng tỉ lệ thì dùng được.
+    assert.equal(await useProfile.isDisabled(), true);
+    await read.getByText('không phủ hết tuyến', { exact: false }).waitFor();
+    await page.getByLabel('Tỉ lệ 1:').fill('2000');
+    await page.getByRole('button', { name: 'Đọc lại' }).first().click();
+    await page.getByTestId('pdf-distance').getByText('Chênh', { exact: false }).waitFor();
     await useProfile.click();
     assert.equal(await page.getByLabel('Cao độ đỉnh 1').inputValue(), '5');
     assert.match(await page.getByLabel('Cao độ đỉnh 3').inputValue(), /^13,1[45]/);

@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { confirmPdfPlan, readPdfPlan, type PdfConfirmation, type PdfElement, type PdfPlanResult } from "./api";
 import { PageTrace } from "./PageTrace";
-import { ProfileRead } from "./ProfileRead";
+import { ProfileRead, type ProfileMemory } from "./ProfileRead";
 import type { XY } from "./trace";
 import { leftLabel, OneWay, parseSide, RightSide, sideError, type Side } from "./RightSide";
 import { parseSections, SectionChanges, sectionsError, type SectionRow } from "./SectionChanges";
@@ -122,6 +122,7 @@ export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft }: Props
   const [rows, setRows] = useState<Row[]>([blank, blank]);
   const [taps, setTaps] = useState<XY[]>([]);
   const [wantTrace, setWantTrace] = useState(false);
+  const readProfile: ProfileMemory = useRef();
   const [rasterOnly, setRasterOnly] = useState(false);
   const [shownPage, setShownPage] = useState("");
   const [guessed, setGuessed] = useState(""); // tỉ lệ suy từ hai điểm trên bản đồ
@@ -279,7 +280,7 @@ export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft }: Props
       {!oneWay && <><RightSide left={{ lanes: dot(lanes), lane_width: dot(laneWidth), shoulder_width: dot(extra.shoulder_width) }} right={right} onChange={setRight}/>
       <SectionChanges first={{ lanes: dot(lanes), lane_width: dot(laneWidth), shoulder_width: dot(extra.shoulder_width), median_width: dot(extra.median_width), right }}
         length={length} rows={sections} onChange={setSections}/></>}
-      <ProfileRead id={id} length={length} onUse={p => {
+      <ProfileRead id={id} length={length} memory={readProfile} onUse={p => {
         const typed = (v: string) => v.replace(".", ",");
         setRows([{ ...blank, elev: typed(p.zStart) }, ...p.rows.map(r => ({ sta: typed(r.sta), elev: typed(r.elev), curve: typed(r.curve_length) })), { ...blank, elev: typed(p.zEnd) }]);
       }}/>
