@@ -72,6 +72,13 @@ questions:
       chu_truong: Quốc hội hoặc Thủ tướng quyết định hay chấp thuận chủ trương đầu tư
       khac: "Trường hợp cần xem kỹ: vùng đệm khu bảo tồn, đất ngập nước quan trọng, khu vực biển, khai thác khoáng sản hay tài nguyên nước, mở rộng công trình đang có, dự án nhóm A có tái định cư hoặc xả thải vào nguồn nước sinh hoạt"
       khong: Không thuộc trường hợp nào ở trên
+  - id: waste
+    label: Khi vận hành, công trình có nước thải, khí thải hay chất thải ở mức nào? Chọn mức đầu tiên đúng.
+    basis: "Nghị định 08/2022/NĐ-CP, khoản 5 Điều 74 và khoản 2 Điều 32"
+    options:
+      lon: "Phải xử lý trước khi xả: nước thải sinh hoạt (hoặc gộp cả nước thải công nghiệp) từ 50 m³/ngày; nước thải công nghiệp từ 10 m³/ngày, riêng loại hình dễ gây ô nhiễm ở Phụ lục II thì mọi mức; hoặc bụi, khí thải từ 5.000 m³/giờ"
+      vua: "Có chất thải, chưa tới các mức ở lựa chọn đầu, nhưng đạt một trong các mức: nước thải 5 m³/ngày, khí thải 50 m³/giờ, rác sinh hoạt 300 kg/ngày, chất thải rắn công nghiệp 100 kg/tháng, chất thải nguy hại 20 kg/tháng"
+      nho: "Không phát sinh chất thải, hoặc mọi loại đều nhỏ: nước thải dưới 5 m³/ngày, khí thải dưới 50 m³/giờ, rác sinh hoạt dưới 300 kg/ngày, chất thải rắn công nghiệp dưới 100 kg/tháng, chất thải nguy hại dưới 20 kg/tháng"
   - id: fire
     label: Có công trình thuộc diện thẩm định thiết kế phòng cháy?
     basis: "Nghị định 105/2025/NĐ-CP, Phụ lục III (thay bằng phụ lục của Nghị định 347/2026/NĐ-CP)"
@@ -201,13 +208,36 @@ items:
       - {doc: 49/VBHN-BNNMT, at: Phụ lục IV mục 5, page: 265, until: 2027-02-28, quote: "Có tổng diện tích của dự án dưới 50 ha và thuộc một trong các trường hợp sau: a) Có sử dụng đất, đất có mặt nước của khu bảo tồn thiên nhiên, rừng đặc dụng, khu bảo vệ nguồn lợi thủy sản; …"}
       - {doc: 49/VBHN-BNNMT, at: Phụ lục IV mục 9, page: 267, until: 2027-02-28, quote: "Từ 1.000 người đến dưới 10.000 người ở miền núi; từ 2.000 người đến dưới 20.000 người đối với vùng khác"}
       - {doc: 146/2025/QH15, at: "khoản 5 Điều 1 (sửa Điều 31 Luật Bảo vệ môi trường)", page: 2, until: 2027-02-28, quote: "Đánh giá tác động môi trường được thực hiện đồng thời với quá trình lập báo cáo nghiên cứu khả thi hoặc tài liệu tương đương với báo cáo nghiên cứu khả thi của dự án đầu tư, dự án thành phần hoặc phân kỳ đầu tư của dự án."}
-  - id: moi-truong
+  - id: giay-phep-moi-truong
     stage: Chuẩn bị dự án
-    title: Giấy phép môi trường hoặc đăng ký môi trường
-    note: Tùy công trình khi vận hành có nước thải, bụi, khí thải hay chất thải nguy hại hay không, ví dụ trạm dừng nghỉ. Hệ thống chưa xác định được phần này.
-    when: [{invest: {check: [cong, ppp, kinh_doanh, unknown]}}]
+    title: Giấy phép môi trường
+    note: "Ví dụ trạm dừng nghỉ có trạm xử lý nước thải. Lưu lượng tính cho cả dự án, không chia theo giai đoạn đầu tư. Dự án đầu tư công khẩn cấp không phải có. Từ 01/03/2027 luật đổi thời điểm phải có giấy phép và Chính phủ có thể quy định lại ngưỡng, nên hãy xem lại mục này nếu trình sau ngày đó."
+    when: [{waste: {need: [lon], check: [unknown]}}]
     cites:
+      - {doc: 146/2025/QH15, at: "khoản 9 Điều 1 (sửa Điều 39 Luật Bảo vệ môi trường)", page: 4, until: 2027-02-28, quote: "Dự án đầu tư nhóm I, nhóm II, nhóm III và thuộc một trong các trường hợp sau đây: a) Có phát sinh nước thải hoặc bụi, khí thải xả ra môi trường phải được xử lý khi đi vào vận hành chính thức theo quy định của Chính phủ; …"}
+      - {doc: 181/2026/VBHN-LQ-VPQH, at: điểm c khoản 1 Điều 39, page: 37, from: 2027-03-01, quote: "Có phát sinh nước thải hoặc bụi, khí thải xả ra môi trường phải được xử lý khi đi vào vận hành theo quy định của Chính phủ."}
+      - {doc: 49/VBHN-BNNMT, at: khoản 5 Điều 74, page: 124, quote: "… phải lập hồ sơ đề nghị cấp giấy phép môi trường khi thuộc một trong các trường hợp sau: a) Có phát sinh nước thải sinh hoạt xả ra môi trường phải được xử lý với tổng lưu lượng từ 50 m3/ngày trở lên; …"}
+      - {doc: 49/VBHN-BNNMT, at: điểm đ khoản 5 Điều 74, page: 125, quote: "Có phát sinh bụi, khí thải xả ra môi trường phải được xử lý với tổng lưu lượng từ 5.000 m3/giờ trở lên."}
+      - {doc: 72/2020/QH14, at: điểm a khoản 2 Điều 42, page: 31, until: 2027-02-28, quote: "Dự án đầu tư thuộc đối tượng phải thực hiện đánh giá tác động môi trường phải có giấy phép môi trường trước khi vận hành thử nghiệm công trình xử lý chất thải, trừ trường hợp quy định tại điểm c khoản này;"}
+      - {doc: 72/2020/QH14, at: điểm b khoản 2 Điều 42, page: 31, until: 2027-02-28, quote: "Dự án đầu tư không thuộc đối tượng phải thực hiện đánh giá tác động môi trường phải có giấy phép môi trường trước khi được cơ quan nhà nước có thẩm quyền ban hành văn bản quy định tại các điểm a, b, c, d và g khoản 1 Điều 36 của Luật này. …"}
+      - {doc: 181/2026/VBHN-LQ-VPQH, at: điểm a khoản 2 Điều 42, page: 40, from: 2027-03-01, quote: "Dự án đầu tư quy định tại khoản 1 Điều 39 của Luật này đã có quyết định phê duyệt kết quả thẩm định báo cáo đánh giá tác động môi trường phải có giấy phép môi trường sau khi đã hoàn thành công trình bảo vệ môi trường và trước khi vận hành;"}
+      - {doc: 181/2026/VBHN-LQ-VPQH, at: điểm b khoản 2 Điều 42, page: 40, from: 2027-03-01, quote: "Dự án đầu tư quy định tại khoản 1 Điều 39 của Luật này không thuộc đối tượng phải thực hiện đánh giá tác động môi trường phải có giấy phép môi trường trước khi thi công xây dựng. …"}
       - {doc: 91/2026/VBHN-NĐ-BXD, at: điểm c khoản 1 Điều 57, page: 62, quote: "… kết quả thực hiện thủ tục hành chính về bảo vệ môi trường theo quy định của pháp luật về bảo vệ môi trường (nếu có yêu cầu); …"}
+      - {doc: 207/2026/NĐ-CP, at: khoản 4 Điều 29, page: 36, quote: "Được cơ quan có thẩm quyền cấp giấy phép môi trường hoặc đã thực hiện đăng ký môi trường đối với trường hợp thuộc đối tượng phải có giấy phép môi trường hoặc đăng ký môi trường theo quy định của pháp luật về bảo vệ môi trường và thực hiện các quy định của pháp luật chuyên ngành khác có liên quan (nếu có)."}
+  - id: dang-ky-moi-truong
+    stage: Chuẩn bị dự án
+    title: Đăng ký môi trường
+    note: "Dự án thuộc bí mật quốc phòng, an ninh không phải đăng ký đến hết 28/02/2027. Từ 01/03/2027, dự án đã phải đánh giá tác động môi trường thì không phải đăng ký, và Chính phủ có thể quy định lại mức chất thải nhỏ."
+    when:
+      - {waste: {need: [vua], check: [unknown], until: 2027-02-28}}
+      - {waste: {need: [vua], check: [unknown]}, env_impact: {need: [khong], check: [tai_dinh_cu, chu_truong, khac, unknown]}}
+    cites:
+      - {doc: 72/2020/QH14, at: điểm a khoản 1 Điều 49, page: 37, until: 2027-02-28, quote: "Dự án đầu tư có phát sinh chất thải không thuộc đối tượng phải có giấy phép môi trường;"}
+      - {doc: 181/2026/VBHN-LQ-VPQH, at: điểm a khoản 1 Điều 49, page: 47, from: 2027-03-01, quote: "Dự án đầu tư có phát sinh chất thải không thuộc đối tượng phải có giấy phép môi trường và không thuộc đối tượng phải đánh giá tác động môi trường;"}
+      - {doc: 49/VBHN-BNNMT, at: khoản 2 Điều 32, page: 65, quote: "… không phát sinh chất thải hoặc đáp ứng đồng thời các tiêu chí sau: a) Phát sinh thường xuyên chất thải nguy hại dưới 20 kg/tháng hoặc dưới 240 kg/năm; b) Phát sinh thường xuyên chất thải rắn công nghiệp thông thường phải xử lý dưới 100 kg/tháng hoặc dưới 1.200 kg/năm; c) Phát sinh chất thải rắn sinh hoạt dưới 300 kg/ngày; d) Phát sinh nước thải dưới 05 m3/ngày và phát sinh khí thải dưới 50 m3/giờ được xử lý bằng công trình thiết bị xử lý tại chỗ hoặc được quản lý theo quy định của chính quyền địa phương."}
+      - {doc: 72/2020/QH14, at: điểm a khoản 6 Điều 49, page: 38, until: 2027-02-28, quote: "Dự án đầu tư quy định tại điểm a khoản 1 Điều này và thuộc đối tượng phải thực hiện đánh giá tác động môi trường phải đăng ký môi trường trước khi vận hành chính thức;"}
+      - {doc: 72/2020/QH14, at: điểm b khoản 6 Điều 49, page: 38, until: 2027-02-28, quote: "Dự án đầu tư quy định tại điểm a khoản 1 Điều này nhưng không thuộc đối tượng phải thực hiện đánh giá tác động môi trường phải đăng ký môi trường trước khi cơ quan có thẩm quyền cấp giấy phép xây dựng đối với trường hợp phải có giấy phép xây dựng theo quy định của pháp luật về xây dựng …"}
+      - {doc: 181/2026/VBHN-LQ-VPQH, at: điểm b khoản 6 Điều 49, page: 48, from: 2027-03-01, quote: "Dự án đầu tư quy định tại điểm a khoản 1 Điều này phải đăng ký môi trường trước khi thi công xây dựng;"}
       - {doc: 207/2026/NĐ-CP, at: khoản 4 Điều 29, page: 36, quote: "Được cơ quan có thẩm quyền cấp giấy phép môi trường hoặc đã thực hiện đăng ký môi trường đối với trường hợp thuộc đối tượng phải có giấy phép môi trường hoặc đăng ký môi trường theo quy định của pháp luật về bảo vệ môi trường và thực hiện các quy định của pháp luật chuyên ngành khác có liên quan (nếu có)."}
   - id: phong-chay
     stage: Chuẩn bị dự án
@@ -461,7 +491,7 @@ items:
       - {doc: 207/2026/NĐ-CP, at: khoản 5 Điều 30, page: 37, quote: "Chủ đầu tư tổ chức lập 01 bộ hồ sơ phục vụ quản lý, sử dụng công trình xây dựng theo quy định tại Phụ lục X Nghị định này, bàn giao cho chủ sở hữu hoặc chủ quản lý, sử dụng công trình khi tổ chức bàn giao hạng mục công trình, công trình xây dựng;"}
 
 no_basis:
-  - "Môi trường: dự án nào phải xin giấy phép hoặc đăng ký môi trường."
+  - "Môi trường: nghị định hướng dẫn Luật Bảo vệ môi trường sửa đổi năm 2026 (áp dụng từ 01/03/2027); cơ quan cấp giấy phép môi trường; thủ tục về tài nguyên nước, rừng, biển."
   - "Đất đai: chuyển mục đích đất lúa, đất rừng; giá đất và mức bồi thường; trường hợp chủ đầu tư tự thỏa thuận với người dân; số ngày báo trước theo Nghị quyết 254/2025/QH15 (chưa có bản chính thức); nghị định hướng dẫn Luật Đất đai 47/2026/QH16."
   - "Chủ trương đầu tư của dự án kinh doanh; cấp nào quyết định chủ trương; cách chọn nhà thầu, nhà đầu tư cho từng gói (đấu thầu rộng rãi, chỉ định thầu…); nghị định hướng dẫn Luật Đấu thầu 60/2026/QH16."
   - "Cơ quan giải quyết, thời hạn và mẫu biểu của từng thủ tục."

@@ -244,6 +244,14 @@ const out = process.env.E2E_OUT;
     await dossier.locator('[data-item=danh-gia-moi-truong][data-need=check]').waitFor();
     await dossier.getByLabel(/trường hợp nào về môi trường/).selectOption('dat50');
     await dossier.locator('[data-item=danh-gia-moi-truong][data-need=required]').waitFor();
+    await dossier.locator('[data-item=giay-phep-moi-truong][data-need=check]').waitFor();
+    await dossier.getByLabel(/nước thải, khí thải hay chất thải/).selectOption('vua');
+    await dossier.locator('[data-item=dang-ky-moi-truong][data-need=required]').waitFor();
+    await dossier.locator('[data-item=giay-phep-moi-truong]').waitFor({state:'detached'});
+    await page.setViewportSize({width:390, height:844});
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390, 'Câu hỏi môi trường không tràn ngang');
+    if (out) { await dossier.locator('[data-item=dang-ky-moi-truong]').scrollIntoViewIfNeeded(); await page.screenshot({path:path.join(out, 'moi-truong-390.png')}); await dossier.getByLabel(/nước thải, khí thải hay chất thải/).scrollIntoViewIfNeeded(); await page.screenshot({path:path.join(out, 'moi-truong-hoi-390.png')}); }
+    await page.setViewportSize({width:1180, height:760});
     await dossier.getByLabel(/thẩm định thiết kế phòng cháy/).selectOption('khong');
     await dossier.locator('[data-item=nghiem-thu-phong-chay]').waitFor({state:'detached'});
     // Nguồn vốn quyết định nhánh đấu thầu hay PPP.
