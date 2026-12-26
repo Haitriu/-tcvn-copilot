@@ -5,12 +5,20 @@ không phải là dãy kích thước. Tên dải lấy từ chữ trên bản v
 """
 
 import re
-from itertools import groupby, pairwise
+from itertools import groupby, pairwise, takewhile
 from typing import Literal
 
 import numpy as np
 import pymupdf
-from app.drawing.parsers.pdf import _TOO_HEAVY, PdfPlanError, _guarded, _number, _plain
+from app.drawing.parsers.pdf import (
+    _TOO_HEAVY,
+    PdfPlanError,
+    _guarded,
+    _number,
+    _plain,
+    _reading_direction,
+    _turned,
+)
 from app.drawing.viet_fonts import page_words
 from pydantic import BaseModel
 
@@ -21,7 +29,7 @@ _WIDTH = re.compile(r"(?:(\d{1,2})[X×*])?(\d{1,5}(?:[.,]\d{1,3})?)(?:M)?(?:=\d+
 #: Thứ tự có nghĩa: "làn dừng khẩn cấp" và "lề đất" phải xét trước "làn xe" và "lề".
 _KINDS: list[tuple[Kind, re.Pattern[str]]] = [
     ("shoulder", re.compile(r"DUNG (?:XE )?KHAN CAP|LE GIA CO|EMERGENCY|HARD SHOULDER")),
-    ("soil", re.compile(r"\bLE DAT|\bLE TRONG CO|SOFT SHOULDER|VERGE")),
+    ("soil", re.compile(r"\bLE DAT|\bLE DAP|\bLE KHONG GIA CO|\bLE TRONG CO|SOFT SHOULDER|VERGE")),
     ("safety", re.compile(r"\bAN TOAN\b|\bDAI MEP\b|EDGE STRIP")),
     ("median", re.compile(r"PHAN CACH|\b[DG]PC\b|MEDIAN")),
     ("sidewalk", re.compile(r"VIA HE|HE DUONG|\bHE PHO|SIDEWALK|FOOTWAY")),
@@ -29,6 +37,7 @@ _KINDS: list[tuple[Kind, re.Pattern[str]]] = [
     ("lane", re.compile(r"\bLAN (?:XE|O ?TO|CO GIOI)|\bLAN \d|\bLAN$|XE CHAY|MAT DUONG|\bLANE|CARRIAGEWAY")),
     ("shoulder", re.compile(r"\bLE\b|SHOULDER")),
 ]  # fmt: skip
+_ONE_WAY = re.compile(r"\bMOT CHIEU\b|\b1 CHIEU\b|\bNHANH\b|\bONE[ -]WAY\b|\bRAMP\b")
 _NAMES: dict[Kind, str] = {
     "lane": "làn xe", "shoulder": "lề gia cố", "soil": "lề đất", "median": "dải phân cách", "safety": "dải an toàn",
     "sidewalk": "vỉa hè", "other": "dải khác",
@@ -85,9 +94,11 @@ def read_pdf_section(data: bytes, page: int | None = None) -> PdfSectionResult:
 def _phrases(pg: pymupdf.Page) -> list[_Word]:
     """Từng cụm chữ. MuPDF hay nối các số nằm sát nhau thành một dòng, nên tách theo từ rồi mới ghép tên."""
     out: list[_Word] = []
+    along = _reading_direction(pg, lambda text: sum(bool(_WIDTH.fullmatch(_plain(t))) for t in text.split()))
 
     def add(words: list) -> None:
-        x0, y0, x1, y1 = words[0][0], min(w[1] for w in words), words[-1][2], max(w[3] for w in words)
+        boxes = [_turned(w[:4], along) for w in words]
+        x0, y0, x1, y1 = (pick(b[i] for b in boxes) for i, pick in enumerate((min, min, max, max)))
         out.append(_Word(" ".join(w[4] for w in words), (x0 + x1) / 2, (y0 + y1) / 2, y1 - y0))
 
     for _, line in groupby(page_words(pg), key=lambda w: (w[5], w[6])):
@@ -163,13 +174,22 @@ def _named(chain: list[_Word], words: list[_Word]) -> list[tuple[Kind, str | Non
 
 def _unit(total: float, lanes: list[float], text: str) -> float | None:
     """Mét trên một đơn vị ghi. Dựa vào chữ "đơn vị", rồi tổng bề rộng và bề rộng phần xe chạy có hợp lý không."""
-    if m := re.search(r"(?:DON VI|KICH THUOC|UNIT)[^.;]{0,40}?\b(MM|CM|M(?:ET)?)\b", text):
-        return {"MM": 0.001, "CM": 0.01}.get(m[1], 1.0)
     fits = [u for u in (1.0, 0.01, 0.001) if 3 <= total * u <= 90 and all(2 <= w * u <= 30 for w in lanes)]
+    if m := re.search(r"(?:DON VI|KICH THUOC|UNIT)[^.;]{0,40}?\b(MM|CM|M(?:ET)?)\b", text):
+        # Câu ghi chú có thể nói về cao độ, nên chỉ tin khi bề rộng tính ra hợp lý.
+        noted = {"MM": 0.001, "CM": 0.01}.get(m[1], 1.0)
+        if noted in fits:
+            return noted
     return fits[0] if len(fits) == 1 else None
 
 
+def _outside(strips: list[Strip]) -> list[Strip]:
+    """Các dải nằm ngoài phần xe chạy. `strips` xếp từ mép đường vào tim."""
+    return list(takewhile(lambda s: s.kind != "lane", strips))
+
+
 def _half(strips: list[Strip]) -> tuple[HalfSection | None, str]:
+    """`strips` xếp từ mép đường vào tim."""
     lanes = [s for s in strips if s.kind == "lane"]
     if not lanes:
         return None, "không thấy làn xe"
@@ -180,7 +200,7 @@ def _half(strips: list[Strip]) -> tuple[HalfSection | None, str]:
         each += [round(s.width / (s.count or 1), 3)] * (s.count or 1)
     if len(set(each)) > 1:
         return None, "các làn rộng khác nhau"
-    shoulder = round(sum(s.width for s in strips if s.kind == "shoulder"), 3)
+    shoulder = round(sum(s.width for s in _outside(strips) if s.kind == "shoulder"), 3)
     return HalfSection(lanes=len(each), lane_width=each[0], shoulder_width=shoulder), ""
 
 
@@ -210,14 +230,28 @@ def _read_chain(page: int, chain: list[_Word], words: list[_Word], text: str) ->
         section.warnings.append("Không xác định được tim đường để chia hai bên, có thể là đường một chiều. Hãy nhập tay.")
         return section
     left, median, right = halves
+    right = right[::-1]
     sides = [_half(left), _half(right)]
     problems = [why for half, why in sides if half is None]
     if problems:
         section.warnings.append(f"Chưa tự điền được vì {problems[0]}. Hãy nhập tay.")
         return section
+    if not any(s.kind == "median" for s in strips):
+        if _ONE_WAY.search(text):
+            half = sides[0][0]
+            section.warnings.append(
+                f"Trang này có ghi đường một chiều hoặc nhánh, nên chưa tự điền. Nếu đúng là một chiều, hãy đánh dấu "
+                f"Đường một chiều rồi nhập tổng {2 * half.lanes} làn, mỗi làn {half.lane_width:g} m, lề {half.shoulder_width:g} m."
+            )
+            return section
+        section.warnings.append("Bản vẽ không có dải phân cách nên hệ thống coi là đường hai chiều. Hãy kiểm tra lại.")
     section.left = sides[0][0]
     section.right = sides[1][0] if sides[1][0] != sides[0][0] else None
     section.median_width = median
+    inner = [s for half in (left, right) for s in half[len(_outside(half)) :] if s.kind == "shoulder"]
+    if inner:
+        widths = " + ".join(f"{s.width:g}" for s in inner)
+        section.warnings.append(f"Lề phía trong ({widths} m) không được cộng vào lề ngoài, vì mô hình chưa có chỗ cho dải này.")
     for kind in ("soil", "safety", "sidewalk", "other"):
         if some := [s for s in strips if s.kind == kind]:
             widths = " + ".join(f"{s.width:g}" for s in some)

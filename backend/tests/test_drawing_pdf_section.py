@@ -85,6 +85,42 @@ def test_unclear_sections_are_shown_but_not_filled(parts: list, reason: str) -> 
     assert section.left is None and section.right is None and reason in section.warnings[0]
 
 
+def test_inner_and_unpaved_shoulders_are_not_added_to_the_paved_one() -> None:
+    half = [("0.75", 0.75, "LE KHONG GIA CO"), ("2.50", 2.5, "LE GIA CO"), ("2x3.75", 7.5, "LAN XE"), ("1.00", 1, "LE TRONG")]
+    (section,) = _read({"parts": [*half, ("1.50", 1.5, "PHAN CACH"), *half[::-1]]})
+    assert _half(section.left) == (2, 3.75, 2.5) and section.right is None
+    assert any("Lề phía trong (1 + 1 m)" in w for w in section.warnings)
+    assert any("lề đất (0.75 + 0.75 m)" in w for w in section.warnings)
+
+
+def test_one_way_road_is_not_read_as_two_way() -> None:
+    parts = [("1.00", 1, "LE GIA CO"), ("3.50", 3.5, "LAN XE"), ("3.50", 3.5, "LAN XE"), ("1.00", 1, "LE GIA CO")]
+    (section,) = _read({"parts": parts, "note": "NHANH N1 (DUONG MOT CHIEU)"})
+    assert section.left is None and "tổng 2 làn, mỗi làn 3.5 m, lề 1 m" in section.warnings[0]
+    (section,) = _read({"parts": parts})
+    assert _half(section.left) == (1, 3.5, 1) and "coi là đường hai chiều" in section.warnings[0]
+
+
+@pytest.mark.parametrize("turn", [90, 180, 270])
+def test_sheet_stored_turned_keeps_left_and_right(turn: int) -> None:
+    parts = [("2.00", 2, "LE GIA CO"), ("2x3.50", 7, "LAN XE"), ("1.50", 1.5, "PHAN CACH"), ("3x3.50", 10.5, "LAN XE"), ("3.00", 3, "LE GIA CO")]
+    with pymupdf.open() as doc, pymupdf.open() as out:
+        sample.draw(doc, parts)
+        wide, high = doc[0].rect.width, doc[0].rect.height
+        page = out.new_page(width=wide if turn == 180 else high, height=high if turn == 180 else wide)
+        page.show_pdf_page(page.rect, doc, 0, rotate=turn)
+        page.set_rotation(turn)
+        (section,) = read_pdf_section(out.tobytes()).sections
+    assert _half(section.left) == (2, 3.5, 2) and _half(section.right) == (3, 3.5, 3)
+
+
+@pytest.mark.parametrize("note", ["Don vi: cao do m, kich thuoc cm", "Kich thuoc va cao do ghi bang m"])
+def test_unit_note_is_checked_against_the_widths(note: str) -> None:
+    parts = [(f"2x{w * 50:.0f}" if "x" in size else f"{w * 100:.0f}", w, name) for size, w, name in sample.PARTS]
+    (section,) = _read({"parts": parts, "note": note})
+    assert section.total_width == 24
+
+
 def test_numbers_that_do_not_sit_to_scale_are_ignored() -> None:
     with pytest.raises(PdfPlanError, match="Không tìm thấy mặt cắt"):
         _read({"squeeze": 1.01})

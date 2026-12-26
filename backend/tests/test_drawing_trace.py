@@ -208,14 +208,22 @@ def _request(**changes: object) -> PdfConfirmation:
 def test_confirmed_scan_builds_a_road_and_says_where_the_scale_came_from(db: Session) -> None:
     from app.core.db import utcnow
 
-    for derived, text in ((False, "Đối chiếu tỉ lệ"), (True, "chưa được đối chiếu độc lập")):
-        model, placed, _, _ = build_confirmed(
-            SCAN, _request(scale_from_points=derived), PROJECT, filename="quet.jpg", user="an", at=utcnow()
-        )
+    def build(scale: float, derived: bool):
+        plan = read_pdf_plan(SCAN, scale=scale, trace=TAPS)
+        profile = [{"sta": 0, "elev": 5}, {"sta": plan.candidates[0].length_m, "elev": 6}]
+        request = _request(scale=scale, scale_from_points=derived, profile=profile)
+        return build_confirmed(SCAN, request, PROJECT, filename="quet.jpg", user="an", at=utcnow())
+
+    measured = 2000 * (1 + build(2000, False)[1].difference_pct / 100)  # đúng bằng tỉ lệ suy từ hai điểm
+    for scale, derived, text in ((2000, False, "Đối chiếu tỉ lệ"), (measured, True, "chưa được đối chiếu độc lập")):
+        model, placed, _, _ = build(scale, derived)
         assert [round(e.radius, -1) for e in model.alignment.horizontal if e.type == "arc"] == [300, 700]
         assert placed.rebuild_deviation_m < 1
         notes = " ".join(model.source.warnings)
         assert "dò trên hình trang 1 theo 2 điểm người dùng chạm" in notes and text in notes
+    # Đổi điểm sau khi tính thì tỉ lệ cũ không được lọt qua.
+    with pytest.raises(ValueError, match="đã đổi sau khi tính tỉ lệ"):
+        build(measured * 1.4, True)
 
 
 @pytest.fixture

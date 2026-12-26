@@ -11,8 +11,10 @@ const kinds = { lane: "Làn xe", shoulder: "Lề gia cố", soil: "Lề đất",
 const side = (h: HalfSection) => ({ lanes: String(h.lanes), lane_width: String(h.lane_width), shoulder_width: String(h.shoulder_width) });
 const say = (h: HalfSection) => `${h.lanes} làn × ${metres(h.lane_width, 2)} m, lề ${metres(h.shoulder_width, 2)} m`;
 
+const twoWay = (s: PdfSection) => !!s.right || (s.median_width ?? 0) > 0;
+
 /** Đọc mặt cắt ngang trong PDF thành đề xuất. Chỉ điền vào ô khi người dùng bấm dùng. */
-export function SectionRead({ id, source, memory, onUse }: { id: string; source?: File; memory?: SectionMemory; onUse: (section: ReadSection) => void }) {
+export function SectionRead({ id, source, memory, oneWay, onUse }: { id: string; source?: File; memory?: SectionMemory; oneWay: boolean; onUse: (section: ReadSection) => void }) {
   const [file, setFile] = useState(memory?.current?.file);
   const [page, setPage] = useState(memory?.current?.page ?? "");
   const [found, setFound] = useState(memory?.current?.found);
@@ -21,6 +23,7 @@ export function SectionRead({ id, source, memory, onUse }: { id: string; source?
   const [error, setError] = useState("");
   const controller = useRef<AbortController>();
   useEffect(() => () => controller.current?.abort(), []);
+  useEffect(() => setUsed(undefined), [oneWay]);
 
   async function read(next: File, at: string) {
     controller.current?.abort();
@@ -57,7 +60,9 @@ export function SectionRead({ id, source, memory, onUse }: { id: string; source?
       {s.warnings.map(w => <p className="msg warning" key={w}>{w}</p>)}
       {s.left && <>
         <p>{s.right ? <>Bên trái: {say(s.left)}. Bên phải: {say(s.right)}.</> : <>Mỗi bên: {say(s.left)}.</>} Dải phân cách {metres(s.median_width ?? 0, 2)} m.</p>
-        <button type="button" className={used === i ? "s" : "p"} onClick={() => { onUse({ ...side(s.left!), median_width: String(s.median_width ?? 0), right: s.right && side(s.right) }); setUsed(i); }}>
+        {oneWay && (twoWay(s) ? <p className="msg warning">Bạn đang khai đường một chiều, còn mặt cắt này có hai chiều riêng. Bỏ đánh dấu Đường một chiều nếu muốn dùng.</p> :
+          <p className="muted">Bạn đang khai đường một chiều, nên hệ thống điền tổng {2 * s.left.lanes} làn.</p>)}
+        <button type="button" className={used === i ? "s" : "p"} disabled={oneWay && twoWay(s)} onClick={() => { onUse({ ...side(s.left!), ...(oneWay ? { lanes: String(2 * s.left!.lanes) } : {}), median_width: String(s.median_width ?? 0), right: s.right && side(s.right) }); setUsed(i); }}>
           {used === i ? "Đã điền vào các ô dưới" : "Dùng mặt cắt này"}</button></>}
     </section>)}
   </div>;

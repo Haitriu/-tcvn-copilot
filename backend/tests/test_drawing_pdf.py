@@ -475,3 +475,12 @@ def test_whole_set_in_one_file() -> None:
     assert plan.page == 3 and plan.candidates[0].length_m == pytest.approx(803.17, abs=0.1)
     assert read_pdf_profile(data).pages == [2]
     assert [s.page for s in read_pdf_section(data).sections] == [1]
+
+
+@pytest.mark.parametrize(
+    ("text", "value"), [("TL 1:2,000", 2000), ("TỈ LỆ 1:1 000", 1000), ("TỶ LỆ 1:1.000", 1000), ("TL 1:500 2024 01", 500)]
+)
+def test_scale_with_grouped_digits(text: str, value: float) -> None:
+    from app.drawing.parsers.pdf import _labels
+
+    assert [lb.value for lb in _labels([(text, (0, 0, 1, 1), False)])] == [value]

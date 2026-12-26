@@ -110,8 +110,8 @@ export function SupplementPanel({ id, version, busy, onSaved }: {
     <p className="muted">Lấy số từ hồ sơ của bạn. Số liệu được ghi rõ trong báo cáo là do người dùng khai. Tệp gốc giữ nguyên.</p>
     {state.drawn && <DrawnSection drawn={state.drawn} />}
     <fieldset disabled={busy || saving}>
-      {need("section") && <SectionRead id={id} onUse={s => change(() => {
-        setOneWay(false); setRight(s.right);
+      {need("section") && <SectionRead id={id} oneWay={oneWay} onUse={s => change(() => {
+        setRight(s.right);
         setSection(d => ({ ...d, lanes: s.lanes, lane_width: s.lane_width, shoulder_width: s.shoulder_width, median_width: s.median_width }));
       })} />}
       {need("section") && <OneWay on={oneWay} onChange={next => change(() => setOneWay(next))} />}

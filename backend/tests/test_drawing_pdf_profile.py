@@ -110,6 +110,79 @@ def test_a_wrong_or_missing_number_is_never_accepted(old: str, new: str, reason:
         read_pdf_profile(_pdf({"rows": rows}, edit=_swap(old, new)))
 
 
+def _blank(*stations: float) -> Callable[[pymupdf.Document], None]:
+    """Xóa cao độ thiết kế của các cọc, giữ dòng cộng dồn."""
+
+    def edit(doc: pymupdf.Document) -> None:
+        page = doc[0]
+        design = page.search_for("Cao do thiet ke")[0]
+        for sta in stations:
+            at = min(page.search_for(f"{sta:.2f}"), key=lambda b: b.width)
+            page.add_redact_annot((at.x0 - 1, design.y0 - 12, at.x1 + 1, design.y1 + 12))
+        page.apply_redactions(graphics=0)
+
+    return edit
+
+
+def test_blank_design_cells_are_not_bridged_over() -> None:
+    rows = ("design", "total")
+    with pytest.raises(PdfPlanError, match="3 cọc liền nhau từ lý trình 440.00 đến 512.30 m"):
+        read_pdf_profile(_pdf({"rows": rows}, edit=_blank(460, 480, 500)))
+    result = read_pdf_profile(_pdf({"rows": rows}, edit=_blank(620)))
+    assert any("một cọc từ lý trình 600.00 đến 640.00 m" in w for w in result.warnings)
+
+
+def test_cross_section_sheets_do_not_stop_the_search() -> None:
+    def cross(doc: pymupdf.Document) -> None:
+        sample.draw(doc, stakes=STAKES[:6], rows=("design", "step"))
+        page = doc[1]
+        for word in ("TRAC DOC", "Trac doc"):
+            for box in page.search_for(word):
+                page.add_redact_annot(box)
+        page.apply_redactions()
+        page.insert_text((40, 30), "TRAC NGANG CHI TIET")
+
+    result = read_pdf_profile(_pdf({}, edit=cross))
+    _is_truth(result)
+    assert result.pages == [1] and result.warnings == []
+
+    def broken(doc: pymupdf.Document) -> None:
+        sample.draw(doc, stakes=STAKES[:2])
+
+    result = read_pdf_profile(_pdf({}, edit=broken))
+    _is_truth(result)
+    assert any("Đã bỏ qua một trang" in w and "Trang 2" in w for w in result.warnings)
+
+
+@pytest.mark.parametrize("turn", [90, 180, 270])
+def test_sheet_stored_turned(turn: int) -> None:
+    with pymupdf.open(stream=_pdf({})) as doc, pymupdf.open() as out:
+        wide, high = doc[0].rect.width, doc[0].rect.height
+        page = out.new_page(width=wide if turn == 180 else high, height=high if turn == 180 else wide)
+        page.show_pdf_page(page.rect, doc, 0, rotate=turn)
+        page.set_rotation(turn)
+        _is_truth(read_pdf_profile(out.tobytes()))
+
+
+def test_radius_with_a_thousands_dot() -> None:
+    def dotted(doc: pymupdf.Document) -> None:
+        page = doc[0]
+        boxes = [(page.search_for(old)[0], new) for old, new in (("R=3200", "R=3.200"), ("R=2400", "R=2.400"))]
+        for box, _ in boxes:
+            page.add_redact_annot(box)
+        page.apply_redactions()
+        for box, new in boxes:
+            page.insert_text((box.x0, box.y1 - 2), new, fontsize=8)
+
+    result = read_pdf_profile(_pdf({}, edit=dotted))
+    assert [p.label_radius_m for p in result.points] == [None, 3200, 2400, None] and result.warnings == []
+
+
+def test_existing_road_level_is_not_the_design() -> None:
+    kinds = [kind for kind, _ in _row_titles([("Cao độ tim đường cũ", (0, 0, 80, 8)), ("Cao độ tim đường", (0, 20, 80, 28))])]
+    assert sorted(kinds) == ["design", "other"]
+
+
 def test_chainage_that_disagrees_with_the_drawing_scale() -> None:
     with pytest.raises(PdfPlanError, match="không khớp vị trí"):
         read_pdf_profile(_pdf({"rows": ("design", "total"), "broken_from": 400}))
