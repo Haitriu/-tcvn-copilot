@@ -581,6 +581,21 @@ def test_local_drawing_is_placed_by_two_points_without_stretching(scale: float, 
     assert not any("vùng hợp lý" in w or "đọc tọa độ như mét" in w for w in model.source.warnings)
 
 
+def test_flipped_local_drawing_turns_the_other_way() -> None:
+    project = build_model().project
+    place = {"start": _START, "toward": _TOWARD}
+    plain, flipped = (
+        parse_dxf(_local(turn=turn), project, layer="TIM", place=DxfPlacement(**place, swap_axes=swap))
+        for turn, swap in ((-1, False), (1, True))
+    )
+    # Lật bản vẽ rẽ trái cho đúng tuyến của bản vẽ rẽ phải, cùng chỗ và cùng kích thước.
+    for sta in (0, 60, 150, 250, 330):
+        assert point_at(flipped, sta) == pytest.approx(point_at(plain, sta), abs=1e-4)
+    assert [getattr(e, "dir", None) for e in flipped.alignment.horizontal] == [None, "right", None]
+    assert any("đã lật hình" in w for w in flipped.source.warnings)
+    assert not any("đã lật hình" in w for w in plain.source.warnings)
+
+
 def test_drawing_already_in_place_has_no_shape_to_place() -> None:
     doc = ezdxf.read(StringIO(_kinked(0)[0].decode()))
     doc.modelspace().add_line((0, 0), (300, 0), dxfattribs={"layer": "GHI_CHU"})
@@ -604,7 +619,7 @@ def test_place_local_drawing_through_api(settings: Settings, db: Session) -> Non
         created = client.post("/drawing/projects", json=build_model().project.model_dump())
         url = f"/drawing/projects/{created.json()['id']}"
         file = {"file": ("cuc-bo.dxf", _local(1000))}
-        params = {"layer": "TIM", "part": 1, "start": _START, "toward": _TOWARD, "unit_m": 0.001}
+        params = {"layer": "TIM", "part": 1, "start": _START, "toward": _TOWARD, "unit_m": 0.001, "swap_axes": True}
         for bad in {"toward": None}, {"start": [105.9]}, {"unit_m": 0.5}, {"start": [205, 20]}:
             sent = {k: v for k, v in (params | bad).items() if v is not None}
             assert client.post(url + "/files", params=sent, files=file).status_code == 422
@@ -619,5 +634,7 @@ def test_place_local_drawing_through_api(settings: Settings, db: Session) -> Non
         assert client.get(f"/jobs/{job.json()['job_id']}").json()["status"] == "succeeded"
         line = client.get(url + "/model").json()["centerline"]["coordinates"]
         assert line[0][:2] == pytest.approx(_START, abs=1e-7)
+        elements = client.get(url + "/model").json()["model"]["alignment"]["horizontal"]
+        assert [e["dir"] for e in elements if e["type"] == "arc"] == ["right"]
         found = [v for v in client.get(url + "/violations").json() if v["rule_id"] == "H-RMIN"]
         assert found and found[0]["measured"]["value"] == pytest.approx(200)

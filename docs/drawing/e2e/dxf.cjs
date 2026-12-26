@@ -83,7 +83,15 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     await page.getByTestId('dxf-unit').selectOption('1');
     await pick.locator('.msg.warning', { hasText: 'chênh' }).waitFor(); // chọn sai đơn vị thì cảnh báo
     await page.getByTestId('dxf-unit').selectOption('0.001');
+    const drawn = () => page.getByTestId('dxf-shape').locator('polyline').getAttribute('points');
+    const before = await drawn();
+    await pick.getByLabel('Lật hình', { exact: false }).check();
+    assert.notEqual(await drawn(), before);
+    await pick.getByText('319,5 m').waitFor(); // lật không đổi kích thước
+    await shot('lat-hinh', true);
+    const sent = page.waitForRequest(r => r.method() === 'POST' && /\/files\?/.test(r.url()));
     await use.click();
+    assert.match((await sent).url(), /unit_m=0\.001&swap_axes=true/);
     await pick.waitFor({ state: 'detached' });
     await page.getByTestId('drawing-process').click();
     await page.getByText('H-RMIN').first().waitFor({ timeout: 60000 });

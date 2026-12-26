@@ -95,7 +95,7 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
   const [mode,setMode]=useState<"file"|"map"|"pdf">("file");
   const [pdfFile,setPdfFile]=useState<File>();
   const [flat,setFlat]=useState<Flat>();
-  const [dxf,setDxf]=useState<{file:File;plan:DxfPlan;chosen:DxfCandidate|null;unit?:number}>();
+  const [dxf,setDxf]=useState<{file:File;plan:DxfPlan;chosen:DxfCandidate|null;unit?:number;flipped?:boolean}>();
   const [pdf,setPdf]=useState<PdfDraft|null>(null);
   const onPdf=useCallback((next:PdfDraft|null)=>{setPdf(next);setConfirmed(false);},[]);
   const [area,setArea]=useState<XY[]>([]);
@@ -122,7 +122,7 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
   },[brief.reply]);
   const route=anchors;
   const placing=mode==="file"&&!!dxf?.chosen?.shape;
-  const placed=useMemo(()=>dxf?.chosen?.shape?placeShape(dxf.chosen.shape,anchors,dxf.unit):null,[dxf,anchors]);
+  const placed=useMemo(()=>dxf?.chosen?.shape?placeShape(dxf.chosen.shape,anchors,dxf.unit,dxf.flipped):null,[dxf,anchors]);
   function pick(point:XY){
     if(drafting){if(!busy)setEnds(a=>a.length>=10?a:[...a,point]);return;}
     if(busy||tool==="pan")return;
@@ -370,7 +370,8 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
           LandXML, DXF bình đồ, IFC 4.3 có tim tuyến, bình đồ PDF, bản quét hoặc ảnh chụp. Tệp DWG cần lưu thành DXF trước.
         </label>
         {dxf&&<DxfPick plan={dxf.plan} file={dxf.file} chosen={dxf.chosen} anchors={anchors} placed={placed} onAnchors={setAnchors} onUnit={unit=>setDxf({...dxf,unit})}
-          onChoose={chosen=>{setDxf({...dxf,chosen,unit:undefined});setAnchors([]);setTool(chosen.shape?"route":"pan");}}
+          flipped={!!dxf.flipped} onFlip={flipped=>setDxf({...dxf,flipped})}
+          onChoose={chosen=>{setDxf({...dxf,chosen,unit:undefined,flipped:false});setAnchors([]);setTool(chosen.shape?"route":"pan");}}
           onUse={()=>void run("Đang tải bản vẽ lên…",()=>send(dxf.file,dxf.chosen!))}/>}
         </>:mode==="pdf"?<>
         <PdfPlan key={pdfFile?pdfFile.name+pdfFile.size+pdfFile.lastModified:""} id={id} file={pdfFile} onFile={file=>void upload(file)}

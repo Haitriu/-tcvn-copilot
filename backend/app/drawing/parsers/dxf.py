@@ -315,6 +315,7 @@ class DxfPlacement(BaseModel):
     start: _LonLat  # điểm đầu nét, kinh và vĩ độ WGS84
     toward: _LonLat  # điểm chỉ hướng về cuối nét
     unit_m: Literal[1, 0.1, 0.01, 0.001] = 1  # một đơn vị bản vẽ dài bao nhiêu mét
+    swap_axes: bool = False  # bản vẽ ghi X là hướng Bắc nên hình bị lật so với thực địa
 
 
 class DxfPlan(BaseModel):
@@ -430,6 +431,7 @@ def _placed(chain: list[_Segment], crs: str, place: DxfPlacement) -> tuple[list[
         raise ValueError("Dự án chưa có hệ tọa độ nên không đặt được bản vẽ lên bản đồ.")
     if not in_vietnam(*place.start) or not in_vietnam(*place.toward):
         raise ValueError("Điểm chọn nằm ngoài vùng hỗ trợ (khung bao Việt Nam).")
+    chain = _Frame(1, place.swap_axes).apply(chain)
     start, toward = (Vec2(from_wgs84(crs, p)) for p in (place.start, place.toward))
     origin, chord = chain[0].start, chain[-1].end - chain[0].start
     drawn, picked = chord.magnitude * place.unit_m, start.distance(toward)
@@ -444,6 +446,7 @@ def _placed(chain: list[_Segment], crs: str, place: DxfPlacement) -> tuple[list[
         f"Bản vẽ dùng tọa độ cục bộ, vị trí và hướng do người dùng chọn trên bản đồ, một đơn vị bản vẽ là "
         f"{place.unit_m:g} m. Hai điểm chọn cách nhau {picked:.2f} m, hai đầu nét trên bản vẽ cách nhau {drawn:.2f} m, "
         f"chênh {(picked - drawn) / drawn * 100:+.2f}%. Tuyến giữ đúng chiều dài bản vẽ, không co giãn theo hai điểm."
+        + (" Người dùng đã lật hình vì bản vẽ ghi X là hướng Bắc." if place.swap_axes else "")
     )
     return [_Segment(move(s.start), move(s.end), s.length * place.unit_m, s.turn) for s in chain], note
 
