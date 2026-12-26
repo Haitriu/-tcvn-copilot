@@ -498,6 +498,12 @@ _STATION = re.compile(r"\bKM\s*(\d+)\s*\+\s*(\d{1,3}(?:[.,]\d+)?)(?![\d.,])")
 _RADIUS = re.compile(r"(?<![A-Z0-9])R\s*=\s*(\d+(?:[.,]\d+)?)")
 _SCALE = re.compile(r"(?:\bT[IY]\s*LE\b|\bTL\b|\bSCALE\b)\s*[:.]?\s*1\s*[:/]\s*(\d{1,3}(?:[., ]\d{3})+(?!\d)|\d+)")
 _SCALE_ALONE = re.compile(r"\s*1\s*/\s*(\d{3,6})\s*")
+#: "1:1000 (A1), 1:2000 (A3)": bản vẽ khổ lớn hay ghi thêm tỉ lệ cho bản in thu nhỏ.
+_SIZED = re.compile(
+    r"(?<![A-Z0-9])A(?P<size>[0-4])(?![A-Z0-9]|[-./]\d)|(?<![\d:/.])1\s*[:/]\s*(?P<ratio>\d{1,3}(?:[., ]\d{3})+(?!\d)|\d{2,6})"
+)
+_SIZED_GAP = re.compile(r"(?:[\s(),:;@=|/-]|\b(?:KHO|GIAY|IN|CHO|TREN|SIZE|SHEET|PAPER|ON|AT|TL|T[IY] LE|SCALE)\b)*")
+_PAPER_MM = {0: (841, 1189), 1: (594, 841), 2: (420, 594), 3: (297, 420), 4: (210, 297)}
 #: "DO NOT SCALE" chỉ dặn đừng đo trên giấy, không có nghĩa bản vẽ không theo tỉ lệ.
 _NO_SCALE = re.compile(r"\bNO\s*SCALE\b|\bNOT\s+TO\s+SCALE\b|\bN\.?T\.?S\b|\bKHONG\s+(?:THEO\s+|CO\s+|DUNG\s+)?T[IY]\s*LE\b")
 
@@ -586,6 +592,30 @@ def _plan_rank(page: pymupdf.Page) -> int:
 
 def _says_no_scale(texts: list[tuple[str, BBox, bool]]) -> bool:
     return any(_NO_SCALE.search(_plain(text)) for text, _, _ in texts)
+
+
+def _paper_scales(texts: list[tuple[str, BBox, bool]]) -> dict[int, set[float]]:
+    """Tỉ lệ ghi kèm khổ giấy: {1: {1000}, 3: {2000}}. Chỉ ghép khổ và tỉ lệ đứng liền nhau thành từng cặp."""
+    out: dict[int, set[float]] = {}
+    for text, _, _ in texts:
+        plain = _plain(text)
+        chain: list[re.Match[str]] = []
+        for m in [*(m for m in _SIZED.finditer(plain) if not _is_date(m.group(0))), None]:
+            if m and chain and m.lastgroup != chain[-1].lastgroup and _SIZED_GAP.fullmatch(plain, chain[-1].end(), m.start()):
+                chain.append(m)
+                continue
+            if len(chain) % 2 == 0:
+                for a, b in zip(chain[::2], chain[1::2], strict=True):
+                    size, ratio = a["size"] or b["size"], a["ratio"] or b["ratio"]
+                    out.setdefault(int(size), set()).add(float(re.sub(r"[., ]", "", ratio)))
+            chain = [m] if m else []
+    return out
+
+
+def _paper_size(page: pymupdf.Page) -> int | None:
+    """Khổ A của trang; tờ kéo dài hoặc khổ khác thì không đoán."""
+    short, long = sorted(v * PT_TO_PAPER_M * 1000 for v in (page.rect.width, page.rect.height))
+    return next((n for n, (a, b) in _PAPER_MM.items() if abs(short / a - 1) < 0.02 and abs(long / b - 1) < 0.02), None)
 
 
 def _labels(texts: list[tuple[str, BBox, bool]]) -> list[PdfLabel]:
@@ -907,10 +937,22 @@ def _has_strokes(pg: pymupdf.Page) -> bool:
     return found
 
 
+def _sizes_agree(noted: dict[int, set[float]], found: list[float]) -> bool:
+    """Mỗi khổ một tỉ lệ, không còn tỉ lệ nào khác, và tỉ lệ giữa các khổ đúng bằng mức thu nhỏ của giấy."""
+    if any(len(values) > 1 for values in noted.values()) or set(found) != set().union(*noted.values()):
+        return False
+    full = [min(values) * _PAPER_MM[size][1] for size, values in noted.items()]
+    return max(full) <= 1.02 * min(full)
+
+
 def _scale(
-    labels: list[PdfLabel], scale: float | None, warnings: list[str]
+    labels: list[PdfLabel],
+    scale: float | None,
+    warnings: list[str],
+    noted: dict[int, set[float]],
+    paper: int | None,
 ) -> tuple[float | None, str | None]:
-    found = sorted({lb.value for lb in labels if lb.kind == "scale"})
+    found = sorted({lb.value for lb in labels if lb.kind == "scale"}.union(*noted.values()))
     shown = ", ".join(f"1:{v:g}" for v in found)
     if scale is not None:
         if found and any(v != scale for v in found):
@@ -918,6 +960,18 @@ def _scale(
                 f"Tỉ lệ nhập 1:{scale:g} khác tỉ lệ ghi trên bản vẽ ({shown}). Đang dùng tỉ lệ nhập."
             )
         return float(scale), "parameter"
+    if noted:
+        pairs = ", ".join(f"1:{v:g} cho khổ A{n}" for n, values in sorted(noted.items()) for v in sorted(values))
+        on = f"Trang này khổ A{paper}" if paper is not None else "Trang này không đúng khổ giấy A nào"
+        if paper in noted and _sizes_agree(noted, found):
+            value = min(noted[paper])
+            warnings.append(
+                f"Bản vẽ ghi {pairs}. {on} nên dùng 1:{value:g}. Nếu PDF đã bị in hoặc xuất co giãn thì chiều dài sai; "
+                "hãy đối chiếu một kích thước đã biết."
+            )
+            return value, "text"
+        warnings.append(f"Bản vẽ ghi {pairs}. {on} nên không tự chọn: hãy nhập tỉ lệ. Chưa ra số mét.")
+        return None, None
     if len(found) == 1:
         warnings.append(
             f"Tỉ lệ 1:{found[0]:g} đọc từ chữ trên bản vẽ. Nếu PDF đã bị in hoặc xuất co giãn thì chiều dài sai; "
@@ -926,10 +980,10 @@ def _scale(
         return found[0], "text"
     if found:
         warnings.append(
-            f"Bản vẽ ghi nhiều tỉ lệ ({shown}). Không tự chọn: hãy nhập tham số scale. Chưa ra số mét."
+            f"Bản vẽ ghi nhiều tỉ lệ ({shown}). Không tự chọn: hãy nhập tỉ lệ. Chưa ra số mét."
         )
     else:
-        warnings.append("Không xác định được tỉ lệ bản vẽ. Chưa ra số mét; hãy nhập tham số scale.")
+        warnings.append("Không xác định được tỉ lệ bản vẽ. Chưa ra số mét; hãy nhập tỉ lệ.")
     return None, None
 
 
@@ -1107,7 +1161,7 @@ def _read(doc: pymupdf.Document, sha: str, o: _Options) -> PdfPlanResult:
     paths = _paths(pg, o.samples, o.join_tol)
     texts = _texts(pg)
     labels = _labels(texts)
-    denominator, source = _scale(labels, o.scale, warnings)
+    denominator, source = _scale(labels, o.scale, warnings, _paper_scales(texts), _paper_size(pg))
     if _says_no_scale(texts):
         warnings.append(
             "Trên trang có ghi “không theo tỉ lệ” (NO SCALE). "
@@ -1154,8 +1208,9 @@ def _read_trace(
     pg: pymupdf.Page, o: _Options, warnings: list[str], result: Callable[..., PdfPlanResult]
 ) -> PdfPlanResult:
     # Trang xoay thì hình dò theo chiều đang hiển thị, còn vị trí chữ theo trang gốc: chỉ dùng chữ tỉ lệ.
-    labels = [lb for lb in _labels(_texts(pg)) if lb.kind == "scale" or not pg.rotation] if pg.parent.is_pdf else []
-    denominator, source = _scale(labels, o.scale, warnings)
+    texts = _texts(pg) if pg.parent.is_pdf else []
+    labels = [lb for lb in _labels(texts) if lb.kind == "scale" or not pg.rotation]
+    denominator, source = _scale(labels, o.scale, warnings, _paper_scales(texts), _paper_size(pg))
     k = denominator * PT_TO_PAPER_M if denominator else None
     items, tolerance = _traced(pg, o, warnings)
     o = replace(o, fit_tol=tolerance)
