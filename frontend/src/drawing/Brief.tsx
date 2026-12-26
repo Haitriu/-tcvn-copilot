@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { postJson, request } from "../api";
 import type { BridgeHandoff } from "../traffic/handoff";
+import { surfaces, type Surface } from "./api";
 import type { BridgeDeclaration } from "./bridge";
 import { curvedLine } from "./CurveTable";
 import type { XY } from "./trace";
@@ -32,6 +33,7 @@ export function useBrief(crs: string, points: XY[]) {
   const [reply, setReply] = useState<Reply>();
   const [values, setValues] = useState<Record<Key, string>>();
   const [oneWay, setOneWay] = useState(false);
+  const [surface, setSurface] = useState<Surface>("");
   const [edited, setEdited] = useState<Set<Key>>(new Set());
   const [made, setMade] = useState<{ key: string; plan: BriefPlan }>();
   const [error, setError] = useState("");
@@ -51,7 +53,7 @@ export function useBrief(crs: string, points: XY[]) {
       const next = await postJson<Reply>("/drawing/brief", { text: sentence });
       if (mine !== turn.current) return;
       const f = next.fields;
-      setReply(next); setEdited(new Set()); setOneWay(f.one_way);
+      setReply(next); setEdited(new Set()); setOneWay(f.one_way); setSurface("");
       setValues(Object.fromEntries(labels.map(([k]) => [k, k === "spans" ? f.spans.map(v => vn(v)).join(" + ") : f[k] === null ? "" : vn(f[k] as number)])) as Record<Key, string>);
     } catch (e) { if (mine === turn.current) setError(problem(e)); }
     finally { if (mine === turn.current) setReading(false); }
@@ -84,7 +86,7 @@ export function useBrief(crs: string, points: XY[]) {
     const c = plan.curves.find(x => x.point === i + 1);
     return { radius: c ? String(c.radius) : "", spiral: c ? String(c.spiral) : "", tilt: "", runoff: "" };
   })) : undefined;
-  return { line, text, setText, reply, values, edited, plan, error, reading, confirmed, setConfirmed, read, set, oneWay, direction, close, open: !!values };
+  return { line, text, setText, reply, values, edited, plan, error, reading, confirmed, setConfirmed, read, set, oneWay, direction, surface, setSurface, close, open: !!values };
 }
 export type BriefState = ReturnType<typeof useBrief>;
 
@@ -130,6 +132,8 @@ export function BriefForm({ brief, busy, from, provinces, province, onProvince }
         return <label key={key}>{label} <small data-from={from}>{from}</small>
           <input inputMode={key === "spans" ? "text" : "decimal"} value={values[key]} placeholder={optional[key]?.[1]} disabled={busy} onChange={e => brief.set(key, e.target.value)}/></label>;
       })}
+        <label>Loại mặt đường<select data-testid="brief-surface" value={brief.surface} disabled={busy} onChange={e => brief.setSurface(e.target.value as Surface)}>
+          <option value="">Chưa rõ</option>{Object.entries(surfaces).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
         <label>Khu vực<select value={province} disabled={busy} onChange={e => onProvince(e.target.value)}>{provinces.map(p => <option key={p}>{p}</option>)}</select></label>
       </div>
       {!values.clearance.trim() && <div className="msg info" data-testid="brief-clearance"><p>Đường bên dưới cầu là loại nào? Chọn để lấy tĩnh không theo quy chuẩn, hoặc tự nhập ở ô trên.</p>

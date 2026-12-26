@@ -161,6 +161,17 @@
         "terrain": {
           "title": "Terrain",
           "type": "string"
+        },
+        "surface": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Surface"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -315,6 +326,16 @@
       ],
       "title": "Superelevation",
       "type": "object"
+    },
+    "Surface": {
+      "enum": [
+        "be_tong",
+        "be_tong_lap_ghep",
+        "nhua_khac",
+        "lat_da",
+        "da_dam"
+      ],
+      "type": "string"
     },
     "TypicalSection": {
       "properties": {

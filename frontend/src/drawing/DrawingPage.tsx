@@ -1,5 +1,5 @@
 import { useMemo, lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { createProject, processProject, uploadFile, readPlan, sendArea, sendSketch, saveDrawing, openReport, loadProject, type DxfCandidate, type DxfPlan, type Position, type RecentProject, type RuleMode } from "./api";
+import { createProject, surfaces, type Surface, processProject, uploadFile, readPlan, sendArea, sendSketch, saveDrawing, openReport, loadProject, type DxfCandidate, type DxfPlan, type Position, type RecentProject, type RuleMode } from "./api";
 import { RuleCoverage, RuleModeSelect } from "./RuleCoverage";
 import { RecentProjects } from "./RecentProjects";
 import { MapViewer } from "./MapViewer";
@@ -61,6 +61,7 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
   const [speed, setSpeed] = useState(100);
   const [roadClass, setRoadClass] = useState<keyof typeof roadClasses>("cao_toc");
   const [terrain, setTerrain] = useState("dong_bang");
+  const [surface, setSurface] = useState<Surface>("");
   const [id, setId] = useState("");
   const [filename, setFilename] = useState("");
   const [ruleMode,setRuleMode] = useState<RuleMode>("demo");
@@ -138,7 +139,7 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
 
   function create() {
     return run("Đang tạo dự án…", async () => {
-      const project = await createProject(name.trim(), provinces[province], speed, terrain, roadClass);
+      const project = await createProject(name.trim(), provinces[province], speed, terrain, roadClass, roadClass === "do_thi" ? surface : "");
       setId(project.id);
       setWarnings([project.warning]);
     });
@@ -225,7 +226,7 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
       const place = brief.reply?.place;
       const title = (place ? "Cầu vượt " + place : handoff?.name ?? "Cầu vượt").slice(0, 120);
       const speedNow = Number(brief.values!.speed);
-      const { id: made } = await createProject(title, provinces[province], speedNow, "dong_bang", "do_thi");
+      const { id: made } = await createProject(title, provinces[province], speedNow, "dong_bang", "do_thi", brief.surface);
       setBusy("Đang dựng đường…");
       await sendSketch(made, sketch);
       const data = await processProject(made, signal, setBusy, ruleMode);
@@ -315,9 +316,16 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
             <option value="dong_bang">Đồng bằng</option><option value="doi">Đồi</option><option value="nui">Núi</option>
           </select>
         </label>
+        {roadClass === "do_thi" && <label>Loại mặt đường
+          <select data-testid="surface" value={surface} onChange={e => setSurface(e.target.value as Surface)}>
+            <option value="">Chưa rõ</option>
+            {Object.entries(surfaces).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+        </label>}
         <button className="p" data-testid="drawing-new-project" disabled={!!busy || !name.trim()}>Tạo dự án</button>
         {roadClass !== "cao_toc" && <p className="msg info">Đường đô thị được kiểm theo QCVN 07-4:2023/BXD. Các ngưỡng này chưa có kỹ sư duyệt.
-          Hệ thống chưa kiểm nút giao, số làn, dải phân cách và hè phố.</p>}
+          Hệ thống chưa kiểm nút giao, số làn, dải phân cách và hè phố.
+          {!surface && " Chưa chọn loại mặt đường thì không kiểm được dốc ngang."}</p>}
       </fieldset>
     </form> : <>
       <div className="drawing-heading" ref={heading}>

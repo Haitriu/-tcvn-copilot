@@ -25,7 +25,7 @@ from app.drawing.dossier import MARK_TEXT, NEED_TEXT, Dossier
 from app.drawing.geometry import elev_at, point_at
 from app.drawing.legal import LegalCheck
 from app.drawing.legal_router import project_dossier, project_legal
-from app.drawing.models import RoadModel, RuleOutcome, Violation
+from app.drawing.models import SURFACES, RoadModel, RuleOutcome, Violation
 from app.drawing.report import VALIDITY, format_station
 from app.drawing.rules import Rule, load_rules, rules_path
 from app.infra import store as infra_store
@@ -495,6 +495,7 @@ def _header(d: ReportData) -> Html:
             ("Loại đường, tốc độ", (f"{_ROAD_CLASS.get(road.project.road_class, road.project.road_class)}, "
                                    f"{road.project.design_speed_kmh} km/h, địa hình "
                                    f"{_TERRAIN.get(road.project.terrain, road.project.terrain).lower()}")),
+            *([("Loại mặt đường", SURFACES[road.project.surface])] if road.project.surface else []),
             ("Phạm vi, hệ tọa độ", f"{stations(start, end)} (dài {number(end - start, 1)} m), {road.project.crs}"),
         ]),
     ])

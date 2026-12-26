@@ -9,8 +9,9 @@ from typing import NamedTuple
 from app.drawing.checks.geographic import Finding as _Finding
 from app.drawing.checks.geographic import GeoContext, geo_findings
 from app.drawing.geo import to_wgs84
-from app.drawing.geometry import elev_at, point_at
+from app.drawing.geometry import elev_at, grade_at, point_at
 from app.drawing.models import (
+    SURFACES,
     Arc,
     Citation,
     Horizontal,
@@ -111,6 +112,31 @@ def _grade_max(model: RoadModel, limit: float) -> Iterator[_Finding]:
             yield _Finding(a.sta, b.sta, value, limit, "<=")
 
 
+def _grade_on_curve(model: RoadModel, limits: dict) -> Iterator[_Finding]:
+    """Cung bán kính nhỏ phải giảm dốc dọc lớn nhất. `reduce`: bán kính tới mức nào thì giảm bao nhiêu %."""
+    points = model.alignment.vertical
+    steps = sorted((float(radius), cut) for radius, cut in limits["reduce"].items())
+    for arc in model.alignment.horizontal:
+        cut = next((c for radius, c in steps if arc.radius <= radius), None) if isinstance(arc, Arc) else None
+        if cut is None:
+            continue
+        start, end = max(arc.sta_start, points[0].sta), min(arc.sta_start + arc.length, points[-1].sta)
+        if start >= end:
+            continue
+        # Trong đường cong đứng, dốc đổi đều nên chỗ dốc nhất nằm ở hai đầu cung hoặc trên đoạn dốc thẳng kề bên.
+        grades = [
+            grade_at(model, sta) for sta in (start, end)
+            if any(p.curve_length and abs(sta - p.sta) < p.curve_length / 2 for p in points[1:-1])
+        ]
+        for a, b in pairwise(points):
+            if max(start, a.sta + (a.curve_length or 0) / 2) < min(end, b.sta - (b.curve_length or 0) / 2):
+                grades.append(_grade(a, b))
+        value, limit = round(max(map(abs, grades), default=0), 9), limits["max"] - cut
+        if value > limit:
+            detail = f"Cung bán kính {arc.radius:g} m nên dốc dọc lớn nhất {limits['max']:g} % phải giảm {cut:g} %."
+            yield _Finding(start, end, value, limit, "<=", detail)
+
+
 def _grade_length(model: RoadModel, limits: dict) -> Iterator[_Finding]:
     maxima = {float(k): v for k, v in limits["max_on_steep_grade"].items()}
     for a, b in pairwise(model.alignment.vertical):
@@ -177,6 +203,17 @@ def _shoulder(model: RoadModel, limit: float) -> Iterator[_Finding]:
     return _section(model, limit, "lan_dung_khan_cap")
 
 
+def _cross_slope(model: RoadModel, limits: dict) -> Iterator[_Finding]:
+    """Dốc ngang phần xe chạy ở mặt cắt thường, không xét đoạn nghiêng siêu cao."""
+    allowed = limits[model.project.surface]
+    for s in model.typical_sections:
+        for value in sorted({abs(e.slope_pct) for e in s.elements if e.name == "lan_xe" and e.slope_pct is not None}):
+            if value < allowed["min"]:
+                yield _Finding(s.sta_from, s.sta_to, value, allowed["min"])
+            elif value > allowed["max"]:
+                yield _Finding(s.sta_from, s.sta_to, value, allowed["max"], "<=")
+
+
 def _median(model: RoadModel, limit: float) -> Iterator[_Finding]:
     return _section(model, limit, "dai_phan_cach")
 
@@ -188,6 +225,7 @@ _CHECKS = {
     "tangent_length_min": _tangent,
     "superelevation": _superelevation,
     "grade_max": _grade_max,
+    "grade_max_on_curve": _grade_on_curve,
     "grade_length": _grade_length,
     "crest_radius_min": _crest,
     "sag_radius_min": _sag,
@@ -197,6 +235,7 @@ _CHECKS = {
     "lane_count_min": _count,
     "shoulder_width_min": _shoulder,
     "median_width_min": _median,
+    "cross_slope_range": _cross_slope,
 }
 
 
@@ -249,7 +288,7 @@ def _violation(model: RoadModel, rule: Rule, f: _Finding, index: int, wgs84: boo
     )
 
 
-_CURVE_CHECKS = {"horizontal_radius_min", "spiral_requirement", "spiral_present", "superelevation"}
+_CURVE_CHECKS = {"horizontal_radius_min", "spiral_requirement", "spiral_present", "superelevation", "grade_max_on_curve"}
 
 
 def _turns(a: Line, b: Line) -> bool:
@@ -285,6 +324,11 @@ def _missing_input(model: RoadModel, rule: Rule) -> str | None:
     curved = any(isinstance(e, (Arc, Spiral)) for e in model.alignment.horizontal)
     if rule.check in _CURVE_CHECKS and not curved and any(_turns(a, b) for a, b in pairwise(lines)):
         return "Tuyến gãy góc mà chưa có đường cong, nên chưa có bán kính để kiểm."
+    if rule.check == "cross_slope_range":
+        if model.project.surface is None:
+            return "Chưa khai loại mặt đường, nên chưa biết dốc ngang được phép bao nhiêu."
+        if model.project.surface not in rule.thresholds[str(model.project.design_speed_kmh)]:
+            return f"Quy chuẩn không ghi dốc ngang cho mặt đường {SURFACES[model.project.surface]}."
     if rule.check == "superelevation" and not model.alignment.superelevation:
         return "Thiếu bảng siêu cao."
     return None
@@ -292,6 +336,12 @@ def _missing_input(model: RoadModel, rule: Rule) -> str | None:
 
 def _undeclared_stretch(model: RoadModel, rule: Rule) -> str | None:
     """Có đoạn khai, có đoạn không: phần đã khai đạt vẫn chưa nói lên cả tuyến."""
+    if rule.check == "cross_slope_range":
+        for s in model.typical_sections:
+            lanes = [e for e in s.elements if e.name == "lan_xe"]
+            if not lanes or any(e.slope_pct is None for e in lanes):
+                return f"Mặt cắt từ {s.sta_from:.0f} đến {s.sta_to:.0f} m chưa khai dốc ngang phần xe chạy."
+        return None
     if rule.check not in _SECTION_ELEMENTS:
         return None
     name, label = _SECTION_ELEMENTS[rule.check]

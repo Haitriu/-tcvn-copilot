@@ -11,6 +11,7 @@ from pathlib import Path
 
 import yaml
 
+from app.drawing.models import SURFACES
 from app.drawing.rules import (
     PACKS,
     RULES_DIR,
@@ -28,6 +29,7 @@ _KEYS = {
     "radius_below": "khi R nhỏ hơn", "length_min": "dài tối thiểu", "same_direction": "cùng chiều",
     "opposite_direction": "ngược chiều", "max": "tối đa", "for_radius": "bắt buộc khi R nhỏ hơn",
     "min": "tối thiểu", "max_on_steep_grade": "dài tối đa khi dốc", "cut_max": "đào", "fill_max": "đắp",
+    **{k: f"mặt {v}:" for k, v in SURFACES.items()},
 }
 _STYLE = """@page{size:A4 landscape;margin:12mm}body{font:10pt/1.4 "DejaVu Sans",Arial,sans-serif;color:#111;margin:16px}
 table{border-collapse:collapse;width:100%;margin:6px 0 16px}th,td{border:1px solid #777;padding:4px 6px;text-align:left;vertical-align:top}
@@ -45,6 +47,11 @@ def _text(value: Threshold) -> str:
     if value is None:
         return "không yêu cầu"
     if isinstance(value, dict):
+        if value.keys() == {"min", "max"}:
+            return f"từ {_text(value['min'])} đến {_text(value['max'])}"
+        if "reduce" in value:
+            cuts = "; ".join(f"R tới {radius} m giảm {_text(cut)}" for radius, cut in value["reduce"].items())
+            return f"tối đa {_text(value['max'])}; {cuts}"
         return "; ".join(
             f"{_KEYS.get(k, k + '%:')} {_text(v)}" for k, v in value.items() if v != {}
         )

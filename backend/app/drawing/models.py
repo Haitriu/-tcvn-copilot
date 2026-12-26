@@ -2,6 +2,13 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, FiniteFloat
 
+# Các loại mặt đường của Bảng 5, QCVN 07-4:2023/BXD.
+type Surface = Literal["be_tong", "be_tong_lap_ghep", "nhua_khac", "lat_da", "da_dam"]
+SURFACES: dict[str, str] = {
+    "be_tong": "bê tông nhựa, bê tông xi măng", "be_tong_lap_ghep": "bê tông xi măng lắp ghép",
+    "nhua_khac": "nhựa loại khác", "lat_da": "lát đá tốt, phẳng", "da_dam": "đá dăm, cấp phối",
+}
+
 
 class Project(BaseModel):
     name: str
@@ -9,6 +16,8 @@ class Project(BaseModel):
     design_speed_kmh: int
     road_class: str
     terrain: str
+    # Người dùng khai; None là chưa biết, không được tự đoán.
+    surface: Surface | None = None
 
 
 class HorizontalElement(BaseModel):

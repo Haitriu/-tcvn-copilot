@@ -64,9 +64,16 @@ export function listRecentProjects(offset: number, signal: AbortSignal) {
   return request<RecentProjectPage>(`${root}?limit=20&offset=${offset}`, { signal });
 }
 
-export function createProject(name: string, crs: string, speed: number, terrain: string, roadClass: string) {
+/** Loại mặt đường theo Bảng 5, QCVN 07-4:2023/BXD. Dốc ngang cho phép khác nhau theo loại. */
+export const surfaces = {
+  be_tong: "Bê tông nhựa, bê tông xi măng", be_tong_lap_ghep: "Bê tông xi măng lắp ghép", nhua_khac: "Nhựa loại khác",
+  lat_da: "Lát đá tốt, phẳng", da_dam: "Đá dăm, cấp phối",
+};
+export type Surface = keyof typeof surfaces | "";
+
+export function createProject(name: string, crs: string, speed: number, terrain: string, roadClass: string, surface: Surface = "") {
   return postJson<{ id: string; warning: string }>(root, {
-    name, crs, design_speed_kmh: speed, terrain, road_class: roadClass,
+    name, crs, design_speed_kmh: speed, terrain, road_class: roadClass, surface: surface || null,
   });
 }
 
