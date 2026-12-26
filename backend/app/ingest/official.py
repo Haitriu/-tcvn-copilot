@@ -23,6 +23,7 @@ from app.eval.runner import load_golden, run_eval
 from app.ingest import ocr
 from app.ingest.models import SourceDocument
 from app.ingest.service import ingest_file
+from app.retrieval import model_files
 from app.retrieval.embed import get_embedder
 from app.retrieval.index import active_index, build_index, promote_index
 from app.validity.importer import import_docs_csv, import_relations_csv
@@ -108,10 +109,13 @@ def main() -> int:
             return 1
         for doc in added:
             print(f"  Đã nạp {doc.doc_number} · {doc.title} · {doc.page_count} trang")
-        if not added and active_index(db) is not None:
+        if get_settings().embedder == "auto" and model_files.main() != 0:
+            print("Tạm thời chỉ tìm theo từ. Chạy lại lệnh này khi có mạng để tìm được theo nghĩa.")
+        embedder, active = get_embedder(get_settings().embedder), active_index(db)
+        if not added and active is not None and active.embedder == embedder.name:
             print("Kho đã có đủ các văn bản này.")
             return 0
-        embedder = get_embedder(get_settings().embedder)
+        print("Đang lập chỉ mục. Tìm theo nghĩa cần vài phút…" if embedder.semantic else "Đang lập chỉ mục…")
         version = build_index(db, embedder)
         numbers = set(db.scalars(select(SourceDocument.doc_number)))
         cases = [c for c in load_golden((DATA / "cau-hoi.jsonl").read_text(encoding="utf-8"))

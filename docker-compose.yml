@@ -23,7 +23,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:?đặt JWT_SECRET (>= 32 ký tự) trong .env}
       DATA_DIR: /app/data
       LLM_PROVIDER: ${LLM_PROVIDER:-claude}
-      EMBEDDER: ${EMBEDDER:-fake}
+      EMBEDDER: ${EMBEDDER:-auto}
       RULES_PATH: ${RULES_PATH:-/app/data/samples/rules_sample.yaml}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPEN_SIGNUP: ${OPEN_SIGNUP:-0}

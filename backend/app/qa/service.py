@@ -11,7 +11,7 @@ from app.llm.base import FakeLLM, LLMUnavailable
 from app.llm.personal import provider_for
 from app.qa.answer import Answer, answer_question
 from app.qa.verifier import Passage
-from app.retrieval.embed import get_embedder
+from app.retrieval.embed import embedder_of_index
 from app.retrieval.hybrid import Retriever
 from app.retrieval.index import active_index
 from app.validity.service import resolve
@@ -27,7 +27,7 @@ OFF_TOPIC = "Kho văn bản có thể không có quy định về câu hỏi nà
 def get_retriever(db: Session, settings: Settings) -> Retriever | None:
     """Dựng Retriever từ chỉ mục đang hoạt động (ma trận nhỏ, tải .npy nhanh nên dựng theo từng yêu cầu)."""
     version = active_index(db)
-    return None if version is None else Retriever(db, version, get_embedder(version.embedder))
+    return None if version is None else Retriever(db, version, embedder_of_index(version.embedder))
 
 
 def ask(db: Session, settings: Settings, question: str, at_date: date | None = None, k: int = 5,

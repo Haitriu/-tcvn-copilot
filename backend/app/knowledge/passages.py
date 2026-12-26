@@ -160,7 +160,8 @@ def technical_chunks() -> Select[tuple[int, str, int]]:
 @job_handler(INDEX_JOB)
 def build_technical_index(db: Session, _payload: dict[str, Any]) -> dict[str, Any]:
     settings = get_settings()
-    embedder = get_embedder(settings.embedder)
+    # Chưa có câu hỏi mẫu cho kho kỹ thuật để đo mô hình e5-small, nên "auto" ở đây vẫn là tra theo từ.
+    embedder = get_embedder("fake" if settings.embedder == "auto" else settings.embedder)
     version = KnowledgeIndexVersion(embedder=embedder.name, n_chunks=0, path="", status="ready")
     write_index(db, version, technical_chunks(), embedder, settings.data_dir / "knowledge-index")
     db.commit()
