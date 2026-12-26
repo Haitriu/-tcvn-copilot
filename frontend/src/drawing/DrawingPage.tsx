@@ -25,11 +25,10 @@ import { SupplementPanel } from "./SupplementPanel";
 import { ViolationPanel } from "./ViolationPanel";
 import { SightPanel } from "./SightPanel";
 import {SiteMap} from "./SiteMap";
-import {ImageTrace} from "./ImageTrace";
 import {PdfPlan,submitPdf,type PdfDraft} from "./PdfPlan";
 import {Library} from "./Library";
 import { buildSample, samples, type Sample } from "./samples";
-import {locate, type XY} from "./trace";
+import type {XY} from "./trace";
 import "./drawing.css";
 
 // Thư viện 3D của xưởng chỉ tải khi mở.
@@ -49,6 +48,21 @@ const dimFields=[["lanes","Số làn mỗi chiều",1],["lane_width","Bề rộn
 type Dims=Record<(typeof dimFields)[number][0],string>;
 const optionalDims=new Set<keyof Dims>(["shoulder_width","median_width","crown_pct"]);
 const emptyDims:Dims={lanes:"2",lane_width:"3.5",shoulder_width:"",median_width:"",crown_pct:"",z_start:"",z_end:""};
+
+/** WebP, HEIC và các dạng khác mà trình duyệt mở được thì đổi sang JPEG, vì máy chủ chỉ đọc PNG và JPEG. */
+async function asJpeg(file: File) {
+  try {
+    const bitmap = await createImageBitmap(file), scale = Math.min(1, 4000 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale); canvas.height = Math.round(bitmap.height * scale);
+    const pen = canvas.getContext("2d")!;
+    pen.fillStyle = "white"; pen.fillRect(0, 0, canvas.width, canvas.height);
+    pen.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob = await new Promise<Blob | null>(done => canvas.toBlob(done, "image/jpeg", .95));
+    return new File([blob!], file.name.replace(/\.[^.]*$/, "") + ".jpg", { type: "image/jpeg" });
+  } catch { throw new Error("Không mở được ảnh này. Hãy lưu ảnh thành PNG hoặc JPEG rồi chọn lại."); }
+}
 
 export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: { canWrite: boolean;userId:number;handoff:BridgeHandoff|null;onHandoffDone:()=>void }) {
   const [restored, setRestored] = useState(false);
@@ -77,14 +91,13 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
   const [studioSaves,setStudioSaves] = useState(0);
   const hasProfile = !!result && result.drawing.model.typical_sections.length>0 && result.drawing.model.alignment.vertical.length>1;
   const [selection, setSelection] = useState<{ id?: string; at?: Pair }>({});
-  const [mode,setMode]=useState<"file"|"map"|"image"|"pdf">("file");
+  const [mode,setMode]=useState<"file"|"map"|"pdf">("file");
   const [pdfFile,setPdfFile]=useState<File>();
   const [dxf,setDxf]=useState<{file:File;plan:DxfPlan;chosen:DxfCandidate|null}>();
   const [pdf,setPdf]=useState<PdfDraft|null>(null);
   const onPdf=useCallback((next:PdfDraft|null)=>{setPdf(next);setConfirmed(false);},[]);
   const [area,setArea]=useState<XY[]>([]);
   const [anchors,setAnchors]=useState<XY[]>([]);
-  const [trace,setTrace]=useState<XY[]>([]);
   const [tool,setTool]=useState<"pan"|"boundary"|"route">("pan");
   const [dims,setDims]=useState(emptyDims);
   const [right,setRight]=useState<Side|null>(null);
@@ -105,17 +118,17 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
     const named=brief.reply&&Object.keys(provinces).find(p=>brief.text.toLowerCase().includes(p.toLowerCase()));
     if(named){setProvince(named);setEnds([]);}
   },[brief.reply]);
-  const route=mode==="image"&&trace.length>=2&&anchors.length===2?locate(trace,anchors[0],anchors[1]):anchors;
+  const route=anchors;
   function pick(point:XY){
     if(drafting){if(!busy)setEnds(a=>a.length>=10?a:[...a,point]);return;}
     if(busy||tool==="pan")return;
     setConfirmed(false);
     if(tool==="boundary")setArea(a=>[...a,point]);
-    else setAnchors(a=>(mode==="image"||mode==="pdf")&&a.length>=2?[point]:[...a,point]);
+    else setAnchors(a=>mode==="pdf"&&a.length>=2?[point]:[...a,point]);
   }
   function switchMode(next:typeof mode){
     if(mode!==next)setFilename("");if(next!=="pdf")setPdfFile(undefined);if(next!=="file")setDxf(undefined);
-    setMode(next);setAnchors([]);setTrace([]);setProfile([]);setSections([]);setCurves([]);setConfirmed(false);setTool(next==="file"?"pan":"route");setError("");
+    setMode(next);setAnchors([]);setProfile([]);setSections([]);setCurves([]);setConfirmed(false);setTool(next==="file"?"pan":"route");setError("");
   }
   const controller = useRef<AbortController>();
   const heading = useRef<HTMLDivElement>(null);
@@ -142,13 +155,18 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
   function upload(file?: File) {
     if (!file || busy) return;
     setFilename("");
-    if (/\.pdf$/i.test(file.name)) { switchMode("pdf"); setPdfFile(file); return; }
+    if (/\.(pdf|png|jpe?g)$/i.test(file.name)) { switchMode("pdf"); setPdfFile(file); return; }
+    // Trình duyệt coi DXF là "image/vnd.dxf", nên chỉ xét loại ảnh khi đuôi tệp không phải CAD.
+    if (file.type.startsWith("image/") && !/\.(xml|dxf|ifc|dwg)$/i.test(file.name)) return run("Đang đọc ảnh…", async () => {
+      const picture = await asJpeg(file);
+      switchMode("pdf"); setPdfFile(picture);
+    });
     if (/\.dwg$/i.test(file.name)) {
       setError("Chưa đọc được DWG. Hãy mở bản vẽ bằng phần mềm đã lập nó, chọn Lưu thành (Save As) DXF rồi tải tệp DXF lên. Giữ tệp DWG gốc để đối chiếu.");
       return;
     }
     if (!/\.(xml|dxf|ifc)$/i.test(file.name)) {
-      setError("Hãy chọn tệp .xml, .dxf, .ifc hoặc bình đồ .pdf.");
+      setError("Hãy chọn tệp .xml, .dxf, .ifc, bình đồ .pdf hoặc ảnh chụp.");
       return;
     }
     if (mode === "pdf") switchMode("file");
@@ -335,23 +353,23 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
       </div>
       {drafting&&<BriefBuild brief={brief} busy={!!busy} points={ends} onClear={()=>setEnds([])} onUndo={()=>setEnds(a=>a.slice(0,-1))} onBuild={plan=>void buildBrief(plan)}/>}
       {id&&<fieldset disabled={!!busy} className="site-form"><h2>2. Phương án tuyến</h2>
-        <div className="row tools">{(["file","pdf","map","image"] as const).map((k,i)=><button key={k} className={mode===k?"p":"s"} onClick={()=>switchMode(k)}>{["Tệp CAD","Bình đồ PDF","Tự vẽ","Dò ảnh"][i]}</button>)}</div>
+        <div className="row tools">{(["file","pdf","map"] as const).map((k,i)=><button key={k} className={mode===k?"p":"s"} onClick={()=>switchMode(k)}>{["Tệp CAD","Bình đồ PDF, ảnh","Tự vẽ"][i]}</button>)}</div>
         {mode==="file"?<>
         <label className="drawing-drop" onDragOver={e => e.preventDefault()}
           onDrop={e => { e.preventDefault(); void upload(e.dataTransfer.files[0]); }}>
-          <strong>Kéo thả hoặc chọn tệp .xml, .dxf, .ifc, .pdf</strong>
-          <input type="file" accept=".xml,.dxf,.ifc,.pdf,.dwg" data-testid="drawing-upload" disabled={!!busy}
+          <strong>Kéo thả hoặc chọn tệp .xml, .dxf, .ifc, .pdf, ảnh</strong>
+          <input type="file" accept=".xml,.dxf,.ifc,.pdf,.dwg,image/*" data-testid="drawing-upload" disabled={!!busy}
             onChange={e => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
-          LandXML, DXF bình đồ, IFC 4.3 có tim tuyến hoặc bình đồ PDF. Tệp DWG cần lưu thành DXF trước.
+          LandXML, DXF bình đồ, IFC 4.3 có tim tuyến, bình đồ PDF, bản quét hoặc ảnh chụp. Tệp DWG cần lưu thành DXF trước.
         </label>
         {dxf&&<DxfPick plan={dxf.plan} file={dxf.file} chosen={dxf.chosen} onChoose={chosen=>setDxf({...dxf,chosen})}
           onUse={()=>void run("Đang tải bản vẽ lên…",()=>send(dxf.file,dxf.chosen!))}/>}
         </>:mode==="pdf"?<>
         <PdfPlan key={pdfFile?pdfFile.name+pdfFile.size+pdfFile.lastModified:""} id={id} file={pdfFile} onFile={file=>void upload(file)}
-          anchors={anchors} onAnchors={setAnchors} onDraft={onPdf} onImage={()=>switchMode("image")}/>
+          anchors={anchors} onAnchors={setAnchors} onDraft={onPdf}/>
         {pdf&&<label><input type="checkbox" checked={confirmed} disabled={!pdf.body} onChange={e=>setConfirmed(e.target.checked)}/> Tôi đã đối chiếu nét tuyến, tỉ lệ, vị trí và thông số với bản vẽ.</label>}
         </>:<>
-        {mode==="image"?<ImageTrace onTrace={p=>{setTrace(p);setConfirmed(false);}}/>:<p>Bấm các điểm theo thứ tự từ đầu đến cuối tuyến. Tối đa 120 điểm, chiều dài 50 km.</p>}
+        <p>Bấm các điểm theo thứ tự từ đầu đến cuối tuyến. Tối đa 120 điểm, chiều dài 50 km.</p>
         <OneWay on={oneWay} onChange={on=>{setOneWay(on);setConfirmed(false);}}/>
         <div className="site-dims">
           {dimFields.filter(([key])=>!(oneWay&&key==="median_width")).map(([key,label,step])=>
@@ -369,8 +387,7 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
         {area.length>0&&area.length<3&&<p>Chọn thêm điểm để khép vùng hoặc xóa vùng.</p>}
         <RuleModeSelect value={ruleMode} onChange={setRuleMode}/>
         <button className="p" data-testid="drawing-process" disabled={!!busy||(area.length>0&&area.length<3)||
-          (mode==="file"?!filename:mode==="pdf"?!pdf?.body||!confirmed:(!confirmed||route.length<2||dimFields.some(([key])=>!optionalDims.has(key)&&!dims[key].trim())||(profile.length>0&&!!profileError(profile,routeLength(route,curves)))||!oneWay&&(!!sideError(right)||!!sectionsError(sections,routeLength(route,curves)))||!!curveError(route,curves)||
-          (mode==="image"&&(trace.length<2||anchors.length!==2))))} onClick={()=>void process()}>{mode==="file"?"Xử lý bản vẽ":"Dựng 2D, 3D và rà soát"}</button>
+          (mode==="file"?!filename:mode==="pdf"?!pdf?.body||!confirmed:(!confirmed||route.length<2||dimFields.some(([key])=>!optionalDims.has(key)&&!dims[key].trim())||(profile.length>0&&!!profileError(profile,routeLength(route,curves)))||!oneWay&&(!!sideError(right)||!!sectionsError(sections,routeLength(route,curves)))||!!curveError(route,curves)))} onClick={()=>void process()}>{mode==="file"?"Xử lý bản vẽ":"Dựng 2D, 3D và rà soát"}</button>
       </fieldset>}
     </div>}
     <div role="status">{busy}</div>

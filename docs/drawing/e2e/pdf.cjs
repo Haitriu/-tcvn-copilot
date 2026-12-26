@@ -6,6 +6,7 @@ const path = require('node:path');
 const origin = process.env.E2E_BASE_URL || 'http://127.0.0.1:5173';
 const out = process.env.E2E_OUT;
 const sample = path.resolve(__dirname, '../../../samples/drawing/binh_do_mau_gia.pdf');
+const scan = path.resolve(__dirname, '../../../samples/drawing/ban_quet_gia.jpg');
 const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGO4dOc6AAUJAoY3hQNyAAAAAElFTkSuQmCC', 'base64');
 // PDF chỉ có một ảnh 1x1, giả lập bản quét. Bảng xref để trống, bộ đọc tự dựng lại.
 const scanned = Buffer.from(`%PDF-1.4
@@ -48,13 +49,12 @@ trailer<</Root 1 0 R>>
     await page.getByPlaceholder('Tên tuyến đường').fill('Bình đồ PDF mẫu giả');
     await page.getByTestId('drawing-new-project').click();
 
-    // Thả PDF vào ô chọn tệp CAD thì tự chuyển sang chế độ PDF; bản quét thì nói rõ và chỉ sang Dò ảnh.
+    // Thả PDF vào ô chọn tệp CAD thì tự chuyển sang chế độ PDF; bản quét thì nói rõ và hiện hình để chạm lên nét.
     await page.getByTestId('drawing-upload').setInputFiles({ name: 'ban-quet.pdf', mimeType: 'application/pdf', buffer: scanned });
     await page.getByTestId('pdf-no-vector').getByText('bản quét', { exact: false }).first().waitFor();
     await shot('1-ban-quet');
-    await page.getByRole('button', { name: 'Chuyển sang Dò ảnh' }).click();
-    await page.getByText('Chọn ảnh chụp thẳng', { exact: false }).waitFor();
-    await page.getByRole('button', { name: 'Bình đồ PDF' }).click();
+    await page.getByTestId('page-sheet').waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Dò nét' }).isDisabled(), true);
     await page.getByTestId('pdf-upload').setInputFiles(sample);
 
     const table = page.getByTestId('pdf-elements').locator('tbody tr');
@@ -135,9 +135,74 @@ trailer<</Root 1 0 R>>
     await page.getByText('Cảnh báo khác', { exact: false }).click();
     await page.getByText('Tuyến đọc từ PDF trang 1', { exact: false }).waitFor();
     await page.getByText('lề 2,5 m, không khai dải phân cách', { exact: false }).waitFor();
+
+    // Ảnh quét trên điện thoại: chạm hai đầu nét, tỉ lệ suy từ hai điểm bản đồ, dựng được tuyến.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(origin);
+    await page.getByRole('button', { name: 'Duyệt bản vẽ' }).click();
+    await page.getByPlaceholder('Tên tuyến đường').fill('Bản quét mẫu giả');
+    await page.getByTestId('drawing-new-project').click();
+    // Giữ câu trả lời đầu tiên lại: chạm lúc máy chủ còn đang đọc cũng phải được nhận.
+    let release;
+    const held = new Promise(done => { release = done; });
+    await page.route(/\/pdf-plan(\?|$)/, async route => { await held; await route.continue(); }, { times: 1 });
+    await page.getByTestId('drawing-upload').setInputFiles(scan);
+    const sheet = page.getByTestId('page-sheet');
+    await sheet.locator('img').waitFor();
+    await page.getByRole('button', { name: 'Phóng to hình' }).click();
+    // Vị trí tính theo ảnh gốc 2184 × 1569, cố ý lệch nét vài điểm ảnh.
+    const tap = async (x, y) => {
+      await sheet.evaluate((el, [u, v]) => {
+        const frame = el.parentElement;
+        frame.scrollTo(u * el.clientWidth - frame.clientWidth / 2, v * el.clientHeight - frame.clientHeight / 2);
+      }, [x / 2184, y / 1569]);
+      await sheet.scrollIntoViewIfNeeded();
+      const box = await sheet.boundingBox();
+      await sheet.click({ position: { x: x / 2184 * box.width, y: y / 1569 * box.height } });
+    };
+    await tap(146, 1009);
+    await tap(2034, 400);
+    await page.getByText('Đã chạm 2 điểm', { exact: false }).waitFor();
+    release();
+    for (const name of ['Thu nhỏ hình', 'Phóng to hình', 'Bỏ điểm cuối', 'Chạm lại', 'Dò nét']) {
+      const box = await page.getByRole('button', { name }).boundingBox();
+      assert.ok(box.width >= 44 && box.height >= 44, name + ' quá nhỏ: ' + JSON.stringify(box));
+    }
+    await page.getByRole('button', { name: 'Dò nét' }).click();
+    await table.nth(4).waitFor();
+    assert.equal(await table.count(), 5);
+    await page.getByRole('button', { name: 'Thu nhỏ hình' }).click();
+    await sheet.scrollIntoViewIfNeeded();
+    await shot('5-quet-do-net');
+    assert.equal(await sheet.evaluate(el => {
+      const r = el.getBoundingClientRect(), top = document.elementFromPoint(r.left + r.width / 2, Math.min(r.bottom, innerHeight) - 10);
+      return el.contains(top) && !document.querySelector('.site-map').contains(top) && getComputedStyle(document.querySelector('.site-work > div')).position;
+    }), 'static', 'Bản đồ đè lên hình bản vẽ trên điện thoại');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Trang bị tràn ngang');
+    await pick('1. Điểm đầu tuyến', '105.9, 20.6');
+    await pick('2. Hướng về cuối tuyến', '105.9071, 20.6024');
+    await page.getByRole('button', { name: 'Tính tỉ lệ từ hai điểm này' }).click();
+    await page.getByText('suy từ hai điểm trên bản đồ', { exact: false }).first().waitFor();
+    await page.getByTestId('pdf-distance').getByText('không có gì để đối chiếu', { exact: false }).waitFor();
+    // Khoảng cách đúng của mẫu là 781 m, hai điểm chọn cách nhau 786 m, nên R300 ra khoảng 302.
+    assert.match(await table.nth(1).innerText(), /Cung trái\s+1[789]\d,\d+\s+30[0-4],\d/);
+    assert.match(await table.nth(3).innerText(), /Cung phải\s+2[123]\d,\d+\s+(69|70|71)\d,\d/);
+    await shot('6-quet-ti-le');
+    await page.getByLabel('Số làn mỗi chiều').fill('2');
+    await page.getByLabel('Bề rộng làn (m)').fill('3,75');
+    await page.getByLabel('Cao độ đỉnh 1').fill('4');
+    await page.getByLabel('Cao độ đỉnh 2').fill('6');
+    await page.getByTestId('pdf-missing').waitFor({ state: 'detached' });
+    await confirm.check();
+    const [scanned2] = await Promise.all([page.waitForResponse(r => r.url().endsWith('/pdf-plan/confirm')), start.click()]);
+    assert.equal(scanned2.status(), 201, await scanned2.text());
+    assert.match(JSON.stringify(await scanned2.json()), /chưa được đối chiếu độc lập/);
+    await page.getByTestId('drawing-viewer').waitFor({ timeout: 30000 });
+    await row.first().waitFor();
+    await shot('7-quet-3d');
     assert.deepEqual(unexpected, []);
     assert.deepEqual(errors, []);
-    console.log('PASS PDF: bản quét được báo rõ, đọc cung tròn, đặt hai điểm không co giãn, xác nhận rồi bắt đúng cung R=300.');
+    console.log('PASS PDF: bản quét được báo rõ, đọc cung tròn, đặt hai điểm không co giãn, xác nhận rồi bắt đúng cung R=300; ảnh quét dò nét theo hai điểm chạm.');
   } catch (error) { await shot('loi', true); throw error; }
   finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

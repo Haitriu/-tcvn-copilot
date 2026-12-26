@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { confirmPdfPlan, readPdfPlan, type PdfConfirmation, type PdfElement, type PdfPlanResult } from "./api";
+import { PageTrace } from "./PageTrace";
 import type { XY } from "./trace";
 import { leftLabel, OneWay, parseSide, RightSide, sideError, type Side } from "./RightSide";
 import { parseSections, SectionChanges, sectionsError, type SectionRow } from "./SectionChanges";
@@ -9,8 +10,10 @@ export interface PdfDraft { file: File; line: XY[]; body: Omit<PdfConfirmation, 
 export const submitPdf = (id: string, draft: PdfDraft, confirmed: boolean) =>
   confirmPdfPlan(id, draft.file, { ...draft.body!, confirmed });
 
-type Options = Record<"page" | "scale" | "layer" | "color" | "width" | "fit_tolerance_pt", string>;
-const empty: Options = { page: "", scale: "", layer: "", color: "", width: "", fit_tolerance_pt: "" };
+type Options = Record<"page" | "scale" | "layer" | "color" | "width" | "fit_tolerance_pt" | "trace", string>;
+const empty: Options = { page: "", scale: "", layer: "", color: "", width: "", fit_tolerance_pt: "", trace: "" };
+const isPicture = (file?: File) => !!file && !/\.pdf$/i.test(file.name);
+const traceText = (points: XY[]) => points.map(p => p.join(",")).join(";");
 type Row = { sta: string; elev: string; curve: string };
 const blank: Row = { sta: "", elev: "", curve: "" };
 
@@ -100,13 +103,12 @@ interface Props {
   anchors: XY[];
   onAnchors: (points: XY[]) => void;
   onDraft: (draft: PdfDraft | null) => void;
-  onImage: () => void;
 }
 
 const extraFields = [["shoulder_width", "Lề mỗi bên (m)", 10], ["median_width", "Dải phân cách (m)", 50], ["crown_pct", "Dốc ngang ra hai mép (%)", 10]] as const;
 const noExtra = { shoulder_width: "", median_width: "", crown_pct: "" };
 
-export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft, onImage }: Props) {
+export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft }: Props) {
   const [form, setForm] = useState(empty);
   const [applied, setApplied] = useState(empty);
   const [plan, setPlan] = useState<PdfPlanResult>();
@@ -117,15 +119,22 @@ export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft, onImage
   const [laneWidth, setLaneWidth] = useState("");
   const [extra, setExtra] = useState(noExtra);
   const [rows, setRows] = useState<Row[]>([blank, blank]);
+  const [taps, setTaps] = useState<XY[]>([]);
+  const [wantTrace, setWantTrace] = useState(false);
+  const [rasterOnly, setRasterOnly] = useState(false);
+  const [shownPage, setShownPage] = useState("");
+  const [guessed, setGuessed] = useState(""); // tỉ lệ suy từ hai điểm trên bản đồ
 
   useEffect(() => {
     if (!file) return;
     const controller = new AbortController();
     setReading(true); setError(""); setPlan(undefined); setCandidate("C1");
     const query = Object.fromEntries(Object.entries(applied).filter(([, v]) => v.trim()).map(([k, v]) =>
-      [k, k === "layer" || k === "color" ? v.trim() : String(num(v))]));
+      [k, k === "layer" || k === "color" || k === "trace" ? v.trim() : String(num(v))]));
     readPdfPlan(id, file, query, controller.signal).then(result => {
       setPlan(result);
+      setShownPage(String(result.page ?? ""));
+      if (!applied.trace) setRasterOnly(result.status === "needs_ocr" || result.status === "no_vector");
       // Khóa số trang máy chủ đã chọn để lần xác nhận đọc đúng trang đang xem.
       setForm(f => ({ ...f, page: f.page || String(result.page ?? "") }));
     }).catch(e => {
@@ -135,6 +144,23 @@ export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft, onImage
   }, [id, file, applied]);
 
   const main = plan?.candidates.find(c => c.id === candidate);
+  const tracing = !!file && (isPicture(file) || rasterOnly || wantTrace || !!applied.trace);
+  const size = plan?.page_size_pt;
+  const tracedLine = applied.trace && main && size ? main.points_pt.map(([x, y]): XY => [x / size[0], 1 - y / size[1]]) : [];
+  /** Đổi điểm chạm thì kết quả dò cũ không còn đúng. */
+  function changeTaps(points: XY[]) {
+    setTaps(points);
+    if (applied.trace) { const next = { ...applied, trace: "" }; setForm(f => ({ ...f, trace: "" })); setApplied(next); }
+  }
+  function runTrace() { const next = { ...form, trace: traceText(taps) }; setForm(next); setApplied(next); }
+  function guessScale() {
+    const [a, b] = [main!.points_pt[0], main!.points_pt[main!.points_pt.length - 1]];
+    const [mx, my] = metersPerDegree(anchors[0][1]);
+    const ground = Math.hypot((anchors[1][0] - anchors[0][0]) * mx, (anchors[1][1] - anchors[0][1]) * my);
+    const scale = (ground / (Math.hypot(b[0] - a[0], b[1] - a[1]) * 0.0254 / 72)).toFixed(3);
+    setGuessed(scale);
+    const next = { ...form, scale }; setForm(next); setApplied(next);
+  }
   const length = main?.length_m ?? null;
   const placed = useMemo(() => main?.points_local_m && anchors.length === 2 ? place(main.points_local_m, anchors[0], anchors[1]) : null, [main, anchors]);
   const stale = !!plan && (Object.keys(empty) as (keyof Options)[]).some(k =>
@@ -176,14 +202,14 @@ export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft, onImage
       file, line: placed?.line ?? [],
       body: missing.length ? null : {
         page: plan.page, scale: optional(applied.scale), layer: applied.layer.trim() || null, color: applied.color.trim() || null,
-        width: optional(applied.width), ...(applied.fit_tolerance_pt.trim() ? { fit_tolerance_pt: num(applied.fit_tolerance_pt) } : {}),
+        width: optional(applied.width), ...(applied.trace ? { trace: taps, scale_from_points: !!guessed && applied.scale === guessed } : {}), ...(applied.fit_tolerance_pt.trim() ? { fit_tolerance_pt: num(applied.fit_tolerance_pt) } : {}),
         candidate: main.id, start: anchors[0], toward: anchors[1], lanes: num(lanes), lane_width: num(laneWidth),
         shoulder_width: extra.shoulder_width.trim() ? num(extra.shoulder_width) : 0, median_width: !oneWay && extra.median_width.trim() ? num(extra.median_width) : 0,
         crown_pct: extra.crown_pct.trim() ? num(extra.crown_pct) : 0, one_way: oneWay,
         right: oneWay ? null : parseSide(right), section_changes: oneWay ? [] : parseSections(sections), profile,
       },
     };
-  }, [file, plan, main, placed, missing, applied, anchors, lanes, laneWidth, extra, right, oneWay, sections, profile]);
+  }, [file, plan, main, placed, missing, applied, taps, guessed, anchors, lanes, laneWidth, extra, right, oneWay, sections, profile]);
   useEffect(() => { onDraft(draft); }, [draft, onDraft]);
   useEffect(() => () => onDraft(null), [onDraft]);
 
@@ -192,28 +218,29 @@ export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft, onImage
     <input value={form[key]} placeholder={placeholder} list={key === "layer" ? "pdf-layers" : undefined} onChange={e => setForm({ ...form, [key]: e.target.value })}
       onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); setApplied({ ...form }); } }}/></label>;
   const stations = (plan?.labels ?? []).filter(l => l.kind === "station");
-  const scaleNote = plan?.scale_denominator ? `1:${plan.scale_denominator.toLocaleString("vi-VN")} (${plan.scale_source === "parameter" ? "bạn nhập" : "đọc từ chữ trên bản vẽ"})` : "chưa có";
+  const scaleNote = plan?.scale_denominator ? `1:${plan.scale_denominator.toLocaleString("vi-VN")} (${plan.scale_source === "parameter" ? guessed && applied.scale === guessed ? "suy từ hai điểm trên bản đồ" : "bạn nhập" : "đọc từ chữ trên bản vẽ"})` : "chưa có";
 
   return <div className="pdf-plan">
     <label className={file ? "pdf-file" : "drawing-drop"} onDragOver={e => e.preventDefault()}
       onDrop={e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) onFile(f); }}>
-      <strong>{file ? file.name : "Kéo thả hoặc chọn bình đồ .pdf"}</strong>
-      <input type="file" accept=".pdf,application/pdf" data-testid="pdf-upload" onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onFile(f); }}/>
-      {file ? <span className="pdf-change">Chọn tệp khác</span> : "PDF xuất từ phần mềm CAD, còn nét vector. Bản quét dùng Dò ảnh."}
+      <strong>{file ? file.name : "Kéo thả hoặc chọn bình đồ PDF, ảnh chụp, bản quét"}</strong>
+      <input type="file" accept=".pdf,application/pdf,image/*" data-testid="pdf-upload" onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onFile(f); }}/>
+      {file ? <span className="pdf-change">Chọn tệp khác</span> : "PDF xuất từ phần mềm CAD thì đọc thẳng nét vẽ. Bản quét, ảnh chụp thì bạn chạm hai đầu nét tim tuyến."}
     </label>
     {file && <>
-      <div className="pdf-options">{field("page", "Trang")}{field("scale", "Tỉ lệ 1:", plan?.scale_denominator ? String(plan.scale_denominator) : "ví dụ 1000")}{field("layer", "Lớp tim tuyến", "tự tìm")}
+      <div className="pdf-options">{!isPicture(file) && field("page", "Trang")}{field("scale", "Tỉ lệ 1:", plan?.scale_denominator ? String(plan.scale_denominator) : "ví dụ 1000")}{!tracing && field("layer", "Lớp tim tuyến", "tự tìm")}
         <button type="button" className={stale ? "p" : "s"} disabled={reading} onClick={() => setApplied({ ...form })}>Đọc lại</button></div>
-      <details><summary>Lọc theo nét</summary><div className="pdf-options">
-        {field("color", "Màu nét", "#ff0000")}{field("width", "Bề rộng (pt)")}{field("fit_tolerance_pt", "Dung sai khớp (pt)", "0.5")}</div></details>
+      {!tracing && <button type="button" className="s" onClick={() => setWantTrace(true)}>Chạm lên hình để chọn nét</button>}
+      {wantTrace && !isPicture(file) && !rasterOnly && <button type="button" className="s" onClick={() => { setWantTrace(false); changeTaps([]); }}>Quay lại đọc nét vẽ</button>}
+      {!tracing && <details><summary>Lọc theo nét</summary><div className="pdf-options">
+        {field("color", "Màu nét", "#ff0000")}{field("width", "Bề rộng (pt)")}{field("fit_tolerance_pt", "Dung sai khớp (pt)", "0.5")}</div></details>}
       <datalist id="pdf-layers">{[...new Set(plan?.candidates.map(c => c.layer).filter(Boolean))].map(l => <option key={l} value={l!}/>)}</datalist>
     </>}
     <div role="status">{reading && "Đang đọc PDF…"}</div>
     {error && <p className="msg bad" role="alert">{error}</p>}
-    {plan && (plan.status === "needs_ocr" || plan.status === "no_vector") && <div className="msg warning" role="alert" data-testid="pdf-no-vector">
-      <strong>{plan.status === "needs_ocr" ? "PDF này là bản quét, chỉ có ảnh." : "Trang này không có nét vector."}</strong>
-      <p>Không đọc được tim tuyến từ tệp này. Xuất lại PDF từ phần mềm CAD, chọn trang khác, hoặc chụp trang thành ảnh rồi dùng Dò ảnh.</p>
-      <button type="button" className="s" onClick={onImage}>Chuyển sang Dò ảnh</button></div>}
+    {rasterOnly && !isPicture(file) && <p className="msg warning" role="status" data-testid="pdf-no-vector">
+      <strong>Trang này là bản quét hoặc chỉ có hình, không có nét vẽ đọc được.</strong> Hãy chỉ nét tim tuyến trên hình bên dưới{(plan?.page_count ?? 1) > 1 && ", hoặc chọn trang khác"}.</p>}
+    {tracing && <PageTrace id={id} file={file!} page={isPicture(file) ? "" : shownPage} points={taps} line={tracedLine} busy={reading} onPoints={changeTaps} onTrace={runTrace}/>}
     {plan?.status === "no_candidate" && <p className="msg warning" role="alert">Không có nét nào khớp lựa chọn. Sửa lớp, màu hoặc bề rộng nét rồi bấm Đọc lại.</p>}
     {plan && main && <>
       <PlanFigure plan={plan} selected={candidate} onSelect={setCandidate}/>
@@ -221,7 +248,7 @@ export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft, onImage
         <button type="button" key={c.id} className={c.id === candidate ? "p" : "s"} aria-pressed={c.id === candidate} onClick={() => setCandidate(c.id)}>
           {c.id} · {c.length_m !== null ? fmt(c.length_m, 0) + " m" : fmt(c.length_pt, 0) + " pt"}</button>)}</div>}
       <p className="pdf-facts">Dài <strong>{length !== null ? fmt(length) + " m" : "chưa tính được"}</strong> · tỉ lệ {scaleNote} · trang {plan.page}/{plan.page_count}{main.layer && ` · lớp ${main.layer}`}</p>
-      {length === null && <p className="msg warning" role="alert">Chưa xác định được tỉ lệ. Nhập mẫu số tỉ lệ ghi trên bản vẽ vào ô "Tỉ lệ 1:" rồi bấm Đọc lại.</p>}
+      {length === null && <p className="msg warning" role="alert">Chưa xác định được tỉ lệ. Nhập mẫu số tỉ lệ ghi trên bản vẽ vào ô "Tỉ lệ 1:" rồi bấm Đọc lại.{applied.trace && " Ảnh chụp thường không còn đúng tỉ lệ ghi trên bản vẽ: hãy chọn hai điểm trên bản đồ ở dưới rồi tính tỉ lệ từ đó."}</p>}
       <div className="pdf-table"><table data-testid="pdf-elements"><thead><tr><th>#</th><th>Yếu tố</th><th>Dài (m)</th><th>R đo (m)</th><th>R ghi (m)</th><th>Lệch R</th></tr></thead>
         <tbody>{main.elements.map((e, i) => <tr key={i}><td>{i + 1}</td>
           <td><i className={"pdf-key " + e.type}/>{e.type === "line" ? "Thẳng" : e.dir === "left" ? "Cung trái" : "Cung phải"}</td>
@@ -236,7 +263,9 @@ export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft, onImage
       <div className="pdf-points">
         <PointInput label="1. Điểm đầu tuyến" value={anchors[0]} onPoint={p => onAnchors([p, ...anchors.slice(1)])}/>
         {anchors.length > 0 && <PointInput label="2. Hướng về cuối tuyến" value={anchors[1]} onPoint={p => onAnchors([anchors[0], p])}/>}</div>
-      {placed && <p className="pdf-check" data-testid="pdf-distance">Hai điểm chọn cách nhau <strong>{fmt(placed.picked, 1)} m</strong>, đầu và cuối tuyến theo bản vẽ cách nhau <strong>{fmt(placed.drawn, 1)} m</strong>.
+      {applied.trace && anchors.length === 2 && (length === null || guessed === applied.scale && !!guessed) && <button type="button" className={length === null ? "p" : "s"} disabled={reading} onClick={guessScale}>
+        {length === null ? "Tính tỉ lệ từ hai điểm này" : "Tính lại tỉ lệ từ hai điểm này"}</button>}
+      {placed && guessed !== "" && guessed === applied.scale ? <p className="pdf-check" data-testid="pdf-distance">Tỉ lệ đang tính từ hai điểm trên bản đồ, nên không có gì để đối chiếu. Chọn lệch bao nhiêu thì chiều dài và bán kính sai bấy nhiêu.</p> : placed && <p className="pdf-check" data-testid="pdf-distance">Hai điểm chọn cách nhau <strong>{fmt(placed.picked, 1)} m</strong>, đầu và cuối tuyến theo bản vẽ cách nhau <strong>{fmt(placed.drawn, 1)} m</strong>.
         Chênh <strong>{signed(placed.picked - placed.drawn, 1)} m ({signed((placed.picked - placed.drawn) / placed.drawn * 100, 1)}%)</strong>. Tuyến giữ đúng chiều dài bản vẽ. Nếu đã bấm đúng hai đầu tuyến mà vẫn chênh nhiều, hãy xem lại tỉ lệ.</p>}
 
       <h3>Mặt cắt và trắc dọc</h3>

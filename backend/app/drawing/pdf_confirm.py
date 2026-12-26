@@ -70,6 +70,8 @@ class PdfConfirmation(BaseModel):
     color: str | None = Field(None, pattern=r"^#?[0-9a-fA-F]{6}$")
     width: FiniteFloat | None = Field(None, ge=0, le=100)
     fit_tolerance_pt: FiniteFloat = Field(0.5, gt=0, le=20)
+    trace: list[tuple[FiniteFloat, FiniteFloat]] | None = Field(None, min_length=2, max_length=20)  # điểm chạm trên hình
+    scale_from_points: bool = False  # tỉ lệ suy từ hai điểm trên bản đồ, không ghi trên bản vẽ
     candidate: str = Field("C1", pattern=r"^C\d{1,2}$")
     start: LonLat  # điểm đầu tuyến, kinh và vĩ độ WGS84
     toward: LonLat  # điểm chỉ hướng về cuối tuyến
@@ -155,6 +157,7 @@ def build_confirmed(
         color=request.color,
         width=request.width,
         fit_tolerance_pt=request.fit_tolerance_pt,
+        trace=request.trace,
     )
     if plan.status != "ok":
         raise ValueError(" ".join(plan.warnings) or "Không đọc được tim tuyến từ PDF.")
@@ -212,7 +215,7 @@ def build_confirmed(
         )
         # Đoạn thẳng lấy lại gốc riêng, nên đo ngay trước điểm nối mới thấy sai số cuối cung.
         deviation = max(deviation, dist(drawn_end, point_at(model, max(0.0, station - 1e-6))))
-    if deviation > MAX_REBUILD_FACTOR * request.fit_tolerance_pt * k:
+    if deviation > MAX_REBUILD_FACTOR * (plan.fit_tolerance_pt or request.fit_tolerance_pt) * k:
         raise ValueError(
             f"Tuyến dựng lại lệch nét vẽ tới {deviation:.2f} m vì cung không tiếp tuyến với đoạn liền kề. "
             "Hãy kiểm tra nét tim tuyến, lọc lại theo lớp hoặc chọn ứng viên khác."
@@ -247,7 +250,7 @@ def _warnings(
     user: str,
     at: datetime,
 ) -> list[str]:
-    source = "người dùng nhập" if plan.scale_source == "parameter" else "đọc từ chữ trên bản vẽ"
+    source = "suy từ hai điểm trên bản đồ" if request.scale_from_points else "người dùng nhập" if plan.scale_source == "parameter" else "đọc từ chữ trên bản vẽ"
     turns = [_turn(a, b) for a, b in pairwise(chosen.elements)]
     sharp = [t for t in turns if t > 1]  # chỉ để báo, không phải ngưỡng tiêu chuẩn
     reader = [w for w in plan.warnings if w not in (LOCAL_FRAME_WARNING, UNCONFIRMED_WARNING)]
@@ -255,16 +258,27 @@ def _warnings(
         # Bộ đọc chỉ gán nhãn cho ứng viên đầu, cảnh báo về nhãn không nói về ứng viên này.
         reader = [w for w in reader if not w.startswith(("Cung ", "Khoảng giữa "))]
         reader.append(f"Chưa đối chiếu nhãn bán kính và lý trình cho ứng viên {chosen.id}.")
-    return [
-        (
-            f"Tuyến đọc từ PDF trang {plan.page}, ứng viên {chosen.id}, tỉ lệ 1:{plan.scale_denominator:g} ({source}). "
-            f"{user} xác nhận lúc {at.astimezone(_VIETNAM_TIME):%H:%M %d/%m/%Y} (giờ Việt Nam). Cần kỹ sư đối chiếu với hồ sơ gốc."
-        ),
-        (
+    read = (
+        f"Tuyến dò trên hình trang {plan.page} theo {len(request.trace)} điểm người dùng chạm"
+        if request.trace
+        else f"Tuyến đọc từ PDF trang {plan.page}, ứng viên {chosen.id}"
+    )
+    compared = (
+        "Tỉ lệ tính từ chính hai điểm chọn trên bản đồ nên chưa được đối chiếu độc lập: chọn lệch bao nhiêu thì chiều "
+        "dài và bán kính sai theo bấy nhiêu."
+        if request.scale_from_points
+        else (
             f"Đối chiếu tỉ lệ: hai điểm chọn cách nhau {placed.picked_distance_m:.2f} m, đầu và cuối tuyến trên bản vẽ "
             f"cách nhau {placed.drawn_distance_m:.2f} m, chênh {placed.difference_m:+.2f} m "
             f"({placed.difference_pct:+.2f}%). Tuyến giữ đúng chiều dài bản vẽ, không co giãn theo hai điểm."
+        )
+    )
+    return [
+        (
+            f"{read}, tỉ lệ 1:{plan.scale_denominator:g} ({source}). "
+            f"{user} xác nhận lúc {at.astimezone(_VIETNAM_TIME):%H:%M %d/%m/%Y} (giờ Việt Nam). Cần kỹ sư đối chiếu với hồ sơ gốc."
         ),
+        compared,
         (
             "Chưa có đường cong chuyển tiếp và siêu cao: PDF không cho biết, đoạn chuyển tiếp nếu có đã bị khớp "
             "thành đoạn thẳng hoặc cung tròn. Lý trình tính từ 0 tại đầu nét, không theo nhãn Km."
