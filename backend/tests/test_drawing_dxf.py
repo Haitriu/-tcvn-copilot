@@ -180,18 +180,16 @@ def test_preview_follows_arc_and_branch_is_not_a_candidate() -> None:
     assert all(dist(p, (x, y + 100)) == pytest.approx(100, abs=0.01) for p in points[1:])
 
 
-def test_declared_millimetres_and_blocks_are_reported() -> None:
+def test_declared_millimetres_are_reported() -> None:
     project = build_model().project
     doc = ezdxf.readfile(_SAMPLE)
     doc.units = 4
-    doc.blocks.new("KY_HIEU")
-    doc.modelspace().add_blockref("KY_HIEU", (0, 0))
     stream = StringIO()
     doc.write(stream)
     data = stream.getvalue().encode()
     assert any("milimét" in w for w in parse_dxf(data, project).source.warnings)
     warnings = read_dxf_plan(data, project).warnings
-    assert any("milimét" in w for w in warnings) and any("1 khối" in w for w in warnings)
+    assert any("milimét" in w for w in warnings)
 
 
 def test_choose_layer_through_api(settings: Settings, db: Session) -> None:
@@ -435,3 +433,112 @@ def test_north_first_drawing_is_read_in_its_true_place_and_turn(turn: int, scale
 def test_usual_axis_order_is_never_swapped() -> None:
     model = parse_dxf(_kinked(0)[0], build_model().project)
     assert not any("hai trục" in w for w in model.source.warnings)
+
+
+def _block_doc(inner: str = "0", **insert) -> ezdxf.document.Drawing:
+    """Tuyến thẳng 100 m, cung R=200, thẳng 80 m nằm trong khối, chèn tại `_ORIGIN`."""
+    doc = ezdxf.new()
+    a = radians(45)
+    end = (200 * sin(a), 200 * (1 - cos(a)))
+    points = [(-100, 0, 0), (0, 0, tan(a / 4)), (*end, 0), (end[0] + 80 * cos(a), end[1] + 80 * sin(a), 0)]
+    doc.blocks.new("TUYEN").add_lwpolyline(points, format="xyb", dxfattribs={"layer": inner})
+    doc.modelspace().add_blockref("TUYEN", _ORIGIN, dxfattribs={"layer": "TIM_TUYEN", **insert})
+    return doc
+
+
+def _bytes(doc: ezdxf.document.Drawing) -> bytes:
+    stream = StringIO()
+    doc.write(stream)
+    return stream.getvalue().encode()
+
+
+@pytest.mark.parametrize(("insert", "heading", "turn"), [
+    ({}, 90, "left"), ({"rotation": 90}, 0, "left"), ({"yscale": -1}, 90, "right"),
+])  # fmt: skip
+def test_centreline_inside_a_block_is_read_in_place(insert: dict, heading: float, turn: str) -> None:
+    project = build_model().project
+    data = _bytes(_block_doc(**insert))
+    model = parse_dxf(data, project)
+    line, arc, _ = model.alignment.horizontal
+    assert (line.length, line.bearing_deg) == (pytest.approx(100), pytest.approx(heading, abs=1e-6))
+    assert (arc.radius, arc.dir) == (pytest.approx(200), turn)
+    assert point_at(model, 100) == pytest.approx(_ORIGIN, abs=1e-3)
+    plan = read_dxf_plan(data, project)
+    assert plan.default_layer and [c.layer for c in plan.candidates] == ["TIM_TUYEN"] and plan.candidates[0].line
+    assert not any("khối" in w for w in plan.warnings)
+
+
+def test_block_line_on_its_own_layer_and_nested_blocks() -> None:
+    project = build_model().project
+    doc = _block_doc("C-ROAD")
+    outer = doc.blocks.new("NGOAI")
+    outer.add_blockref("TUYEN", (10, 0), dxfattribs={"layer": "KHAC"})
+    doc.modelspace().add_blockref("NGOAI", (_ORIGIN[0], _ORIGIN[1] + 500))
+    plan = read_dxf_plan(_bytes(doc), project)
+    assert [(c.layer, c.part) for c in plan.candidates] == [("C-ROAD", 1), ("C-ROAD", 2)]
+    second = parse_dxf(_bytes(doc), project, layer="C-ROAD", part=2)
+    assert point_at(second, 100) == pytest.approx((_ORIGIN[0] + 10, _ORIGIN[1] + 500), abs=1e-3)
+
+
+def test_symbols_in_blocks_do_not_disturb_the_drawn_line() -> None:
+    project = build_model().project
+    doc = ezdxf.read(StringIO(_kinked(0)[0].decode()))
+    doc.blocks.new("COC").add_line((0, -5), (0, 5))
+    for n in range(3):
+        doc.modelspace().add_blockref("COC", (_ORIGIN[0] - 10 * n, _ORIGIN[1]), dxfattribs={"layer": "TIM_TUYEN"})
+    data = _bytes(doc)
+    assert parse_dxf(data, project).alignment == parse_dxf(_kinked(0)[0], project).alignment
+    plan = read_dxf_plan(data, project)
+    assert plan.default_layer and (plan.candidates[0].part, len(plan.candidates)) == (1, 4)
+    assert parse_dxf(data, project, part=2).alignment.horizontal[0].length == pytest.approx(10)
+
+
+def test_oversized_blocks_are_skipped_quickly_and_reported() -> None:
+    project = build_model().project
+    doc = _block_doc()
+    doc.blocks.new("B0").add_line((0, 0), (1, 0))
+    for level in range(1, 7):  # khối lồng nhau, 10 lần mỗi tầng: một triệu nét
+        block = doc.blocks.new(f"B{level}")
+        for n in range(10):
+            block.add_blockref(f"B{level - 1}", (n, 0))
+    for _ in range(50):
+        doc.modelspace().add_blockref("B6", (0, 0))
+    doc.modelspace().add_blockref("B0", (0, 0), dxfattribs={"row_count": 30000, "column_count": 30000, "row_spacing": 1})
+    data, began = _bytes(doc), perf_counter()
+    plan = read_dxf_plan(data, project)
+    assert perf_counter() - began < 20
+    assert plan.default_layer
+    assert any("Bỏ qua 51 khối" in w for w in plan.warnings)
+
+
+def test_external_references_are_reported() -> None:
+    doc = _block_doc()
+    doc.add_xref_def("nen.dwg", "NEN")
+    doc.modelspace().add_blockref("NEN", (0, 0))
+    plan = read_dxf_plan(_bytes(doc), build_model().project)
+    assert any("1 tệp ngoài (XREF)" in w for w in plan.warnings) and plan.default_layer
+
+
+def test_block_budget_is_kept_for_the_centreline(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.drawing.parsers.dxf._MAX_BLOCK_ENTITIES", 100)
+    project = build_model().project
+
+    def plan(big: int, small: int):
+        doc = ezdxf.new()
+        for name, lines in ("LON", 200), ("CAY", 1):
+            block = doc.blocks.new(name)
+            for n in range(lines):
+                block.add_line((0, 3 * n), (1, 3 * n), dxfattribs={"layer": name})
+        for name, count in ("LON", big), ("CAY", small):
+            for n in range(count):
+                doc.modelspace().add_blockref(name, (5 * n, 0))
+        source = _block_doc()
+        doc.blocks.new("TUYEN").add_foreign_entity(source.blocks.get("TUYEN")[0])
+        doc.modelspace().add_blockref("TUYEN", _ORIGIN, dxfattribs={"layer": "TIM_TUYEN"})
+        return read_dxf_plan(_bytes(doc), project)
+
+    # Ký hiệu chèn nhiều lần dùng hết hạn mức thì tim tuyến, chèn một lần và nằm cuối tệp, vẫn được đọc.
+    assert plan(0, 80).default_layer
+    # Khối quá lớn chèn nhiều lần chỉ tốn công một lần, không lấy hết phần của khối khác.
+    found = plan(25, 26)
+    assert any(c.layer == "CAY" for c in found.candidates) and any("Bỏ qua 25 khối" in w for w in found.warnings)
