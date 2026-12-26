@@ -2,7 +2,7 @@
 
 from cmath import exp
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from heapq import nlargest
 from io import BytesIO
@@ -16,18 +16,23 @@ import numpy as np
 from app.drawing.geo import from_wgs84, in_vietnam, to_wgs84
 from app.drawing.geometry import point_at, sample_stations
 from app.drawing.models import Alignment, Arc, Horizontal, Line, Project, RoadModel, Source, Spiral
+from app.drawing.parsers.tangent_fit import fit_tangent
 from ezdxf import recover
 from ezdxf.entities import Arc as DxfArc
-from ezdxf.entities import DXFEntity, Insert, LWPolyline, Polyline
+from ezdxf.entities import DXFEntity, Ellipse, Insert, LWPolyline, Polyline
 from ezdxf.entities import Line as DxfLine
-from ezdxf.math import Vec2
+from ezdxf.entities import Spline as DxfSpline
+from ezdxf.math import BSpline, Vec2
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 from pyproj.exceptions import ProjError
+from scipy.optimize import least_squares
 from scipy.spatial import cKDTree
 
 _TOL = 0.01
 # Tham số hình học của bộ đọc, giả định minh họa, chưa duyệt. Không phải ngưỡng tiêu chuẩn.
 _SPIRAL_TOL = 0.05  # m, đường cong chuyển tiếp ước tính lệch nét quá mức này thì giữ nguyên dây cung
+_MAX_CURVES = 200  # số nét SPLINE và ELLIPSE tối đa đọc trên một lớp
+_EXACT = 0.002  # m, đường SPLINE lệch đường thẳng hoặc cung tròn chưa tới mức này thì coi là đúng dạng đó
 _KINK_DEG = 0.1  # góc gãy nhỏ hơn thì không báo, tuyến vẫn bám nét
 _NODES, _WEIGHTS = np.polynomial.legendre.leggauss(24)
 _PLAN_ONLY = "DXF chỉ có bình đồ: chưa kiểm trắc dọc và mặt cắt"
@@ -48,13 +53,35 @@ class _Segment:
     end: Vec2
     length: float
     turn: float = 0  # Radian có dấu, dương khi rẽ trái.
+    curve: BSpline | None = None  # nét SPLINE hoặc ELLIPSE chưa đổi thành thẳng, cung (xem `_resolve`)
 
     @property
     def heading(self) -> float:
         return (self.end - self.start).angle - self.turn / 2
 
     def reverse(self) -> "_Segment":
-        return _Segment(self.end, self.start, self.length, -self.turn)
+        return _Segment(self.end, self.start, self.length, -self.turn, self.curve and self.curve.reverse())
+
+
+def _measured(curve: BSpline) -> tuple[np.ndarray, np.ndarray]:
+    """Tham số và chiều dài cộng dồn tương ứng, chia nhỏ từng nhịp nút."""
+    knots = np.unique(np.asarray(curve.knots(), dtype=float))
+    t = np.unique(np.concatenate([np.linspace(a, b, 17) for a, b in pairwise(knots)]))
+    half = np.diff(t) / 2
+    at = (t[:-1] + half)[:, None] + half[:, None] * np.array([-sqrt(0.6), 0, sqrt(0.6)])
+    speed = np.array([Vec2(d[1]).magnitude for d in curve.derivatives(at.ravel(), 1)]).reshape(at.shape)
+    return t, np.concatenate([[0], np.cumsum(half * (speed @ [5 / 9, 8 / 9, 5 / 9]))])
+
+
+def _curve_segment(entity: DxfSpline | Ellipse) -> _Segment | None:
+    tool = entity.construction_tool()
+    curve = tool if isinstance(tool, BSpline) else BSpline.from_ellipse(tool)
+    start, end = Vec2(curve.point(0)), Vec2(curve.point(curve.max_t))
+    length = float(_measured(curve)[1][-1])
+    if not isfinite(length):
+        raise ValueError
+    # Nét khép kín không thể là tim tuyến.
+    return _Segment(start, end, length, 0, curve) if start.distance(end) > _TOL else None
 
 
 def _entity_segments(entity: DXFEntity) -> Iterator[_Segment]:
@@ -96,16 +123,43 @@ class _Layer:
     inside: list[_Segment] = field(default_factory=list)  # nét nằm trong khối
 
     def lines(self) -> list[_Segment]:
-        """Nét dùng khi người dùng không chỉ rõ cụm: ưu tiên nét vẽ trực tiếp, không trộn với ký hiệu trong khối."""
-        return self.direct or self.inside
+        """Nét dùng khi người dùng không chỉ rõ cụm: ưu tiên nét vẽ trực tiếp, không trộn với ký hiệu trong khối.
+
+        Nét SPLINE rời khỏi tuyến không làm hỏng tuyến đã nối liền bằng các nét còn lại.
+        """
+        for segments in sorted((self.direct, self.inside), key=lambda s: not _plain(s)):
+            plain = _plain(segments)
+            if len(plain) < len(segments) and not _continuous(segments) and _continuous(plain):
+                return plain
+            if segments:
+                return segments
+        return []
 
     def groups(self) -> "list[list[_Segment]]":
-        """Các cụm nét liền; cụm vẽ trực tiếp đứng trước để số thứ tự đã lưu của dự án cũ không đổi."""
-        return [
+        """Các cụm nét liền; cụm vẽ trực tiếp đứng trước để số thứ tự đã lưu của dự án cũ không đổi.
+
+        Cụm có nét SPLINE đứng sau cùng, cũng vì lý do đó.
+        """
+        both = [[s for s in part if isfinite(s.length) and s.length > 0] for part in (self.direct, self.inside)]
+        plain = [group for segments in both for group in _groups(_plain(segments))]
+        return plain + [
             group
-            for segments in (self.direct, self.inside)
-            for group in _groups([s for s in segments if isfinite(s.length) and s.length > 0])
+            for segments in both
+            if any(s.curve for s in segments)
+            for group in _groups(segments)
+            if any(s.curve for s in group)
         ]
+
+
+def _plain(segments: list[_Segment]) -> list[_Segment]:
+    return [s for s in segments if not s.curve]
+
+
+def _continuous(segments: list[_Segment]) -> bool:
+    try:
+        return bool(_chain(segments))
+    except ValueError:
+        return False
 
 
 @dataclass
@@ -113,6 +167,7 @@ class _Drawing:
     layers: dict[str, _Layer]
     skipped: int = 0  # khối chưa đọc hết
     external: int = 0  # bản vẽ tham chiếu ngoài, nét không có trong tệp
+    notes: list[str] = field(default_factory=list)  # nét cong không đọc
 
     def segments(self) -> Iterator[_Segment]:
         for layer in self.layers.values():
@@ -157,6 +212,7 @@ def _block_entities(insert: Insert, room: int) -> tuple[list[tuple[str, DXFEntit
 def _read(doc: ezdxf.document.Drawing, limit: float = inf) -> _Drawing:
     """Gom nét theo lớp. Khối ít lần chèn đọc trước, vì tim tuyến không phải ký hiệu lặp lại."""
     drawing = _Drawing({})
+    curves: dict[str, list[tuple[bool, DxfSpline | Ellipse]]] = defaultdict(list)  # kèm: nét vẽ trực tiếp hay trong khối
     inserts: list[Insert] = []
     total = 0
 
@@ -166,6 +222,9 @@ def _read(doc: ezdxf.document.Drawing, limit: float = inf) -> _Drawing:
     for entity in doc.modelspace():
         if isinstance(entity, Insert):
             inserts.append(entity)
+            continue
+        if isinstance(entity, (DxfSpline, Ellipse)):
+            curves[entity.dxf.layer].append((True, entity))
             continue
         for segment in _entity_segments(entity):
             total += 1
@@ -185,6 +244,7 @@ def _read(doc: ezdxf.document.Drawing, limit: float = inf) -> _Drawing:
             try:
                 found, seen = _block_entities(insert, room)
                 lines = [(on, list(_entity_segments(entity))) for on, entity in found or ()]
+                bent = [(on, entity) for on, entity in found or () if isinstance(entity, (DxfSpline, Ellipse))]
             except (ezdxf.DXFError, ArithmeticError, ValueError, TypeError):
                 found, seen = None, 1
             # Khối quá lớn chỉ thử một lần và vẫn tính một phần công, để tệp cố ý phình to không làm treo máy.
@@ -196,6 +256,27 @@ def _read(doc: ezdxf.document.Drawing, limit: float = inf) -> _Drawing:
         for on, segments in lines:
             if segments:
                 layer(on).inside.extend(segments)
+        for on, entity in bent:
+            curves[on].append((False, entity))
+    for name, entities in curves.items():
+        if len(entities) > _MAX_CURVES:  # đường đồng mức, cây xanh: đọc hết thì rất chậm mà không phải tim tuyến
+            drawing.notes.append(
+                f"Lớp {name} có {len(entities)} nét SPLINE hoặc ELLIPSE nên không đọc các nét đó. "
+                "Nếu tim tuyến nằm trong lớp này, hãy chuyển nó sang lớp riêng."
+            )
+            continue
+        broken = 0
+        for direct, entity in entities:
+            try:
+                segment = _curve_segment(entity)
+            except (ezdxf.DXFError, ArithmeticError, ValueError, TypeError, IndexError):
+                broken += 1
+                continue
+            if segment:
+                on = layer(name)
+                (on.direct if direct else on.inside).append(segment)
+        if broken:
+            drawing.notes.append(f"Lớp {name} có {broken} nét SPLINE hoặc ELLIPSE bị lỗi, không đọc được.")
     return drawing
 
 
@@ -286,6 +367,8 @@ def _outline(chain: list[_Segment]) -> list[Vec2]:
             for n in range(1, steps):
                 half = part.turn * n / steps / 2
                 points.append(part.start + Vec2.from_angle(part.heading + half, 2 * radius * sin(half)))
+        elif part.curve:
+            points += [Vec2(p) for p in part.curve.points(np.linspace(0, part.curve.max_t, 42)[1:-1])]
         points.append(part.end)
     step = ceil(len(points) / 400)
     return [*points[:-1:step], points[-1]]
@@ -348,11 +431,14 @@ class _TooLarge(Exception):
     pass
 
 
-def _open(source: bytes) -> ezdxf.document.Drawing:
+def _open(source: bytes) -> tuple[ezdxf.document.Drawing, list[str]]:
+    """Bản vẽ và cảnh báo về các nét cong mà bộ đọc đã phải xóa vì hỏng."""
     doc, auditor = recover.read(BytesIO(source))
     if auditor.has_errors:
         raise ValueError
-    return doc
+    removed = sum(fix.message.startswith(("Removed SPLINE", "Removed ELLIPSE")) for fix in auditor.fixes)
+    note = f"Tệp có {removed} nét SPLINE hoặc ELLIPSE bị lỗi, đã bỏ qua. Hãy đối chiếu tim tuyến với bản vẽ."
+    return doc, [note] if removed else []
 
 
 def _lonlat(crs: str, points: list[Vec2]) -> list[tuple[float, float]] | None:
@@ -368,6 +454,14 @@ def _swap(p: Vec2) -> Vec2:
     return Vec2(p.y, p.x)
 
 
+def _moved(s: _Segment, move: Callable[[Vec2], Vec2], scale: float, sign: int = 1) -> _Segment:
+    """Nét sau phép đồng dạng `move`."""
+    curve = s.curve and BSpline(
+        [move(Vec2(p)) for p in s.curve.control_points], s.curve.order, s.curve.knots(), s.curve.weights() or None
+    )
+    return _Segment(move(s.start), move(s.end), s.length * scale, sign * s.turn, curve)
+
+
 @dataclass(frozen=True)
 class _Frame:
     """Cách đưa tọa độ bản vẽ về mét theo trục Đông, Bắc."""
@@ -376,10 +470,14 @@ class _Frame:
     swapped: bool = False
 
     def apply(self, segments: list[_Segment]) -> list[_Segment]:
-        k = self.scale
-        if self.swapped:  # đổi chỗ hai trục là phép lật nên chiều rẽ cũng đảo
-            return [_Segment(_swap(s.start) * k, _swap(s.end) * k, s.length * k, -s.turn) for s in segments]
-        return segments if k == 1 else [_Segment(s.start * k, s.end * k, s.length * k, s.turn) for s in segments]
+        k, sign = self.scale, -1 if self.swapped else 1  # đổi chỗ hai trục là phép lật nên chiều rẽ cũng đảo
+        if k == 1 and not self.swapped:
+            return segments
+
+        def move(p: Vec2) -> Vec2:
+            return (_swap(p) if self.swapped else p) * k
+
+        return [_moved(s, move, k, sign) for s in segments]
 
 
 def _frame(units: int, crs: str, segments: Iterable[_Segment]) -> tuple[_Frame, list[str]]:
@@ -448,13 +546,13 @@ def _placed(chain: list[_Segment], crs: str, place: DxfPlacement) -> tuple[list[
         f"chênh {(picked - drawn) / drawn * 100:+.2f}%. Tuyến giữ đúng chiều dài bản vẽ, không co giãn theo hai điểm."
         + (" Người dùng đã lật hình vì bản vẽ ghi X là hướng Bắc." if place.swap_axes else "")
     )
-    return [_Segment(move(s.start), move(s.end), s.length * place.unit_m, s.turn) for s in chain], note
+    return [_moved(s, move, place.unit_m) for s in chain], note
 
 
 def read_dxf_plan(data: bytes, project: Project) -> DxfPlan:
     """Liệt kê các nét liền trên mọi lớp để người dùng chọn tim tuyến. Không tự kết luận nét nào là tim."""
     try:
-        doc = _open(data)
+        doc, damaged = _open(data)
         drawing = _read(doc, _MAX_SEGMENTS)
     except _TooLarge:
         raise ValueError(
@@ -464,11 +562,16 @@ def read_dxf_plan(data: bytes, project: Project) -> DxfPlan:
         raise ValueError("Không đọc được DXF, hãy kiểm tra tệp và số liệu.") from exc
     frame, units = _frame(doc.units, project.crs, drawing.segments())
     drawing.apply(frame)
-    warnings = list(units)
+    warnings = [*units, *damaged, *drawing.notes]
     found: list[tuple[float, DxfCandidate, list[_Segment]]] = []
     ready = False
     for layer in drawing.layers.values():
-        for n, group in enumerate(layer.groups(), start=1):
+        groups = layer.groups()
+        # Đoạn thẳng, cung đã nằm trong một tuyến có SPLINE thì không liệt kê riêng nữa.
+        joined = {id(s) for g in groups if any(p.curve for p in g) and _continuous(g) for s in g}
+        for n, group in enumerate(groups, start=1):
+            if not any(s.curve for s in group) and id(group[0]) in joined:
+                continue
             try:
                 chain = _chain(group)
             except ValueError:
@@ -517,6 +620,185 @@ def read_dxf_plan(data: bytes, project: Project) -> DxfPlan:
     return DxfPlan(
         default_layer=ready, candidates=[c for _, c, _ in found[:_MAX_CANDIDATES]], warnings=warnings
     )
+
+
+def _resolve(chain: list[_Segment], warnings: list[str]) -> list[_Segment]:
+    """Đổi nét SPLINE, ELLIPSE thành đoạn thẳng, cung tròn hoặc dây cung của đường cong chuyển tiếp. Tọa độ bằng mét."""
+    simple = [_simple(s) if s.curve else s for s in chain]
+    out: list[_Segment] = []
+    sta = 0.0
+    for i, part in enumerate(simple):
+        if not part.curve:
+            out.append(part)
+            sta += part.length
+            continue
+        before, after = simple[i - 1] if i else None, simple[i + 1] if i + 1 < len(simple) else None
+        out += _transition(part, before, after) or _whole_curve(part, before, sta, warnings) or _pieces(part, sta, warnings)
+        sta += part.length
+    return out
+
+
+def _along(part: _Segment, count: int) -> tuple[np.ndarray, np.ndarray]:
+    """`count` + 1 điểm cách đều theo chiều dài, và hướng tiếp tuyến ở hai đầu."""
+    t, total = _measured(part.curve)
+    rows = part.curve.derivatives(np.interp(np.linspace(0, total[-1], count + 1), total, t), 1)
+    rows = [[Vec2(v) for v in row] for row in rows]
+    return np.array([tuple(p) for p, _ in rows]), np.array([rows[0][1].angle, rows[-1][1].angle])
+
+
+def _simple(part: _Segment) -> _Segment:
+    """Đoạn thẳng hoặc cung tròn nếu nét đúng là dạng đó, nếu không thì trả lại nguyên nét."""
+    points, _ = _along(part, 64)
+    a, b = points[0], points[-1]
+    chord = b - a
+    size = float(np.hypot(*chord))
+    off = ((points - a) @ [-chord[1], chord[0]]) / size
+    if np.abs(off).max() <= _EXACT:
+        return _Segment(part.start, part.end, size)
+    rise = float(off[32])  # độ vồng ở giữa, dương khi cung nằm bên trái dây
+    if not rise:
+        return part
+    radius = (size**2 / 4 + rise**2) / (2 * abs(rise))
+    normal = np.array([-chord[1], chord[0]]) / size
+    center = points[32] - normal * radius * np.sign(rise)
+    if np.abs(np.hypot(*(points - center).T) - radius).max() > _EXACT:
+        return part
+    return _Segment(part.start, part.end, part.length, -float(np.sign(rise)) * part.length / radius)
+
+
+def _transition(part: _Segment, before: _Segment | None, after: _Segment | None) -> list[_Segment] | None:
+    """Dây cung của clothoid nối đường thẳng với đúng một cung kề, nếu nét bám clothoid đó trong dung sai."""
+    arcs = [s for s in (before, after) if s and s.turn]
+    if len(arcs) != 1:
+        return None
+    count = max(3, ceil(part.length / 2))
+    points, (angle, _) = _along(part, count)
+    angle = _heading_after(before, angle)
+    step, bend = part.length / count, arcs[0].turn / arcs[0].length
+    k, rate = (bend, -bend / part.length) if arcs[0] is before else (0.0, bend / part.length)
+    _, _, chords = _spiral_chords(_xy(part.start), angle, k, rate, step, count)
+    drawn = [_xy(c.end) for c in chords]
+    if max(abs(p - complex(*q)) for p, q in zip(drawn, points[1:], strict=True)) > _SPIRAL_TOL / 2:
+        return None
+    return chords
+
+
+def _heading_after(before: _Segment | None, angle: float) -> float:
+    """Hướng cuối của nét trước. SPLINE vẽ qua các điểm thường sai hướng ở đầu mút, nét thẳng và cung thì không."""
+    if before is None or before.curve:
+        return angle
+    known = before.heading + before.turn
+    return known if abs(remainder(known - angle, tau)) < radians(2) else angle
+
+
+def _spiral_chords(
+    at: complex, angle: float, k: float, rate: float, step: float, count: int
+) -> tuple[complex, float, list[_Segment]]:
+    chords = []
+    for _ in range(count):
+        ahead, angle = _advance(at, angle, k, rate, step)
+        k += rate * step
+        a, b = Vec2(at.real, at.imag), Vec2(ahead.real, ahead.imag)
+        chords.append(_Segment(a, b, a.distance(b)))
+        at = ahead
+    return at, angle, chords
+
+
+def _whole_curve(part: _Segment, before: _Segment | None, sta: float, warnings: list[str]) -> list[_Segment] | None:
+    """Một nét vẽ trọn đường cong: thẳng, chuyển tiếp, cung tròn, chuyển tiếp, thẳng (phần nào cũng có thể vắng)."""
+    total = part.length
+    points, (first, last) = _along(part, 128)
+    first = _heading_after(before, first)
+    # Tổng góc đổi hướng cộng theo từng dây, để cung quá nửa vòng không bị hiểu ngược chiều.
+    steps = np.diff(points, axis=0) @ [1, 1j]
+    drift = [remainder(np.angle(steps[0]) - first, tau), remainder(last - np.angle(steps[-1]), tau)]
+    turn = float(np.angle(steps[1:] / steps[:-1]).sum() + sum(drift))
+    if abs(turn) < 1e-4:
+        return None
+    drawn = points @ [1, 1j]
+    at = np.linspace(0, total, len(points))
+
+    def build(shares: np.ndarray, bend: float) -> np.ndarray:
+        """Vị trí dọc nét khi độ cong là hình thang có các mốc theo tỉ lệ `shares`."""
+        marks = np.concatenate([[0], np.cumsum(shares)]) * total
+        fine = np.linspace(0, total, 1025)
+        k = np.interp(fine, marks[1:5], [0, 1, 1, 0], left=0, right=0) if shares[1] > 0 or shares[3] > 0 else (
+            ((fine >= marks[1]) & (fine <= marks[4])).astype(float))
+        h = fine[1]
+        angle = first + bend * np.concatenate([[0], np.cumsum((k[1:] + k[:-1]) / 2)]) * h
+        middle = (angle[1:] + angle[:-1]) / 2
+        path = np.concatenate([[0], np.cumsum(np.exp(1j * middle))]) * h
+        return drawn[0] + np.interp(at, fine, path.real) + 1j * np.interp(at, fine, path.imag)
+
+    def split(v: np.ndarray) -> np.ndarray:
+        """Năm tỉ lệ chiều dài không âm, tổng bằng 1."""
+        size = np.concatenate([v[:4] ** 2, [0.0]])
+        size = size / max(1.0, size.sum() / 0.98)
+        size[4] = 1 - size.sum()
+        return size[[0, 1, 4, 2, 3]]
+
+    def miss(v: np.ndarray) -> np.ndarray:
+        gap = build(split(v), v[4] / total) - drawn
+        return np.concatenate([gap.real, gap.imag])
+
+    best = None
+    for guess in ([0.05, 0.4, 0.4, 0.05], [0.4, 0.4, 0.4, 0.4], [0.05, 0.05, 0.05, 0.05]):
+        fit = least_squares(miss, [*guess, turn * 1.3], x_scale=[1, 1, 1, 1, abs(turn)], max_nfev=60)
+        if best is None or fit.cost < best.cost:
+            best = fit
+        if np.abs(best.fun).max() < _SPIRAL_TOL / 5:
+            break
+    lengths = split(best.x) * total
+    lengths[lengths < 0.5] = 0  # đoạn chưa tới nửa mét chỉ là phần dư của phép khớp
+    lengths[2] += total - lengths.sum()
+    bend = float(best.x[4] / total)
+    spot, angle, out = _xy(part.start), first, []
+    for kind, length in enumerate(lengths):
+        if not length:
+            continue
+        if kind in (1, 3):
+            count = max(3, ceil(length / 2))
+            k, rate = (0.0, bend / length) if kind == 1 else (bend, -bend / length)
+            spot, angle, chords = _spiral_chords(spot, angle, k, rate, length / count, count)
+            out += chords
+        else:
+            k = bend if kind == 2 else 0.0
+            ahead, angle = _advance(spot, angle, k, 0, length)
+            out.append(_Segment(Vec2(spot.real, spot.imag), Vec2(ahead.real, ahead.imag), length, k * length))
+            spot = ahead
+    # Đo lại trên hình thật sự dùng, sau khi đã bỏ các đoạn quá ngắn.
+    offset = max(
+        float(np.abs(build(lengths / total, bend) - drawn).max()), Vec2(spot.real, spot.imag).distance(part.end)
+    )
+    if offset > _SPIRAL_TOL:
+        return None
+    parts = [f"{name} {length:.1f} m" for name, length in zip(
+        ("đoạn thẳng", "chuyển tiếp", "cung tròn", "chuyển tiếp", "đoạn thẳng"), lengths, strict=True) if length]
+    warnings.append(_guessed(sta, part.length, ", ".join(parts), offset, 1 / abs(bend)))
+    return out
+
+
+def _guessed(sta: float, length: float, what: str, offset: float, radius: float | None) -> str:
+    note = f", bán kính nhỏ nhất {radius:.1f} m" if radius else ""
+    return (
+        f"Lý trình {sta:g} m: nét SPLINE hoặc ELLIPSE dài {length:.1f} m được đổi thành {what}; lệch nét vẽ tối đa "
+        f"{offset:.3f} m{note}. Bán kính là số suy ra, không phải số ghi trên bản vẽ."
+    )
+
+
+def _pieces(part: _Segment, sta: float, warnings: list[str]) -> list[_Segment]:
+    """Nét cong tự do: khớp thành đoạn thẳng và cung tròn, bán kính là số suy ra nên phải báo."""
+    points, _ = _along(part, min(600, max(40, ceil(part.length / 2))))
+    found = fit_tangent(points, _SPIRAL_TOL)
+    if found is None:
+        raise ValueError(
+            f"Nét SPLINE hoặc ELLIPSE ở lý trình {sta:.0f} m cong tự do, không đổi được thành đoạn thẳng và cung tròn. "
+            "Hãy vẽ lại tim tuyến bằng LINE, ARC hoặc POLYLINE."
+        )
+    arcs = [1 / abs(p.curvature) for p in found if p.curvature]
+    what, offset = f"{len(found)} đoạn thẳng và cung tròn", max(p.residual for p in found)
+    warnings.append(_guessed(sta, part.length, what, offset, min(arcs, default=None)))
+    return [_Segment(Vec2(p.start), Vec2(p.end), p.length, p.length * p.curvature) for p in found]
 
 
 def _deflection(a: _Segment, b: _Segment) -> float:
@@ -684,7 +966,7 @@ def parse_dxf(
             data = path.read_bytes()
         else:
             data = source if isinstance(source, bytes) else source.read()
-        doc = _open(data.encode() if isinstance(data, str) else data)
+        doc, damaged = _open(data.encode() if isinstance(data, str) else data)
         drawing = _read(doc)
         frame, units = _frame(doc.units, project.crs if project else crs or "", drawing.segments())
         drawing.apply(frame)
@@ -698,7 +980,10 @@ def parse_dxf(
         if not 1 <= part <= len(groups):
             raise ValueError(f"Lớp {layer} không có nét số {part}.")
         parts = groups[part - 1]
-    warnings = [_PLAN_ONLY, *units]
+    mine = f"lớp {layer} có ".casefold()
+    warnings = [_PLAN_ONLY, *units, *damaged, *(n for n in drawing.notes if n.casefold().startswith(mine))]
+    if part is None and (loose := sum(bool(s.curve) for s in [*chosen.direct, *chosen.inside]) - sum(bool(s.curve) for s in parts)):
+        warnings.append(f"Lớp {layer} còn {loose} nét SPLINE hoặc ELLIPSE không nối với tuyến, không được dùng.")
     if part is not None or layer.casefold() != DEFAULT_LAYER.casefold():
         warnings.append(
             f"Tim tuyến do người dùng chọn: lớp {layer}, nét số {part or 1}. Cần đối chiếu với bản vẽ gốc."
@@ -718,6 +1003,7 @@ def parse_dxf(
         chain, note = _placed(chain, project.crs, place)
         warnings = [w for w in warnings if w not in units] + [note]
     warnings.extend(_place_warning(project, _outline(chain)))
+    chain = _resolve(chain, warnings)
     return RoadModel(
         project=project,
         alignment=Alignment(
