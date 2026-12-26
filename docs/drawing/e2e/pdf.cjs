@@ -188,8 +188,18 @@ trailer<</Root 1 0 R>>
     assert.match(await table.nth(1).innerText(), /Cung trái\s+1[789]\d,\d+\s+30[0-4],\d/);
     assert.match(await table.nth(3).innerText(), /Cung phải\s+2[123]\d,\d+\s+(69|70|71)\d,\d/);
     await shot('6-quet-ti-le');
-    await page.getByLabel('Số làn mỗi chiều').fill('2');
-    await page.getByLabel('Bề rộng làn (m)').fill('3,75');
+    // Mặt cắt đọc từ dãy kích thước: xem trước rồi mới điền.
+    const cut = page.getByTestId('section-read');
+    await cut.getByTestId('section-upload').setInputFiles(path.resolve(__dirname, '../../../samples/drawing/mat_cat_mau_gia.pdf'));
+    await cut.getByText('rộng 24 m', { exact: false }).waitFor();
+    assert.equal(await cut.locator('tbody tr').count(), 7);
+    assert.equal(await page.getByLabel('Số làn mỗi chiều').inputValue(), '', 'Chưa bấm dùng thì chưa điền');
+    await cut.scrollIntoViewIfNeeded();
+    await shot('6-mat-cat');
+    await cut.getByRole('button', { name: 'Dùng mặt cắt này' }).click();
+    for (const [label, value] of [['Số làn mỗi chiều', '2'], ['Bề rộng làn (m)', '3,75'], ['Lề mỗi bên (m)', '3'], ['Dải phân cách (m)', '1,5']])
+      assert.equal(await page.getByLabel(label, { exact: true }).inputValue(), value, label);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Trang bị tràn ngang');
     // Trắc dọc đọc từ bảng số trong PDF: xem trước rồi mới điền. Bản vẽ mẫu dài 803,17 m, tuyến ảnh dài hơn chút.
     const read = page.getByTestId('profile-read');
     await read.getByTestId('profile-upload').setInputFiles(path.resolve(__dirname, '../../../samples/drawing/binh_do_mau_gia.pdf'));

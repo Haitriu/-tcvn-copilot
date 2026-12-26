@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { confirmPdfPlan, readPdfPlan, type PdfConfirmation, type PdfElement, type PdfPlanResult } from "./api";
 import { PageTrace } from "./PageTrace";
 import { ProfileRead, type ProfileMemory } from "./ProfileRead";
+import { SectionRead, type SectionMemory } from "./SectionRead";
 import type { XY } from "./trace";
 import { leftLabel, OneWay, parseSide, RightSide, sideError, type Side } from "./RightSide";
 import { parseSections, SectionChanges, sectionsError, type SectionRow } from "./SectionChanges";
@@ -123,6 +124,7 @@ export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft }: Props
   const [taps, setTaps] = useState<XY[]>([]);
   const [wantTrace, setWantTrace] = useState(false);
   const readProfile: ProfileMemory = useRef();
+  const readSection: SectionMemory = useRef();
   const [rasterOnly, setRasterOnly] = useState(false);
   const [shownPage, setShownPage] = useState("");
   const [guessed, setGuessed] = useState(""); // tỉ lệ suy từ hai điểm trên bản đồ
@@ -271,6 +273,11 @@ export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft }: Props
         Chênh <strong>{signed(placed.picked - placed.drawn, 1)} m ({signed((placed.picked - placed.drawn) / placed.drawn * 100, 1)}%)</strong>. Tuyến giữ đúng chiều dài bản vẽ. Nếu đã bấm đúng hai đầu tuyến mà vẫn chênh nhiều, hãy xem lại tỉ lệ.</p>}
 
       <h3>Mặt cắt và trắc dọc</h3>
+      <SectionRead id={id} memory={readSection} onUse={s => {
+        const typed = (v: string) => v.replace(".", ",");
+        setOneWay(false); setLanes(s.lanes); setLaneWidth(typed(s.lane_width)); setRight(s.right);
+        setExtra(e => ({ ...e, shoulder_width: typed(s.shoulder_width), median_width: typed(s.median_width) }));
+      }}/>
       <OneWay on={oneWay} onChange={setOneWay}/>
       <div className="site-dims">
         <label>{leftLabel("Số làn mỗi chiều", right, oneWay)}<input inputMode="numeric" value={lanes} onChange={e => setLanes(e.target.value)}/></label>

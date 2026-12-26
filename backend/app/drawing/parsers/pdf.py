@@ -765,6 +765,11 @@ def _child_main() -> None:
 
             page = options["page"]
             reply = _open(data, page, lambda doc: read_profile(doc, page)).model_dump_json().encode()
+        elif "section" in options:
+            from app.drawing.parsers.pdf_section import read_section  # tránh nhập vòng
+
+            page = options["page"]
+            reply = _open(data, page, lambda doc: read_section(doc, page)).model_dump_json().encode()
         else:
             o = _Options(**options)
             sha = hashlib.sha256(data).hexdigest()

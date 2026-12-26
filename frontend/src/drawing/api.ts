@@ -281,6 +281,22 @@ export function readPdfProfile(id: string, file: File, page: string, signal: Abo
   data.append("file", file);
   return request<PdfProfile>(`${root}/${id}/pdf-profile${page ? "?page=" + encodeURIComponent(page) : ""}`, { method: "POST", body: data, signal });
 }
+export type HalfSection = { lanes: number; lane_width: number; shoulder_width: number };
+export interface PdfSection {
+  page: number;
+  strips: { width: number; count: number | null; kind: "lane" | "shoulder" | "soil" | "median" | "safety" | "sidewalk" | "other" | null; label: string | null }[];
+  total_width: number;
+  left: HalfSection | null;
+  right: HalfSection | null;
+  median_width: number | null;
+  warnings: string[];
+}
+/** Đề xuất mặt cắt ngang từ dãy kích thước trong PDF. Máy chủ không lưu gì. */
+export function readPdfSection(id: string, file: File, page: string, signal: AbortSignal) {
+  const data = new FormData();
+  data.append("file", file);
+  return request<{ sections: PdfSection[] }>(`${root}/${id}/pdf-section${page ? "?page=" + encodeURIComponent(page) : ""}`, { method: "POST", body: data, signal });
+}
 /** Hình của một trang PDF hoặc của tệp ảnh, đã xoay đúng chiều. */
 export async function pageImage(id: string, file: File, page: string, signal: AbortSignal) {
   const data = new FormData();

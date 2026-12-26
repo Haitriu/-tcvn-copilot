@@ -28,6 +28,7 @@ import {SiteMap} from "./SiteMap";
 import {PdfPlan,submitPdf,type PdfDraft} from "./PdfPlan";
 import {Library} from "./Library";
 import { buildSample, samples, type Sample } from "./samples";
+import {SectionRead} from "./SectionRead";
 import type {XY} from "./trace";
 import "./drawing.css";
 
@@ -370,6 +371,7 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
         {pdf&&<label><input type="checkbox" checked={confirmed} disabled={!pdf.body} onChange={e=>setConfirmed(e.target.checked)}/> Tôi đã đối chiếu nét tuyến, tỉ lệ, vị trí và thông số với bản vẽ.</label>}
         </>:<>
         <p>Bấm các điểm theo thứ tự từ đầu đến cuối tuyến. Tối đa 120 điểm, chiều dài 50 km.</p>
+        <SectionRead id={id} onUse={s=>{setOneWay(false);setDims(d=>({...d,lanes:s.lanes,lane_width:s.lane_width,shoulder_width:s.shoulder_width,median_width:s.median_width}));setRight(s.right);setConfirmed(false);}}/>
         <OneWay on={oneWay} onChange={on=>{setOneWay(on);setConfirmed(false);}}/>
         <div className="site-dims">
           {dimFields.filter(([key])=>!(oneWay&&key==="median_width")).map(([key,label,step])=>
