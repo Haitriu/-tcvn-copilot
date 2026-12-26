@@ -107,6 +107,7 @@ workflow_tests() {
   E2E_OUT="$(out studio)" node docs/drawing/e2e/studio.cjs
   STUDIO_PHONE=1 E2E_OUT="$(out studio)" node docs/drawing/e2e/studio.cjs
   E2E_OUT="$(out pdf)" node docs/drawing/e2e/pdf.cjs
+  E2E_OUT="$(out photo)" node docs/drawing/e2e/photo.cjs
   E2E_OUT="$(out dxf)" node docs/drawing/e2e/dxf.cjs
   E2E_OUT="$(out report)" node docs/drawing/e2e/report.cjs
   .venv/bin/python docs/drawing/e2e/make_ifc_sample.py "$tmp/ifc"

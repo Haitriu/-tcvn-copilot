@@ -246,6 +246,7 @@ export interface PdfConfirmation {
   fit_tolerance_pt?: number;
   trace?: PdfPoint[];
   scale_from_points?: boolean;
+  straightened?: { paper_mm: [number, number] | null };
   candidate: string;
   start: PdfPoint;
   toward: PdfPoint;

@@ -247,6 +247,27 @@ def test_scan_api_from_picture_to_saved_road(client: TestClient, settings: Setti
     assert json.loads((folder / "confirmation.json").read_text())["request"]["trace"] == [pytest.approx(p) for p in TAPS]
 
 
+def test_straightened_photo_is_declared(client: TestClient, settings: Settings) -> None:
+    """Tệp lưu lại không phải ảnh gốc, nên báo cáo phải nói ảnh đã nắn và khổ giấy do ai chọn."""
+    project = client.post("/drawing/projects", json=PROJECT.model_dump(mode="json")).json()["id"]
+    body = _request().model_dump(mode="json")
+
+    def confirm(flat: dict | None):
+        return client.post(
+            f"/drawing/projects/{project}/pdf-plan/confirm",
+            files={"file": ("quet.jpg", SCAN, "image/jpeg")},
+            data={"confirmation": json.dumps(body | {"straightened": flat})},
+        )
+
+    def notes(flat: dict | None) -> list[str]:
+        return [w for w in confirm(flat).json()["warnings"] if "nắn phẳng" in w]
+
+    assert notes(None) == []
+    assert "khổ 420 × 297 mm" in notes({"paper_mm": [420, 297]})[0]
+    assert "không rõ cỡ giấy" in notes({"paper_mm": None})[0]
+    assert confirm({"paper_mm": [420, 0]}).status_code == 422
+
+
 def test_full_circle_of_headings() -> None:
     """Tuyến quay hơn nửa vòng: hướng vẫn liên tục, không nhảy 360 độ."""
     points = _path([(80, 0), (100 * pi * 1.3, 1 / 100), (80, 0)], (0, 0), 2.5)[::4]

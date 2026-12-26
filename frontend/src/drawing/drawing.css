@@ -180,6 +180,7 @@ main:has(.pdf-plan) { max-width: 1500px; }
 .page-sheet polyline { fill: none; stroke: #ec3055; stroke-width: 3; opacity: .8; vector-effect: non-scaling-stroke; }
 .page-sheet i { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; border: 2px solid #ec3055; background: #fffc; color: #a3122f; font: 700 12px/18px sans-serif; text-align: center; box-sizing: border-box; pointer-events: none; }
 .page-trace .tools button { min-width: 44px; min-height: 44px; }
+.page-trace :is(select, input) { min-height: 44px; }
 .pdf-check { background: #eef5fc; border-radius: 8px; padding: 8px 10px; font-size: 14px; }
 .pdf-missing { color: #7a4b00; font-size: 14px; }
 .pdf-bad { color: var(--err); font-weight: 600; }

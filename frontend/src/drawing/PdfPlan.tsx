@@ -3,6 +3,8 @@ import { confirmPdfPlan, readPdfPlan, type PdfConfirmation, type PdfElement, typ
 import { PageTrace } from "./PageTrace";
 import { ProfileRead, type ProfileMemory } from "./ProfileRead";
 import { SectionRead, type SectionMemory } from "./SectionRead";
+import { FlattenPhoto } from "./FlattenPhoto";
+import type { Paper } from "./straighten";
 import type { XY } from "./trace";
 import { leftLabel, OneWay, parseSide, RightSide, sideError, type Side } from "./RightSide";
 import { parseSections, SectionChanges, sectionsError, type SectionRow } from "./SectionChanges";
@@ -98,10 +100,15 @@ function PointInput({ label, value, onPoint }: { label: string; value?: XY; onPo
   </label>;
 }
 
+/** Ảnh gốc và khổ giấy khi tệp đang dùng là ảnh đã nắn phẳng. */
+export interface Flat { original: File; paper: Paper }
+
 interface Props {
   id: string;
   file?: File;
   onFile: (file: File) => void;
+  flat?: Flat;
+  onFlat: (file: File, flat?: Flat) => void;
   anchors: XY[];
   onAnchors: (points: XY[]) => void;
   onDraft: (draft: PdfDraft | null) => void;
@@ -110,7 +117,7 @@ interface Props {
 const extraFields = [["shoulder_width", "Lề mỗi bên (m)", 10], ["median_width", "Dải phân cách (m)", 50], ["crown_pct", "Dốc ngang ra hai mép (%)", 10]] as const;
 const noExtra = { shoulder_width: "", median_width: "", crown_pct: "" };
 
-export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft }: Props) {
+export function PdfPlan({ id, file, onFile, flat, onFlat, anchors, onAnchors, onDraft }: Props) {
   const [form, setForm] = useState(empty);
   const [applied, setApplied] = useState(empty);
   const [plan, setPlan] = useState<PdfPlanResult>();
@@ -126,6 +133,7 @@ export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft }: Props
   const readProfile: ProfileMemory = useRef();
   const readSection: SectionMemory = useRef();
   const [rasterOnly, setRasterOnly] = useState(false);
+  const [tilted, setTilted] = useState(false);
   const [shownPage, setShownPage] = useState("");
   const [guessed, setGuessed] = useState(""); // tỉ lệ suy từ hai điểm trên bản đồ
 
@@ -206,14 +214,14 @@ export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft }: Props
       file, line: placed?.line ?? [],
       body: missing.length ? null : {
         page: plan.page, scale: optional(applied.scale), layer: applied.layer.trim() || null, color: applied.color.trim() || null,
-        width: optional(applied.width), ...(applied.trace ? { trace: taps, scale_from_points: !!guessed && applied.scale === guessed } : {}), ...(applied.fit_tolerance_pt.trim() ? { fit_tolerance_pt: num(applied.fit_tolerance_pt) } : {}),
+        width: optional(applied.width), ...(applied.trace ? { trace: taps, scale_from_points: !!guessed && applied.scale === guessed, ...(flat ? { straightened: { paper_mm: flat.paper } } : {}) } : {}), ...(applied.fit_tolerance_pt.trim() ? { fit_tolerance_pt: num(applied.fit_tolerance_pt) } : {}),
         candidate: main.id, start: anchors[0], toward: anchors[1], lanes: num(lanes), lane_width: num(laneWidth),
         shoulder_width: extra.shoulder_width.trim() ? num(extra.shoulder_width) : 0, median_width: !oneWay && extra.median_width.trim() ? num(extra.median_width) : 0,
         crown_pct: extra.crown_pct.trim() ? num(extra.crown_pct) : 0, one_way: oneWay,
         right: oneWay ? null : parseSide(right), section_changes: oneWay ? [] : parseSections(sections), profile,
       },
     };
-  }, [file, plan, main, placed, missing, applied, taps, guessed, anchors, lanes, laneWidth, extra, right, oneWay, sections, profile]);
+  }, [file, flat, plan, main, placed, missing, applied, taps, guessed, anchors, lanes, laneWidth, extra, right, oneWay, sections, profile]);
   useEffect(() => { onDraft(draft); }, [draft, onDraft]);
   useEffect(() => () => onDraft(null), [onDraft]);
 
@@ -244,7 +252,10 @@ export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft }: Props
     {error && <p className="msg bad" role="alert">{error}</p>}
     {rasterOnly && !isPicture(file) && <p className="msg warning" role="status" data-testid="pdf-no-vector">
       <strong>Trang này là bản quét hoặc chỉ có hình, không có nét vẽ đọc được.</strong> Hãy chỉ nét tim tuyến trên hình bên dưới{(plan?.page_count ?? 1) > 1 && ", hoặc chọn trang khác"}.</p>}
-    {tracing && <PageTrace id={id} file={file!} page={isPicture(file) ? "" : shownPage} points={taps} line={tracedLine} busy={reading} onPoints={changeTaps} onTrace={runTrace}/>}
+    {isPicture(file) && !tilted && (flat ? <p className="pdf-check" data-testid="straightened">Đang dùng ảnh đã nắn phẳng{flat.paper ? ` theo khổ ${flat.paper.map(v => fmt(v, 0)).join(" × ")} mm. Nhập tỉ lệ ghi trên bản vẽ là dùng được` : ", chưa rõ cỡ giấy nên tỉ lệ phải tính từ hai điểm trên bản đồ"}. <button type="button" className="s" onClick={() => onFlat(flat.original)}>Quay lại ảnh gốc</button></p> :
+      <div className="row tools"><button type="button" className="s" onClick={() => setTilted(true)}>Ảnh chụp nghiêng? Nắn phẳng</button></div>)}
+    {tilted && <FlattenPhoto file={file!} onCancel={() => setTilted(false)} onDone={(next, paper) => onFlat(next, { original: file!, paper })}/>}
+    {tracing && !tilted && <PageTrace id={id} file={file!} page={isPicture(file) ? "" : shownPage} points={taps} line={tracedLine} busy={reading} onPoints={changeTaps} onTrace={runTrace}/>}
     {plan?.status === "no_candidate" && <p className="msg warning" role="alert">Không có nét nào khớp lựa chọn. Sửa lớp, màu hoặc bề rộng nét rồi bấm Đọc lại.</p>}
     {plan && main && <>
       <PlanFigure plan={plan} selected={candidate} onSelect={setCandidate}/>
@@ -252,7 +263,7 @@ export function PdfPlan({ id, file, onFile, anchors, onAnchors, onDraft }: Props
         <button type="button" key={c.id} className={c.id === candidate ? "p" : "s"} aria-pressed={c.id === candidate} onClick={() => setCandidate(c.id)}>
           {c.id} · {c.length_m !== null ? fmt(c.length_m, 0) + " m" : fmt(c.length_pt, 0) + " pt"}</button>)}</div>}
       <p className="pdf-facts">Dài <strong>{length !== null ? fmt(length) + " m" : "chưa tính được"}</strong> · tỉ lệ {scaleNote} · trang {plan.page}/{plan.page_count}{main.layer && ` · lớp ${main.layer}`}</p>
-      {length === null && <p className="msg warning" role="alert">Chưa xác định được tỉ lệ. Nhập mẫu số tỉ lệ ghi trên bản vẽ vào ô "Tỉ lệ 1:" rồi bấm Đọc lại.{applied.trace && " Ảnh chụp thường không còn đúng tỉ lệ ghi trên bản vẽ: hãy chọn hai điểm trên bản đồ ở dưới rồi tính tỉ lệ từ đó."}</p>}
+      {length === null && <p className="msg warning" role="alert">Chưa xác định được tỉ lệ. Nhập mẫu số tỉ lệ ghi trên bản vẽ vào ô "Tỉ lệ 1:" rồi bấm Đọc lại.{applied.trace && !flat?.paper && " Ảnh chụp thường không còn đúng tỉ lệ ghi trên bản vẽ: hãy chọn hai điểm trên bản đồ ở dưới rồi tính tỉ lệ từ đó."}</p>}
       <div className="pdf-table"><table data-testid="pdf-elements"><thead><tr><th>#</th><th>Yếu tố</th><th>Dài (m)</th><th>R đo (m)</th><th>R ghi (m)</th><th>Lệch R</th></tr></thead>
         <tbody>{main.elements.map((e, i) => <tr key={i}><td>{i + 1}</td>
           <td><i className={"pdf-key " + e.type}/>{e.type === "line" ? "Thẳng" : e.dir === "left" ? "Cung trái" : "Cung phải"}</td>
