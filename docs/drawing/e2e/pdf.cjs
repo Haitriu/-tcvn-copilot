@@ -142,6 +142,10 @@ trailer<</Root 1 0 R>>
     await page.getByRole('button', { name: 'Duyệt bản vẽ' }).click();
     await page.getByPlaceholder('Tên tuyến đường').fill('Bản quét mẫu giả');
     await page.getByTestId('drawing-new-project').click();
+    // Giữ câu trả lời đầu tiên lại: chạm lúc máy chủ còn đang đọc cũng phải được nhận.
+    let release;
+    const held = new Promise(done => { release = done; });
+    await page.route(/\/pdf-plan(\?|$)/, async route => { await held; await route.continue(); }, { times: 1 });
     await page.getByTestId('drawing-upload').setInputFiles(scan);
     const sheet = page.getByTestId('page-sheet');
     await sheet.locator('img').waitFor();
@@ -159,6 +163,7 @@ trailer<</Root 1 0 R>>
     await tap(146, 1009);
     await tap(2034, 400);
     await page.getByText('Đã chạm 2 điểm', { exact: false }).waitFor();
+    release();
     for (const name of ['Thu nhỏ hình', 'Phóng to hình', 'Bỏ điểm cuối', 'Chạm lại', 'Dò nét']) {
       const box = await page.getByRole('button', { name }).boundingBox();
       assert.ok(box.width >= 44 && box.height >= 44, name + ' quá nhỏ: ' + JSON.stringify(box));

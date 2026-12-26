@@ -40,7 +40,7 @@ export function PageTrace({ id, file, page, points, line, busy, onPoints, onTrac
   }
 
   function pick(e: React.MouseEvent<HTMLDivElement>) {
-    if (busy || points.length >= MAX_POINTS) return;
+    if (points.length >= MAX_POINTS) return; // vẫn nhận khi máy chủ đang đọc, để không nuốt mất điểm chạm
     const r = e.currentTarget.getBoundingClientRect();
     const at = (v: number, from: number, size: number) => Math.min(1, Math.max(0, Number(((v - from) / size).toFixed(5))));
     onPoints([...points, [at(e.clientX, r.left, r.width), at(e.clientY, r.top, r.height)]]);
@@ -61,8 +61,8 @@ export function PageTrace({ id, file, page, points, line, busy, onPoints, onTrac
       <div className="row tools">
         <button type="button" className="s" aria-label="Thu nhỏ hình" disabled={zoom <= 1} onClick={() => scale(zoom / 2)}>−</button>
         <button type="button" className="s" aria-label="Phóng to hình" disabled={zoom >= 8} onClick={() => scale(zoom * 2)}>+</button>
-        <button type="button" className="s" disabled={busy || !points.length} onClick={() => onPoints(points.slice(0, -1))}>Bỏ điểm cuối</button>
-        <button type="button" className="s" disabled={busy || !points.length} onClick={() => onPoints([])}>Chạm lại</button>
+        <button type="button" className="s" disabled={!points.length} onClick={() => onPoints(points.slice(0, -1))}>Bỏ điểm cuối</button>
+        <button type="button" className="s" disabled={!points.length} onClick={() => onPoints([])}>Chạm lại</button>
         <button type="button" className="p" disabled={busy || points.length < 2} onClick={onTrace}>Dò nét</button>
       </div>
       <p className="muted">{points.length ? `Đã chạm ${points.length} điểm.` : "Chưa chạm điểm nào."}{line.length > 1 && " Đường đỏ là nét đã dò, hãy phóng to để kiểm tra."}</p>
