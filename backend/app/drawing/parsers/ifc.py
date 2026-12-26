@@ -1,7 +1,8 @@
 """Đọc tim tuyến ngữ nghĩa trong IFC 4.3: IfcAlignmentHorizontal và IfcAlignmentVertical.
 
 Chỉ dùng tham số thiết kế (điểm đầu, hướng, bán kính, chiều dài, dốc). Không suy tim tuyến từ hình khối,
-không xấp xỉ loại đường cong mà `RoadModel` không biểu diễn được. Siêu cao (IfcAlignmentCant) bị bỏ qua.
+không xấp xỉ loại đường cong mà `RoadModel` không biểu diễn được. Siêu cao đường bộ đọc từ các mốc
+SUPERELEVATIONEVENT; siêu cao đường sắt (IfcAlignmentCant) bị bỏ qua.
 """
 
 import re
@@ -26,6 +27,7 @@ from app.drawing.models import (
     RoadModel,
     Source,
     Spiral,
+    Superelevation,
     TypicalSection,
     VerticalPoint,
 )
@@ -34,6 +36,9 @@ from app.drawing.parsers.step import Enum, Ref, StepError, StepFile, Typed, Valu
 
 #: Phần mở rộng của dự án trên IfcAlignment: mỗi thuộc tính là một `TypicalSection` dạng JSON, đơn vị mét.
 SECTION_PSET = "TCVN_MatCatNgang"
+#: Đánh dấu tệp do dự án xuất, ghi dấu siêu cao đúng theo tài liệu IFC 4.3.
+SUPER_PSET = "TCVN_SieuCao"
+_MAX_CROSSFALL = 0.15  # tỉ số; lớn hơn thường là ghi nhầm phần trăm
 _POSITION_TOL = 0.01  # m, như bộ đọc LandXML
 _ANGLE_TOL = 1e-4  # radian
 _GRADE_TOL = 1e-5
@@ -113,6 +118,7 @@ class _Ifc:
     nested: dict[int, list[int]] = field(default_factory=lambda: defaultdict(list))
     parent: dict[int, int] = field(default_factory=dict)
     definitions: dict[int, list[int]] = field(default_factory=lambda: defaultdict(list))
+    owned: set[int] = field(default_factory=set)  # mọi thực thể lồng trong một tuyến
 
     # -- tra cứu --------------------------------------------------------------------------
     def of(self, name: str) -> list[int]:
@@ -141,6 +147,7 @@ class _Ifc:
                 if relation == "IFCRELNESTS":
                     self.nested[args[4].id] += children
                 if self.step.name(args[4].id) == "IFCALIGNMENT":
+                    self.owned.update(children)
                     self.parent |= {c: args[4].id for c in children if self.step.name(c) == "IFCALIGNMENT"}
 
         for number in self.of("IFCRELDEFINESBYPROPERTIES"):
@@ -299,27 +306,38 @@ class _Ifc:
                 if isinstance(ref, Ref) and self.step.name(ref.id) == "IFCPROPERTYSINGLEVALUE":
                     prop = self.get(ref, "IFCPROPERTYSINGLEVALUE", count=3)
                     found[str(prop[0])] = prop[2]
+                elif isinstance(ref, Ref) and self.step.name(ref.id) == "IFCPROPERTYENUMERATEDVALUE":
+                    prop = self.get(ref, "IFCPROPERTYENUMERATEDVALUE", count=3)
+                    if isinstance(prop[2], list) and len(prop[2]) == 1:
+                        found[str(prop[0])] = prop[2][0]
         return found
+
+    def referents(self, layout: _Layout) -> list[int]:
+        return [r for a in (layout.id, self.parent.get(layout.id, -1)) for r in self.children(a, "IFCREFERENT")]
+
+    def along(self, place: Value) -> float | None:
+        """Khoảng cách từ đầu tuyến ghi trong IfcLinearPlacement, đơn vị của tệp. Vị trí theo tham số thì bỏ."""
+        if not isinstance(place, Ref) or self.step.name(place.id) != "IFCLINEARPLACEMENT":
+            return None
+        axis = self.get(self.step.args(place.id)[1], "IFCAXIS2PLACEMENTLINEAR", count=1)[0]
+        value = self.get(axis, "IFCPOINTBYDISTANCEEXPRESSION", count=1)[0]
+        if isinstance(value, Typed) and value.name == "IFCPARAMETERVALUE":
+            return None
+        return _number(value, "vị trí mốc lý trình")
 
     def start_station(self, layout: _Layout, start: complex, length: float, warnings: list[str]) -> float:
         """Lý trình đầu tuyến theo các IfcReferent có Pset_Stationing. `start` theo mét, tọa độ mô hình."""
-        referents = [
-            r
-            for a in (layout.id, self.parent.get(layout.id, -1))
-            for r in self.children(a, "IFCREFERENT")
-        ]
         offsets = []
-        for referent in referents:
+        for referent in self.referents(layout):
             station = self.properties(referent, "Pset_Stationing").get("Station")
             place = self.get(Ref(referent), "IFCREFERENT", count=7)[5]
             if station is None or not isinstance(place, Ref):
                 continue
             if self.step.name(place.id) == "IFCLINEARPLACEMENT":
-                axis = self.get(self.step.args(place.id)[1], "IFCAXIS2PLACEMENTLINEAR", count=1)[0]
-                along = self.get(axis, "IFCPOINTBYDISTANCEEXPRESSION", count=1)[0]
-                if isinstance(along, Typed) and along.name == "IFCPARAMETERVALUE":
+                along = self.along(place)
+                if along is None:
                     continue
-                distance = _number(along, "vị trí mốc lý trình") * length
+                distance = along * length
             elif abs(self.placement(place).origin * length - start) <= 0.1:
                 distance = 0.0
             else:
@@ -496,6 +514,90 @@ def _sections(values: dict[str, Value]) -> list[TypicalSection]:
     return sections
 
 
+def _super_events(ifc: _Ifc, layout: _Layout, start: float, length: float, scale: float) -> dict[str, list[tuple[float, float]]]:
+    """Các mốc (lý trình, độ dốc) của từng bên, giữ nguyên dấu ghi trong tệp."""
+    sides: dict[str, list[tuple[float, float]]] = {"LEFT": [], "RIGHT": []}
+    for number in ifc.referents(layout):
+        args = ifc.get(Ref(number), "IFCREFERENT", count=8)
+        if args[7] != Enum("SUPERELEVATIONEVENT"):
+            continue
+        name = str(args[2] or f"#{number}")[:60]
+        props = ifc.properties(number, "Pset_Superelevation")
+        side, slope = (v.value if isinstance(v, Typed) else v for v in (props.get("Side"), props.get("Superelevation")))
+        distance = ifc.along(args[5])
+        if distance is None:
+            station = ifc.properties(number, "Pset_Stationing").get("Station")
+            if station is None:
+                raise IfcError(f"mốc {name} không ghi vị trí")
+            distance = _number(station, "lý trình") - start / length
+        if side not in ("LEFT", "RIGHT", "BOTH") or not isinstance(slope, (int, float)):
+            raise IfcError(f"mốc {name} thiếu bên hoặc trị số")
+        if not abs(slope) <= _MAX_CROSSFALL:
+            raise IfcError(f"mốc {name} ghi {slope:g}, không giống độ dốc tính bằng tỉ số")
+        for key in sides if side == "BOTH" else (str(side),):
+            sides[key].append((start + distance * length * scale, float(slope)))
+    return sides
+
+
+def _superelevation(
+    ifc: _Ifc, layout: _Layout, horizontal: list[Horizontal], length: float, scale: float, warnings: list[str]
+) -> list[Superelevation]:
+    """Đọc trọn bảng hoặc bỏ cả bảng.
+
+    Tài liệu IFC 4.3 lấy dấu dương cho đường cong rẽ phải, cùng dấu cho hai bên. Có phần mềm lại ghi dương khi mặt
+    đường cao dần ra mép. Quy ước nào làm mặt đường nghiêng về phía bụng mọi đường cong thì dùng quy ước đó.
+    """
+    first, last = horizontal[0].sta_start, horizontal[-1].sta_start + horizontal[-1].length
+    try:
+        sides = _super_events(ifc, layout, first, length, scale)
+        if not any(sides.values()):
+            return []
+        table = {}
+        for key, rows in sides.items():
+            rows.sort()
+            unique: list[tuple[float, float]] = []
+            for sta, slope in rows:
+                if not first - _POSITION_TOL <= sta <= last + _POSITION_TOL:
+                    raise IfcError(f"có mốc ngoài tuyến, tại lý trình {sta:g}")
+                if unique and sta - unique[-1][0] <= _POSITION_TOL:
+                    if slope != unique[-1][1]:
+                        raise IfcError(f"một bên có hai trị số tại lý trình {sta:g}")
+                    continue
+                unique.append((sta, slope))
+            table[key] = np.array(unique).reshape(-1, 2)
+        left, right = table["LEFT"], table["RIGHT"]
+        if not len(left) or not len(right) or np.abs(left[[0, -1], 0] - right[[0, -1], 0]).max() > _POSITION_TOL:
+            raise IfcError("hai bên không cùng điểm đầu và điểm cuối")
+
+        def at(sta: float) -> tuple[float, float]:
+            return tuple(float(np.interp(sta, t[:, 0], t[:, 1])) for t in (left, right))  # type: ignore[return-value]
+
+        curves = [(1 if e.dir == "right" else -1, *at(e.sta_start + e.length / 2)) for e in horizontal if isinstance(e, Arc)]
+        fits = []
+        for sign in (-1, 1):  # dấu của bên phải khi đổi về "dương là cao dần ra mép"
+            tilt = [turn * (a - sign * b) for turn, a, b in curves]
+            if any(t > 1e-9 for t in tilt) and all(t > -1e-9 for t in tilt):
+                fits.append(sign)
+        if ifc.properties(layout.id, SUPER_PSET):
+            fits = [-1]
+        if len(fits) != 1:
+            raise IfcError(
+                "dấu ghi trong tệp hiểu được theo hai cách" if fits else "độ nghiêng ghi trong tệp không về phía bụng đường cong"
+            )
+    except IfcError as exc:
+        warnings.append(f"Không dùng siêu cao trong IFC: {exc}.")
+        return []
+    stations: list[float] = []
+    for sta in sorted({*left[:, 0], *right[:, 0]}):
+        if not stations or sta - stations[-1] > _POSITION_TOL:
+            stations.append(float(sta))
+    warnings.append(f"Đã đọc siêu cao từ {len(stations)} lý trình trong IFC. Hãy đối chiếu hướng nghiêng với hồ sơ.")
+    return [
+        Superelevation(sta=sta, left_pct=round(100 * a, 9) + 0.0, right_pct=round(100 * fits[0] * b, 9) + 0.0)
+        for sta, (a, b) in ((s, at(s)) for s in stations)
+    ]
+
+
 def _road(
     ifc: _Ifc, layout: _Layout, project: Project | None, crs: str | None, design_speed_kmh: int, file: str
 ) -> RoadModel:
@@ -538,7 +640,11 @@ def _road(
         if vertical[0].sta > start or vertical[-1].sta < end:
             warnings.append("Trắc dọc trong IFC không phủ hết chiều dài bình đồ.")
     if ifc.children(layout.id, "IFCALIGNMENTCANT"):
-        warnings.append("Bỏ qua siêu cao (IfcAlignmentCant), hệ thống chưa đọc phần này.")
+        warnings.append("Bỏ qua IfcAlignmentCant: đây là siêu cao của đường sắt.")
+    superelevation = _superelevation(ifc, layout, horizontal, length, grid.scale, warnings)
+    loose = sum(ifc.step.args(n)[7:8] == [Enum("SUPERELEVATIONEVENT")] for n in ifc.of("IFCREFERENT") if n not in ifc.owned)
+    if loose:
+        warnings.append(f"Có {loose} mốc siêu cao không gắn với tuyến nào nên hệ thống không dùng.")
     sections = _sections(ifc.properties(layout.id, SECTION_PSET))
     if not sections:
         warnings.append("Thiếu mặt cắt ngang điển hình, hệ thống chưa đọc được mặt cắt ngang trong IFC")
@@ -554,7 +660,7 @@ def _road(
         )
     return RoadModel(
         project=project,
-        alignment=Alignment(start_station=start, horizontal=horizontal, vertical=vertical, superelevation=[]),
+        alignment=Alignment(start_station=start, horizontal=horizontal, vertical=vertical, superelevation=superelevation),
         typical_sections=sections,
         source=Source(file=file, format="ifc", warnings=warnings),
     )

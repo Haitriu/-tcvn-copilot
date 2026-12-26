@@ -15,7 +15,7 @@ from app.core.config import Settings
 from app.drawing.geo import SAMPLE_DIR, from_wgs84
 from app.drawing.geometry import curvature_at, elev_at, grade_at, point_at, sample_stations, tangent_at
 from app.drawing.legal import ifc_text
-from app.drawing.models import Project
+from app.drawing.models import Project, Superelevation
 from app.drawing.parsers import step
 from app.drawing.parsers.ifc import IfcError, _Frame, _vertical, parse_ifc, read_ifc_plan
 from app.drawing.parsers.landxml import parse_landxml
@@ -352,6 +352,129 @@ def test_child_alignment_shares_the_horizontal_of_its_parent() -> None:
 #102=IFCRELAGGREGATES('1Viet0Tay0Quan0he0002$',$,$,$,#20,(#100));\n#1="""
     model = parse_ifc(_swap(("\n#1=", "\n" + child), ("(#30,#60,#80)", "(#30,#80)")), PROJECT)
     assert model.alignment == parse_ifc(HAND, PROJECT).alignment
+
+
+# --- Siêu cao đường bộ (mốc SUPERELEVATIONEVENT) ------------------------------------------------------
+
+# Cung trái R300 nằm ở 1200..1357 m, cung phải R400 ở 1517..1597 m; phía bụng là bên trái rồi bên phải.
+RISE = [
+    (150, "BOTH", -0.02), (200, "LEFT", -0.04), (200, "RIGHT", 0.04), (357, "LEFT", -0.04), (357, "RIGHT", 0.04),
+    (450, "BOTH", -0.02), (517, "LEFT", 0.06), (517, "RIGHT", -0.06), (597, "LEFT", 0.06), (597, "RIGHT", -0.06),
+    (700, "BOTH", -0.02),
+]
+ROWS = [(1150, -2, -2), (1200, -4, 4), (1357, -4, 4), (1450, -2, -2), (1517, 6, -6), (1597, 6, -6), (1700, -2, -2)]
+
+
+def _events(events: list[tuple[float, str, float]], *swaps: tuple[str, str], station: bool = False, owner: str = "") -> bytes:
+    """Thêm các mốc vào tệp viết tay (đơn vị mm). `station`: ghi vị trí bằng Pset_Stationing thay cho khoảng cách."""
+    lines, refs = [], []
+    for i, (along, side, slope) in enumerate(events):
+        n = 1000 + 10 * i
+        refs.append(f"#{n}")
+        place = "#21" if station else f"#{n + 1}"
+        lines.append(
+            f"#{n}=IFCREFERENT('g{n}',$,'M{i}',$,$,{place},$,.SUPERELEVATIONEVENT.);"
+            f"#{n + 1}=IFCLINEARPLACEMENT($,#{n + 2},$);#{n + 2}=IFCAXIS2PLACEMENTLINEAR(#{n + 3},$,$);"
+            f"#{n + 3}=IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE({along * 1000.0}),$,$,$,#30);"
+            f"#{n + 4}=IFCPROPERTYSET('p{n}',$,'Pset_Superelevation',$,(#{n + 5},#{n + 6}));"
+            f"#{n + 5}=IFCPROPERTYENUMERATEDVALUE('Side',$,(IFCLABEL('{side}')),$);"
+            f"#{n + 6}=IFCPROPERTYSINGLEVALUE('Superelevation',$,IFCRATIOMEASURE({float(slope)!r}),$);"
+            f"#{n + 7}=IFCRELDEFINESBYPROPERTIES('r{n}',$,$,$,(#{n}),#{n + 4});"
+        )
+        if station:
+            lines.append(
+                f"#{n + 8}=IFCPROPERTYSET('s{n}',$,'Pset_Stationing',$,(#{n + 9}));"
+                f"#{n + 9}=IFCPROPERTYSINGLEVALUE('Station',$,IFCLENGTHMEASURE({(along + 1000) * 1000.0}),$);"
+                f"#{n + 500}=IFCRELDEFINESBYPROPERTIES('t{n}',$,$,$,(#{n}),#{n + 8});"
+            )
+    nested = "" if owner else "," + ",".join(refs)
+    return _swap(("(#30,#60,#80)", f"(#30,#60,#80{nested})"), ("\n#1=", "\n" + "\n".join(lines) + "\n#1="), *swaps)
+
+
+def _table(data: bytes) -> tuple[list[tuple[float, float, float]], str]:
+    model = parse_ifc(data, PROJECT)
+    assert model.alignment.start_station == 1000
+    return [(r.sta, r.left_pct, r.right_pct) for r in model.alignment.superelevation], " ".join(model.source.warnings)
+
+
+@pytest.mark.parametrize("station", [False, True])
+def test_superelevation_reads_both_sign_conventions(station: bool) -> None:
+    rows, warnings = _table(_events(RISE, station=station))
+    assert rows == ROWS
+    assert "Đã đọc siêu cao từ 7 lý trình" in warnings
+    # Quy ước của tài liệu IFC 4.3: rẽ phải dương, hai bên cùng dấu. Dốc hai mái khi đó ghi trái âm, phải dương.
+    spec = [e for e in RISE if e[1] != "BOTH"]
+    spec = [(sta, side, -slope if side == "RIGHT" else slope) for sta, side, slope in spec]
+    for sta in (150, 450, 700):
+        spec += [(sta, "LEFT", -0.02), (sta, "RIGHT", 0.02)]
+    assert _table(_events(spec, station=station))[0] == ROWS
+
+
+def test_superelevation_stations_follow_the_grid_scale() -> None:
+    """Hệ số tỉ lệ lưới kéo dài bình đồ thì mốc siêu cao vẫn nằm đúng đầu và cuối đường cong."""
+    model = parse_ifc(_events(RISE, ("5.,0.,1.,0.001)", "5.,0.,1.,0.0010005)")), PROJECT)
+    arc = model.alignment.horizontal[1]
+    assert arc.sta_start == pytest.approx(1200.1)
+    assert model.alignment.superelevation[1].sta == pytest.approx(arc.sta_start)
+
+
+def test_superelevation_both_sides_equal_follow_the_ifc_sign() -> None:
+    both = [(200, "BOTH", -0.04), (357, "BOTH", -0.04), (517, "BOTH", 0.06), (597, "BOTH", 0.06)]
+    assert _table(_events(both))[0] == [(1200, -4, 4), (1357, -4, 4), (1517, 6, -6), (1597, 6, -6)]
+
+
+def test_superelevation_sides_with_different_stations_are_interpolated() -> None:
+    extra = [*RISE, (175, "LEFT", -0.02)]
+    rows, _ = _table(_events(extra))
+    assert rows[:3] == [(1150, -2, -2), (1175, -2, 1), (1200, -4, 4)]
+
+
+@pytest.mark.parametrize(
+    ("events", "reason"),
+    [
+        ([(sta, side, -slope) for sta, side, slope in RISE if side != "BOTH"], "không về phía bụng"),
+        ([*RISE[:6], (517, "LEFT", -0.06), (517, "RIGHT", 0.06), (597, "BOTH", 0), RISE[-1]], "không về phía bụng"),
+        ([(150, "BOTH", -0.02), (700, "BOTH", -0.02), (200, "LEFT", -0.06), (357, "LEFT", -0.06),
+          (517, "LEFT", 0.06), (597, "LEFT", 0.06)], "hai cách"),
+        ([*RISE, (200, "LEFT", -0.05)], "hai trị số tại lý trình 1200"),
+        ([*RISE, (900, "BOTH", -0.02)], "ngoài tuyến"),
+        ([*RISE, (-5, "BOTH", -0.02)], "ngoài tuyến"),
+        ([*RISE, (100, "LEFT", -0.02)], "không cùng điểm đầu"),
+        ([e for e in RISE if e[1] == "LEFT"], "không cùng điểm đầu"),
+        ([*RISE, (650, "BOTH", 6)], "tỉ số"),
+        ([*RISE, (650, "MIDDLE", 0.02)], "thiếu bên hoặc trị số"),
+    ],
+)
+def test_unclear_superelevation_is_dropped_as_a_whole(events: list, reason: str) -> None:
+    rows, warnings = _table(_events(events))
+    assert rows == []
+    assert "Không dùng siêu cao trong IFC" in warnings and reason in warnings
+
+
+def test_superelevation_without_a_position_or_an_alignment_is_reported() -> None:
+    rows, warnings = _table(_events(RISE, ("IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE(700000.0)",
+                                           "IFCPOINTBYDISTANCEEXPRESSION(IFCPARAMETERVALUE(0.9)")))
+    assert rows == [] and "mốc M10 không ghi vị trí" in warnings
+    rows, warnings = _table(_events(RISE, owner="none"))
+    assert rows == [] and "Có 11 mốc siêu cao không gắn với tuyến nào" in warnings
+
+
+@pytest.mark.parametrize("start", [0.0, 1234.567])
+def test_superelevation_survives_export(start: float) -> None:
+    """Kể cả bảng nghiêng ngược chiều cong: tệp do dự án xuất thì đọc đúng số, để phần kiểm tra báo lỗi."""
+    source = parse_ifc(_events(RISE), PROJECT)
+    alignment = source.alignment
+    for row in (*alignment.horizontal, *alignment.vertical, *alignment.superelevation):
+        field = "sta" if hasattr(row, "sta") else "sta_start"
+        setattr(row, field, getattr(row, field) - 1000 + start)
+    alignment.start_station = start
+    for table in (alignment.superelevation, [Superelevation(sta=r.sta, left_pct=r.right_pct, right_pct=r.left_pct) for r in alignment.superelevation]):
+        alignment.superelevation = table
+        back = parse_ifc(export_ifc(infra_from_road(source)), PROJECT)
+        assert back.alignment.start_station == start
+        assert not any("gãy" in w for w in back.source.warnings)
+        got = [(r.sta, r.left_pct, r.right_pct) for r in back.alignment.superelevation]
+        assert got == [pytest.approx((r.sta, r.left_pct, r.right_pct), abs=1e-6) for r in table]
 
 
 # --- Vòng kín với bộ xuất ---------------------------------------------------------------------------
