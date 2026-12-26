@@ -4,7 +4,9 @@ Hoàn toàn tất định: đọc chữ trong bản vẽ, nhận diện số hi�
 Kết quả chỉ nói về hiệu lực của văn bản được ghi. Nó không kết luận hồ sơ đúng hay sai luật.
 """
 
+import re
 from collections.abc import Iterator
+from contextlib import suppress
 from datetime import date
 from io import BytesIO
 from typing import Literal
@@ -16,6 +18,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.drawing.parsers.step import StepFile, Typed
+from app.drawing.viet_fonts import decode, encoding_of, page_text
 from app.validity.refs import RefMention, extract_refs
 from app.validity.service import Severity, Status, resolve
 
@@ -64,18 +67,34 @@ NOT_CHECKED = [
     "Hồ sơ có đủ và đúng hay không. Danh mục hồ sơ chỉ nhắc mục cần có, theo khai báo của người dùng.",
     "Quy hoạch, chỉ giới đường đỏ và quyền sử dụng đất. Hệ thống chỉ so với vùng mà người dùng tự khoanh.",
     "Nội dung điều khoản: chỉ kiểm văn bản còn hiệu lực hay không, không kiểm hồ sơ có làm đúng điều khoản.",
-    "Chữ nằm trong ảnh quét, chữ đã nổ thành nét và phông tiếng Việt cũ (TCVN3, VNI).",
+    "Chữ nằm trong ảnh quét, chữ đã nổ thành nét, và phông tiếng Việt cũ không nhận ra qua tên phông (nhận được .Vn… và VNI).",
 ]
+
+
+def _dxf_plain(doc: ezdxf.document.Drawing, entity) -> str:
+    """Chữ của một đối tượng, phông tiếng Việt cũ đã đổi sang Unicode."""
+    text = entity.plain_text()
+    inline = re.search(r"\\[fF]([^|;]+)", entity.text) if entity.dxftype() == "MTEXT" else None
+    fonts = [inline[1]] if inline else []
+    if not fonts and doc.styles.has_entry(entity.dxf.get("style", "Standard")):
+        style = doc.styles.get(entity.dxf.get("style", "Standard"))
+        fonts = [style.get_extended_font_data()[0], style.dxf.font]
+    encoding = next((e for f in fonts if (e := encoding_of(f or ""))), None)
+    if encoding and doc.header.get("$DWGCODEPAGE", "").upper().endswith("1258"):
+        # Máy cài bảng mã 1258 đã đổi các byte này thành chữ Việt khác, đưa về byte gốc trước.
+        with suppress(UnicodeEncodeError):
+            text = text.encode("cp1258").decode("latin-1")
+    return decode(text, encoding)
 
 
 def _dxf_entities(doc: ezdxf.document.Drawing, layout, where: str, seen: set[str], depth: int = 0) -> Iterator[TextItem]:
     for entity in layout:
         kind = entity.dxftype()
         if kind in ("TEXT", "MTEXT", "ATTRIB"):
-            yield entity.plain_text(), where
+            yield _dxf_plain(doc, entity), where
         elif kind == "INSERT":
             for attribute in entity.attribs:
-                yield attribute.plain_text(), where
+                yield _dxf_plain(doc, attribute), where
             name = entity.dxf.name
             # Khung tên thường là block. Mỗi block chỉ đọc một lần cho cả bản vẽ.
             if name not in seen and depth < MAX_BLOCK_DEPTH and name in doc.blocks:
@@ -104,7 +123,7 @@ def pdf_text(data: bytes) -> Iterator[TextItem]:
 
     with pymupdf.open(stream=data, filetype="pdf") as doc:
         for number, page in enumerate(doc, 1):
-            yield page.get_text(), f"trang {number}"
+            yield page_text(page), f"trang {number}"
 
 
 def ifc_text(data: bytes) -> Iterator[TextItem]:

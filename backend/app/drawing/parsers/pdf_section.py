@@ -11,6 +11,7 @@ from typing import Literal
 import numpy as np
 import pymupdf
 from app.drawing.parsers.pdf import _TOO_HEAVY, PdfPlanError, _guarded, _number, _plain
+from app.drawing.viet_fonts import page_words
 from pydantic import BaseModel
 
 MAX_PAGES = 40
@@ -89,7 +90,7 @@ def _phrases(pg: pymupdf.Page) -> list[_Word]:
         x0, y0, x1, y1 = words[0][0], min(w[1] for w in words), words[-1][2], max(w[3] for w in words)
         out.append(_Word(" ".join(w[4] for w in words), (x0 + x1) / 2, (y0 + y1) / 2, y1 - y0))
 
-    for _, line in groupby(pg.get_text("words"), key=lambda w: (w[5], w[6])):
+    for _, line in groupby(page_words(pg), key=lambda w: (w[5], w[6])):
         words = list(line)
         joined = " ".join(w[4] for w in words)
         if _WIDTH.fullmatch(_plain(joined).replace(" ", "")) and re.search(r"[xX×*]", joined):
