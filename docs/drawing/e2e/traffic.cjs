@@ -33,11 +33,14 @@ const vi = (v, d) => v.toLocaleString('vi-VN', { minimumFractionDigits: d, maxim
     await page.getByRole('button', { name: 'Giao thông', exact: true }).click();
     return page;
   }
+  // Phản hồi về trước khi trang vẽ xong. Nút trở lại tên cũ cùng lúc kết quả hoặc dòng báo lỗi hiện ra.
+  const settled = (page, name) => page.getByRole('button', { name, exact: true }).waitFor();
   const runEstimate = async page => {
     const [response] = await Promise.all([
       page.waitForResponse(r => r.url().endsWith('/traffic/estimate')),
       page.getByRole('button', { name: 'Chạy ước tính' }).click(),
     ]);
+    await settled(page, 'Chạy ước tính');
     return { status: response.status(), sent: response.request().postDataJSON(), data: await response.json() };
   };
   // Số trên ba thẻ và bảng từng hướng phải đúng bằng số trong phản hồi API (đã làm tròn).
@@ -93,8 +96,12 @@ const vi = (v, d) => v.toLocaleString('vi-VN', { minimumFractionDigits: d, maxim
 
     // Tìm hướng làm cầu: số trên màn hình là số của API, chọn một hướng thì bảng nhập và kết quả đổi theo.
     const options = page.getByTestId('traffic-options');
-    const findOptions = async () => (await Promise.all([page.waitForResponse(r => r.url().endsWith('/traffic/options')),
-      options.getByRole('button', { name: 'Tìm hướng làm cầu' }).click()]))[0];
+    const findOptions = async () => {
+      const [response] = await Promise.all([page.waitForResponse(r => r.url().endsWith('/traffic/options')),
+        options.getByRole('button', { name: 'Tìm hướng làm cầu' }).click()]);
+      await settled(page, 'Tìm hướng làm cầu');
+      return response;
+    };
     const width = options.getByLabel('Cầu để thử: năng lực');
     assert.equal(await width.inputValue(), '1800', 'Lấy sẵn số của cầu đang khai ở bảng 5');
     await width.fill('');
@@ -112,6 +119,7 @@ const vi = (v, d) => v.toLocaleString('vi-VN', { minimumFractionDigits: d, maxim
     const pick = found.options.find(o => o.kind === 'two_way' && o.id !== found.best.two_way.id);
     const [used] = await Promise.all([page.waitForResponse(r => r.url().endsWith('/traffic/estimate')),
       options.getByRole('button', { name: 'Dùng Nhánh A ↔ Nhánh B, hai chiều' }).click()]);
+    await settled(page, 'Chạy ước tính');
     assert.deepEqual(used.request().postDataJSON().project.operations.map(o => o.connection).sort(), [...pick.connections].sort());
     const picked = await used.json();
     assert.ok(Math.abs(picked.scenarios.project.totals.average_delay_s - pick.average_delay_s) < 1e-6);
