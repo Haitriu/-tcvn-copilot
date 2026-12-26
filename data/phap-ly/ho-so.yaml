@@ -19,7 +19,9 @@ sources:
   "347/2026/NĐ-CP, Phụ lục III": {title: Danh mục công trình thẩm định thiết kế phòng cháy, url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/9/347_2026_nd-cp_08092026_11-signed.pdf"}
   133/VBHN-VPQH: {title: Luật Đất đai (văn bản hợp nhất), url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2025/9/133-vbhn-vpqh.pdf"}
   46/VBHN-BNNMT: {title: Nghị định 102/2024/NĐ-CP (văn bản hợp nhất), url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/4/46-vbhn-bnnmt.pdf"}
-  197/VBHN-VPQH: {title: "Luật Quy hoạch (văn bản hợp nhất), phần trích Luật Đất đai 47/2026/QH16", url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/12/197-vbhn-vpqh.signed.pdf"}
+  47/2026/QH16: {title: Luật Đất đai, url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/12/luat47datdaiqh16.signed.pdf"}
+  60/2026/QH16: {title: Luật Đấu thầu, url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/12/luat60dauthau2026-qh16_0001.signed.pdf"}
+  42/2026/QH16: {title: "Luật sửa đổi Luật Quản lý, sử dụng vũ khí, vật liệu nổ và công cụ hỗ trợ, Luật Phòng cháy, chữa cháy và cứu nạn, cứu hộ", url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/12/luat42-2026-qh16_0003.signed.pdf"}
   "49/2026/NĐ-CP, Phụ lục": {title: Trình tự thu hồi đất theo Nghị quyết 254/2025/QH15, url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/01/49-ndcp.signed.pdf"}
   193/2026/VBHN-LQ-VPQH: {title: Luật Đầu tư theo phương thức đối tác công tư (văn bản hợp nhất), url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/12/193-vbhn-vpqh.signed.pdf"}
   74/VBHN-VPQH: {title: Luật Đấu thầu (văn bản hợp nhất), url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/3/74-vbhn-vpqh.pdf"}
@@ -254,50 +256,61 @@ items:
   - id: ke-hoach-thu-hoi-dat
     stage: Trước khi khởi công
     title: Căn cứ và kế hoạch thu hồi đất
-    note: "Đất quốc phòng, an ninh cần thêm văn bản riêng. Từ 01/07/2027 áp dụng Luật Đất đai 47/2026/QH16, hệ thống chưa có bản chính thức nên mục này chuyển thành cần xác định."
-    when: [{land: {need: [co, tdc], check: [unknown], until: 2027-06-30}}, {land: {check: [co, tdc, unknown]}}]
+    note: "Đất quốc phòng, an ninh cần thêm văn bản riêng. Từ 01/07/2027 áp dụng Luật Đất đai 47/2026/QH16."
+    when: [{land: {need: [co, tdc], check: [unknown]}}]
     cites:
-      - {doc: 133/VBHN-VPQH, at: khoản 1 Điều 79, page: 59, quote: "Xây dựng công trình giao thông, bao gồm: đường ô tô cao tốc, đường ô tô, đường trong đô thị, … các loại cầu, hầm phục vụ giao thông; …"}
-      - {doc: 133/VBHN-VPQH, at: điểm b khoản 1 Điều 80, page: 62, quote: "Dự án đã có quyết định đầu tư theo quy định của pháp luật về đầu tư công, quyết định phê duyệt dự án đầu tư theo quy định của pháp luật về đầu tư theo phương thức đối tác công tư;"}
-      - {doc: 133/VBHN-VPQH, at: điểm d khoản 1 Điều 80, page: 63, quote: "Có văn bản của cơ quan nhà nước có thẩm quyền quy định tại Điều 84 của Luật này trong trường hợp thu hồi đất liên quan đến quốc phòng, an ninh."}
-      - {doc: 46/VBHN-BNNMT, at: khoản 1 Điều 28, page: 41, quote: "Trong thời hạn 10 ngày kể từ ngày nhận được văn bản kèm theo hồ sơ dự án do chủ đầu tư gửi đến, đơn vị, tổ chức có trách nhiệm thực hiện nhiệm vụ bồi thường, hỗ trợ, tái định cư chủ trì, phối hợp với các cơ quan có liên quan xem xét các căn cứ, điều kiện thu hồi đất quy định tại Điều 80 Luật Đất đai để xây dựng kế hoạch thu hồi đất, …"}
-      - {doc: 197/VBHN-VPQH, at: "chú thích 8, dẫn khoản 1 Điều 109 Luật Đất đai 47/2026/QH16", page: 35, from: 2027-07-01, quote: "Luật này có hiệu lực thi hành từ ngày 01 tháng 7 năm 2027, trừ quy định tại khoản 4 và khoản 5 Điều này."}
+      - {doc: 133/VBHN-VPQH, at: khoản 1 Điều 79, page: 59, until: 2027-06-30, quote: "Xây dựng công trình giao thông, bao gồm: đường ô tô cao tốc, đường ô tô, đường trong đô thị, … các loại cầu, hầm phục vụ giao thông; …"}
+      - {doc: 133/VBHN-VPQH, at: điểm b khoản 1 Điều 80, page: 62, until: 2027-06-30, quote: "Dự án đã có quyết định đầu tư theo quy định của pháp luật về đầu tư công, quyết định phê duyệt dự án đầu tư theo quy định của pháp luật về đầu tư theo phương thức đối tác công tư;"}
+      - {doc: 133/VBHN-VPQH, at: điểm d khoản 1 Điều 80, page: 63, until: 2027-06-30, quote: "Có văn bản của cơ quan nhà nước có thẩm quyền quy định tại Điều 84 của Luật này trong trường hợp thu hồi đất liên quan đến quốc phòng, an ninh."}
+      - {doc: 46/VBHN-BNNMT, at: khoản 1 Điều 28, page: 41, until: 2027-06-30, quote: "Trong thời hạn 10 ngày kể từ ngày nhận được văn bản kèm theo hồ sơ dự án do chủ đầu tư gửi đến, đơn vị, tổ chức có trách nhiệm thực hiện nhiệm vụ bồi thường, hỗ trợ, tái định cư chủ trì, phối hợp với các cơ quan có liên quan xem xét các căn cứ, điều kiện thu hồi đất quy định tại Điều 80 Luật Đất đai để xây dựng kế hoạch thu hồi đất, …"}
+      - {doc: 47/2026/QH16, at: điểm a khoản 2 Điều 34, page: 31, from: 2027-07-01, quote: "Xây dựng công trình giao thông, bao gồm: kết cấu hạ tầng đường bộ; kết cấu hạ tầng đường sắt; các loại cầu, hầm phục vụ giao thông; …"}
+      - {doc: 47/2026/QH16, at: khoản 1 Điều 35, page: 33, from: 2027-07-01, quote: "Việc thu hồi đất vì mục đích quốc phòng, an ninh; phát triển kinh tế - xã hội vì lợi ích quốc gia, công cộng phải căn cứ quy định tại Điều 33 hoặc Điều 34 của Luật này, đồng thời phải đáp ứng một trong các điều kiện sau đây: …"}
+      - {doc: 47/2026/QH16, at: khoản 2 Điều 35, page: 34, from: 2027-07-01, quote: "Trường hợp thu hồi đất mà có một phần hoặc toàn bộ diện tích đất quốc phòng, đất an ninh thì phải có văn bản đồng ý của Bộ trưởng Bộ Quốc phòng, Bộ trưởng Bộ Công an về việc thu hồi phần đất đó, trừ trường hợp quy định tại điểm a và điểm b khoản 1 Điều này."}
+      - {doc: 47/2026/QH16, at: điểm a khoản 1 Điều 38, page: 36, from: 2027-07-01, quote: "Xây dựng kế hoạch thu hồi đất;"}
   - id: thong-bao-thu-hoi-dat
     stage: Trước khi khởi công
     title: Họp với người có đất và thông báo thu hồi đất
-    note: "Hãy hỏi cơ quan quản lý đất đai số ngày phải báo trước. Luật ghi 90 ngày với đất nông nghiệp và 180 ngày với đất phi nông nghiệp, nhưng Nghị quyết 254/2025/QH15 đã đặt thời hạn khác. Báo chí pháp luật ghi 60 và 120 ngày; hệ thống chưa có bản chính thức của nghị quyết này."
-    when: [{land: {need: [co, tdc], check: [unknown], until: 2027-06-30}}, {land: {check: [co, tdc, unknown]}}]
+    note: "Hãy hỏi cơ quan quản lý đất đai số ngày phải báo trước. Luật ghi 90 ngày với đất nông nghiệp và 180 ngày với đất phi nông nghiệp, nhưng Nghị quyết 254/2025/QH15 đã đặt thời hạn khác. Báo chí pháp luật ghi 60 và 120 ngày; hệ thống chưa có bản chính thức của nghị quyết này. Từ 01/07/2027 áp dụng Luật Đất đai 47/2026/QH16, luật này không ghi số ngày báo trước."
+    when: [{land: {need: [co, tdc], check: [unknown]}}]
     cites:
-      - {doc: 133/VBHN-VPQH, at: khoản 1 Điều 87, page: 68, quote: "Trước khi thông báo thu hồi đất được ban hành, Ủy ban nhân dân cấp xã nơi có đất thu hồi chủ trì … tổ chức họp với người có đất trong khu vực thu hồi để phổ biến, tiếp nhận ý kiến …"}
-      - {doc: 133/VBHN-VPQH, at: khoản 1 Điều 85, page: 67, quote: "Trước khi ban hành quyết định thu hồi đất, cơ quan nhà nước có thẩm quyền phải gửi văn bản thông báo thu hồi đất cho người có đất thu hồi, chủ sở hữu tài sản gắn liền với đất, người có quyền lợi và nghĩa vụ liên quan (nếu có) …"}
-      - {doc: 133/VBHN-VPQH, at: khoản 5 Điều 85, page: 67, quote: "Hiệu lực của thông báo thu hồi đất là 12 tháng tính từ ngày ban hành thông báo thu hồi đất."}
-      - {doc: 46/VBHN-BNNMT, at: khoản 3 Điều 28, page: 42, quote: "… chưa ban hành quyết định thu hồi đất mà thông báo thu hồi đất hết hiệu lực thì ban hành lại thông báo thu hồi đất và tiếp tục thực hiện các thủ tục tiếp theo …"}
+      - {doc: 133/VBHN-VPQH, at: khoản 1 Điều 87, page: 68, until: 2027-06-30, quote: "Trước khi thông báo thu hồi đất được ban hành, Ủy ban nhân dân cấp xã nơi có đất thu hồi chủ trì … tổ chức họp với người có đất trong khu vực thu hồi để phổ biến, tiếp nhận ý kiến …"}
+      - {doc: 133/VBHN-VPQH, at: khoản 1 Điều 85, page: 67, until: 2027-06-30, quote: "Trước khi ban hành quyết định thu hồi đất, cơ quan nhà nước có thẩm quyền phải gửi văn bản thông báo thu hồi đất cho người có đất thu hồi, chủ sở hữu tài sản gắn liền với đất, người có quyền lợi và nghĩa vụ liên quan (nếu có) …"}
+      - {doc: 133/VBHN-VPQH, at: khoản 5 Điều 85, page: 67, until: 2027-06-30, quote: "Hiệu lực của thông báo thu hồi đất là 12 tháng tính từ ngày ban hành thông báo thu hồi đất."}
+      - {doc: 46/VBHN-BNNMT, at: khoản 3 Điều 28, page: 42, until: 2027-06-30, quote: "… chưa ban hành quyết định thu hồi đất mà thông báo thu hồi đất hết hiệu lực thì ban hành lại thông báo thu hồi đất và tiếp tục thực hiện các thủ tục tiếp theo …"}
+      - {doc: 47/2026/QH16, at: điểm b và c khoản 1 Điều 38, page: 36, from: 2027-07-01, quote: "b) Tổ chức họp với người có đất thu hồi, chủ sở hữu tài sản gắn liền với đất thu hồi, người có quyền lợi và nghĩa vụ liên quan (nếu có) để phổ biến về việc thu hồi đất; c) Thông báo thu hồi đất;"}
+      - {doc: 47/2026/QH16, at: khoản 4 Điều 38, page: 37, from: 2027-07-01, quote: "Hiệu lực của thông báo thu hồi đất là 12 tháng tính từ ngày ban hành thông báo thu hồi đất. Trường hợp thông báo thu hồi đất hết hiệu lực mà chưa ban hành quyết định thu hồi đất và dự án tiếp tục triển khai thực hiện thì cơ quan có thẩm quyền thu hồi đất phải gia hạn hiệu lực của thông báo thu hồi đất."}
   - id: phuong-an-boi-thuong
     stage: Trước khi khởi công
     title: Quyết định phê duyệt phương án bồi thường, hỗ trợ, tái định cư
-    note: "Từ 01/07/2027 áp dụng Luật Đất đai 47/2026/QH16, hệ thống chưa có bản chính thức nên mục này chuyển thành cần xác định."
-    when: [{land: {need: [co, tdc], check: [unknown], until: 2027-06-30}}, {land: {check: [co, tdc, unknown]}}]
+    note: "Từ 01/07/2027 áp dụng Luật Đất đai 47/2026/QH16: dự án chưa có phương án được duyệt trước ngày đó thì làm theo luật mới."
+    when: [{land: {need: [co, tdc], check: [unknown]}}]
     cites:
-      - {doc: 133/VBHN-VPQH, at: điểm a khoản 3 Điều 87, page: 69, quote: "… niêm yết công khai phương án bồi thường, hỗ trợ, tái định cư tại trụ sở Ủy ban nhân dân cấp xã, địa điểm sinh hoạt chung của khu dân cư nơi có đất thu hồi trong thời hạn 30 ngày. Ngay sau khi hết thời hạn niêm yết công khai, tổ chức lấy ý kiến …"}
-      - {doc: 133/VBHN-VPQH, at: điểm b và c khoản 3 Điều 87, page: 70, quote: "Phương án bồi thường, hỗ trợ, tái định cư phải được thẩm định trước khi trình Ủy ban nhân dân cấp có thẩm quyền quyết định thu hồi đất; … Ủy ban nhân dân cấp có thẩm quyền thu hồi đất quyết định phê duyệt phương án bồi thường, hỗ trợ, tái định cư."}
+      - {doc: 133/VBHN-VPQH, at: điểm a khoản 3 Điều 87, page: 69, until: 2027-06-30, quote: "… niêm yết công khai phương án bồi thường, hỗ trợ, tái định cư tại trụ sở Ủy ban nhân dân cấp xã, địa điểm sinh hoạt chung của khu dân cư nơi có đất thu hồi trong thời hạn 30 ngày. Ngay sau khi hết thời hạn niêm yết công khai, tổ chức lấy ý kiến …"}
+      - {doc: 133/VBHN-VPQH, at: điểm b và c khoản 3 Điều 87, page: 70, until: 2027-06-30, quote: "Phương án bồi thường, hỗ trợ, tái định cư phải được thẩm định trước khi trình Ủy ban nhân dân cấp có thẩm quyền quyết định thu hồi đất; … Ủy ban nhân dân cấp có thẩm quyền thu hồi đất quyết định phê duyệt phương án bồi thường, hỗ trợ, tái định cư."}
+      - {doc: 47/2026/QH16, at: điểm đ và e khoản 1 Điều 38, page: 36, from: 2027-07-01, quote: "đ) Lập phương án bồi thường, hỗ trợ, tái định cư; công khai dự thảo phương án bồi thường, hỗ trợ, tái định cư và tổ chức lấy ý kiến của người có đất thu hồi, chủ sở hữu tài sản gắn liền với đất thu hồi, người có quyền lợi và nghĩa vụ liên quan (nếu có). … e) Thẩm định, phê duyệt phương án bồi thường, hỗ trợ, tái định cư; công khai phương án bồi thường, hỗ trợ, tái định cư đã phê duyệt;"}
+      - {doc: 47/2026/QH16, at: khoản 4 Điều 110, page: 87, from: 2027-07-01, quote: "… trường hợp thu hồi đất để thực hiện dự án theo quy định của Luật Đất đai số 31/2024/QH15, Nghị quyết số 254/2025/QH15 mà trước ngày Luật này có hiệu lực thi hành chưa có quyết định phê duyệt phương án bồi thường, hỗ trợ, tái định cư thì thực hiện việc bồi thường, hỗ trợ, tái định cư theo quy định của Luật này."}
   - id: bo-tri-tai-dinh-cu
     stage: Trước khi khởi công
     title: Bố trí tái định cư cho hộ phải chuyển chỗ ở
-    note: "Một số dự án được thu hồi đất trước khi bố trí xong tái định cư, nhưng phải lo chỗ tạm cư hoặc trả tiền tạm cư trước. Hãy hỏi cơ quan quản lý đất đai dự án có thuộc diện này không."
-    when: [{land: {need: [tdc], check: [unknown], until: 2027-06-30}}, {land: {check: [tdc, unknown]}}]
+    note: "Theo luật áp dụng tới hết 30/06/2027, một số dự án được thu hồi đất trước khi bố trí xong tái định cư, nhưng phải lo chỗ tạm cư hoặc trả tiền tạm cư trước. Hãy hỏi cơ quan quản lý đất đai dự án có thuộc diện này không."
+    when: [{land: {need: [tdc], check: [unknown]}}]
     cites:
-      - {doc: 133/VBHN-VPQH, at: khoản 3 Điều 80, page: 63, quote: "Điều kiện thu hồi đất vì mục đích quốc phòng, an ninh, phát triển kinh tế - xã hội vì lợi ích quốc gia, công cộng là phải hoàn thành việc phê duyệt phương án bồi thường, hỗ trợ, tái định cư và việc bố trí tái định cư theo quy định của Luật này."}
-      - {doc: 133/VBHN-VPQH, at: khoản 1 Điều 111, page: 90, quote: "… thông báo cho người có đất ở bị thu hồi, chủ sở hữu nhà ở thuộc đối tượng phải di chuyển chỗ ở về dự kiến phương án bố trí tái định cư và niêm yết công khai ít nhất là 15 ngày …"}
-      - {doc: "49/2026/NĐ-CP, Phụ lục", at: điểm b khoản 2 Mục I, page: 31, quote: "Việc thực hiện thu hồi đất trước khi hoàn thành việc bố trí tái định cư quy định tại điểm b khoản 3 Điều 3 của Nghị quyết số 254/2025/QH15 thực hiện theo quy định tại Điều 87 của Luật Đất đai, trong đó việc quyết định thu hồi đất được thực hiện sau khi phương án bồi thường, hỗ trợ, tái định cư được phê duyệt và đã hoàn thành bố trí tạm cư hoặc chi trả kinh phí tạm cư."}
+      - {doc: 133/VBHN-VPQH, at: khoản 3 Điều 80, page: 63, until: 2027-06-30, quote: "Điều kiện thu hồi đất vì mục đích quốc phòng, an ninh, phát triển kinh tế - xã hội vì lợi ích quốc gia, công cộng là phải hoàn thành việc phê duyệt phương án bồi thường, hỗ trợ, tái định cư và việc bố trí tái định cư theo quy định của Luật này."}
+      - {doc: 133/VBHN-VPQH, at: khoản 1 Điều 111, page: 90, until: 2027-06-30, quote: "… thông báo cho người có đất ở bị thu hồi, chủ sở hữu nhà ở thuộc đối tượng phải di chuyển chỗ ở về dự kiến phương án bố trí tái định cư và niêm yết công khai ít nhất là 15 ngày …"}
+      - {doc: "49/2026/NĐ-CP, Phụ lục", at: điểm b khoản 2 Mục I, page: 31, until: 2027-06-30, quote: "Việc thực hiện thu hồi đất trước khi hoàn thành việc bố trí tái định cư quy định tại điểm b khoản 3 Điều 3 của Nghị quyết số 254/2025/QH15 thực hiện theo quy định tại Điều 87 của Luật Đất đai, trong đó việc quyết định thu hồi đất được thực hiện sau khi phương án bồi thường, hỗ trợ, tái định cư được phê duyệt và đã hoàn thành bố trí tạm cư hoặc chi trả kinh phí tạm cư."}
+      - {doc: 47/2026/QH16, at: khoản 4 Điều 41, page: 39, from: 2027-07-01, quote: "Việc cưỡng chế thực hiện quyết định thu hồi đất đối với trường hợp phải bố trí tái định cư chỉ được thực hiện sau khi đã bố trí tái định cư hoặc bố trí tạm cư cho người có đất thu hồi theo phương án bồi thường, hỗ trợ, tái định cư đã được phê duyệt. Kinh phí, thời gian tạm cư phải được thể hiện rõ trong phương án bồi thường, hỗ trợ, tái định cư."}
+      - {doc: 47/2026/QH16, at: điểm a khoản 1 Điều 48, page: 45, from: 2027-07-01, quote: "Hộ gia đình, cá nhân, người gốc Việt Nam định cư ở nước ngoài đủ điều kiện được bồi thường về đất ở mà thuộc trường hợp thu hồi toàn bộ diện tích đất ở hoặc phần diện tích đất ở còn lại của thửa đất sau khi thu hồi không đáp ứng yêu cầu về điều kiện, diện tích tối thiểu tách thửa đất ở … thì được bồi thường bằng giao đất ở hoặc nhà ở tại khu tái định cư hoặc tại địa điểm khác;"}
   - id: quyet-dinh-thu-hoi-dat
     stage: Trước khi khởi công
     title: Quyết định thu hồi đất
-    note: "Thường chỉ có sau khi phương án bồi thường được duyệt. Dự án quan trọng quốc gia cần đẩy nhanh, dự án đầu tư công khẩn cấp hoặc dự án được trên 75% người sử dụng đất đồng ý có thể có sớm hơn, sau khi niêm yết xong phương án."
-    when: [{land: {need: [co, tdc], check: [unknown], until: 2027-06-30}}, {land: {check: [co, tdc, unknown]}}]
+    note: "Thường chỉ có sau khi phương án bồi thường được duyệt. Dự án quan trọng quốc gia cần đẩy nhanh, dự án đầu tư công khẩn cấp hoặc dự án được trên 75% người sử dụng đất đồng ý có thể có sớm hơn, sau khi niêm yết xong phương án. Từ 01/07/2027, chỉ được làm sớm như vậy khi không phải bố trí tái định cư."
+    when: [{land: {need: [co, tdc], check: [unknown]}}]
     cites:
-      - {doc: 133/VBHN-VPQH, at: điểm a khoản 5 Điều 87, page: 70, quote: "Ủy ban nhân dân cấp có thẩm quyền thu hồi đất ban hành quyết định thu hồi đất trong thời hạn 10 ngày kể từ ngày: a) Phê duyệt phương án bồi thường, hỗ trợ, tái định cư đối với trường hợp không phải bố trí tái định cư;"}
-      - {doc: "49/2026/NĐ-CP, Phụ lục", at: điểm a1 khoản 2 Mục I (tiếp ở trang 31), page: 30, quote: "Đối với dự án quan trọng quốc gia mà cơ quan, người có thẩm quyền yêu cầu đẩy nhanh tiến độ thực hiện hoặc dự án đầu tư công khẩn cấp thì việc quyết định thu hồi đất thực hiện sau khi kết thúc thời hạn niêm yết phương án bồi thường, hỗ trợ, tái định cư."}
-      - {doc: "49/2026/NĐ-CP, Phụ lục", at: điểm a2 khoản 2 Mục I, page: 31, quote: "Đối với dự án được trên 75% người sử dụng đất đồng ý thu hồi đất trước khi phê duyệt phương án bồi thường, hỗ trợ, tái định cư thì sau khi kết thúc thời hạn niêm yết phương án bồi thường, hỗ trợ, tái định cư, cơ quan, người có thẩm quyền phải xác nhận đạt số người sử dụng đất đồng ý để làm căn cứ quyết định thu hồi đất."}
+      - {doc: 133/VBHN-VPQH, at: điểm a khoản 5 Điều 87, page: 70, until: 2027-06-30, quote: "Ủy ban nhân dân cấp có thẩm quyền thu hồi đất ban hành quyết định thu hồi đất trong thời hạn 10 ngày kể từ ngày: a) Phê duyệt phương án bồi thường, hỗ trợ, tái định cư đối với trường hợp không phải bố trí tái định cư;"}
+      - {doc: "49/2026/NĐ-CP, Phụ lục", at: điểm a1 khoản 2 Mục I (tiếp ở trang 31), page: 30, until: 2027-06-30, quote: "Đối với dự án quan trọng quốc gia mà cơ quan, người có thẩm quyền yêu cầu đẩy nhanh tiến độ thực hiện hoặc dự án đầu tư công khẩn cấp thì việc quyết định thu hồi đất thực hiện sau khi kết thúc thời hạn niêm yết phương án bồi thường, hỗ trợ, tái định cư."}
+      - {doc: "49/2026/NĐ-CP, Phụ lục", at: điểm a2 khoản 2 Mục I, page: 31, until: 2027-06-30, quote: "Đối với dự án được trên 75% người sử dụng đất đồng ý thu hồi đất trước khi phê duyệt phương án bồi thường, hỗ trợ, tái định cư thì sau khi kết thúc thời hạn niêm yết phương án bồi thường, hỗ trợ, tái định cư, cơ quan, người có thẩm quyền phải xác nhận đạt số người sử dụng đất đồng ý để làm căn cứ quyết định thu hồi đất."}
+      - {doc: 47/2026/QH16, at: điểm g khoản 1 Điều 38, page: 36, from: 2027-07-01, quote: "Ban hành quyết định thu hồi đất; tổ chức thực hiện thu hồi đất, bồi thường, hỗ trợ, tái định cư; cưỡng chế thực hiện quyết định thu hồi đất (nếu có)."}
+      - {doc: 47/2026/QH16, at: khoản 5 Điều 38, page: 37, from: 2027-07-01, quote: "Trường hợp thu hồi đất mà không phải bố trí tái định cư và phương án bồi thường, hỗ trợ, tái định cư đã được niêm yết công khai thì được thực hiện quyết định thu hồi đất trước khi phê duyệt phương án bồi thường, hỗ trợ, tái định cư đối với các trường hợp sau đây: a) Dự án quan trọng quốc gia, dự án đầu tư công khẩn cấp …; b) Dự án được trên 75% người sử dụng đất đồng ý …; c) Người sử dụng đất tự nguyện bàn giao mặt bằng …"}
   - id: giay-to-dat
     stage: Trước khi khởi công
     title: Giấy tờ đất đai, hoặc văn bản chấp thuận vị trí và phương án tuyến, hoặc quyết định thu hồi đất
@@ -372,20 +385,27 @@ items:
   - id: ke-hoach-nha-thau
     stage: Trước khi khởi công
     title: Kế hoạch lựa chọn nhà thầu đã được phê duyệt
-    note: "Gói thầu làm trước khi duyệt dự án, ví dụ tư vấn lập báo cáo, cần có kế hoạch sớm hơn. Từ 01/03/2027 có Luật Đấu thầu mới (60/2026/QH16, theo báo chí); hệ thống chưa có bản chính thức nên mục này chuyển thành cần xác định."
-    when: [{invest: {need: [cong], check: [unknown], until: 2027-02-28}}, {invest: {check: [cong, unknown]}}]
+    note: "Gói thầu làm trước khi duyệt dự án, ví dụ tư vấn lập báo cáo, cần có kế hoạch sớm hơn. Từ 01/03/2027 áp dụng Luật Đấu thầu 60/2026/QH16."
+    when: [{invest: {need: [cong], check: [unknown]}}]
     cites:
-      - {doc: 74/VBHN-VPQH, at: khoản 1 Điều 2, page: 2, quote: "Hoạt động lựa chọn nhà thầu của cơ quan, tổ chức, cá nhân sử dụng vốn ngân sách nhà nước theo quy định của Luật Ngân sách nhà nước, …"}
-      - {doc: 74/VBHN-VPQH, at: điểm a khoản 1 Điều 38, page: 43, quote: "Quyết định phê duyệt dự án và tài liệu có liên quan, trừ trường hợp gói thầu cần thực hiện trước khi phê duyệt dự án; …"}
-      - {doc: 74/VBHN-VPQH, at: khoản 2 Điều 40, page: 47, quote: "Chủ đầu tư tổ chức lập và phê duyệt kế hoạch lựa chọn nhà thầu."}
+      - {doc: 74/VBHN-VPQH, at: khoản 1 Điều 2, page: 2, until: 2027-02-28, quote: "Hoạt động lựa chọn nhà thầu của cơ quan, tổ chức, cá nhân sử dụng vốn ngân sách nhà nước theo quy định của Luật Ngân sách nhà nước, …"}
+      - {doc: 74/VBHN-VPQH, at: điểm a khoản 1 Điều 38, page: 43, until: 2027-02-28, quote: "Quyết định phê duyệt dự án và tài liệu có liên quan, trừ trường hợp gói thầu cần thực hiện trước khi phê duyệt dự án; …"}
+      - {doc: 74/VBHN-VPQH, at: khoản 2 Điều 40, page: 47, until: 2027-02-28, quote: "Chủ đầu tư tổ chức lập và phê duyệt kế hoạch lựa chọn nhà thầu."}
+      - {doc: 60/2026/QH16, at: điểm a khoản 1 Điều 1, page: 1, from: 2027-03-01, quote: "Hoạt động lựa chọn nhà thầu để thực hiện dự án, dự toán mua sắm sử dụng ngân sách nhà nước của cơ quan, tổ chức; …"}
+      - {doc: 60/2026/QH16, at: khoản 1 Điều 26, page: 25, from: 2027-03-01, quote: "Kế hoạch lựa chọn nhà thầu là văn bản do chủ đầu tư tổ chức lập, phê duyệt để xác định cách thức tổ chức lựa chọn nhà thầu đối với gói thầu thuộc dự án, dự toán mua sắm, làm căn cứ tổ chức lựa chọn nhà thầu."}
+      - {doc: 60/2026/QH16, at: khoản 3 Điều 26, page: 25, from: 2027-03-01, quote: "Kế hoạch lựa chọn nhà thầu được lập sau khi có quyết định phê duyệt dự án hoặc đồng thời với quá trình lập dự án hoặc trước khi có quyết định phê duyệt dự án đối với gói thầu cần thực hiện trước khi có quyết định phê duyệt dự án."}
+      - {doc: 60/2026/QH16, at: điểm a khoản 1 Điều 59, page: 44, from: 2027-03-01, quote: "Đối với gói thầu đã phê duyệt kế hoạch lựa chọn nhà thầu nhưng chưa phát hành hồ sơ mời quan tâm, hồ sơ mời sơ tuyển, hồ sơ mời thầu, hồ sơ yêu cầu mà có nội dung trái quy định của Luật này thì chủ đầu tư phải điều chỉnh kế hoạch lựa chọn nhà thầu đã phê duyệt để thực hiện theo quy định của Luật này; …"}
   - id: ket-qua-nha-thau
     stage: Trước khi khởi công
     title: Quyết định phê duyệt kết quả lựa chọn nhà thầu
-    note: "Từ 01/03/2027 có Luật Đấu thầu mới (60/2026/QH16, theo báo chí); hệ thống chưa có bản chính thức nên mục này chuyển thành cần xác định."
-    when: [{invest: {need: [cong], check: [unknown], until: 2027-02-28}}, {invest: {check: [cong, unknown]}}]
+    note: "Từ 01/03/2027 áp dụng Luật Đấu thầu 60/2026/QH16. Gói thầu đã phát hành hồ sơ mời thầu trước ngày đó vẫn làm theo luật cũ."
+    when: [{invest: {need: [cong], check: [unknown]}}]
     cites:
-      - {doc: 74/VBHN-VPQH, at: điểm c khoản 1 Điều 65, page: 68, quote: "Quyết định phê duyệt kết quả lựa chọn nhà thầu."}
-      - {doc: 74/VBHN-VPQH, at: khoản 2 Điều 67, page: 69, quote: "Hợp đồng được ký kết giữa các bên phải phù hợp với nội dung trong hồ sơ mời thầu, hồ sơ yêu cầu, hồ sơ dự thầu, hồ sơ đề xuất, kết quả thương thảo hợp đồng (nếu có), quyết định phê duyệt kết quả lựa chọn nhà thầu, …"}
+      - {doc: 74/VBHN-VPQH, at: điểm c khoản 1 Điều 65, page: 68, until: 2027-02-28, quote: "Quyết định phê duyệt kết quả lựa chọn nhà thầu."}
+      - {doc: 74/VBHN-VPQH, at: khoản 2 Điều 67, page: 69, until: 2027-02-28, quote: "Hợp đồng được ký kết giữa các bên phải phù hợp với nội dung trong hồ sơ mời thầu, hồ sơ yêu cầu, hồ sơ dự thầu, hồ sơ đề xuất, kết quả thương thảo hợp đồng (nếu có), quyết định phê duyệt kết quả lựa chọn nhà thầu, …"}
+      - {doc: 60/2026/QH16, at: điểm c khoản 2 Điều 25, page: 25, from: 2027-03-01, quote: "Thẩm định (nếu có), phê duyệt, công khai kết quả lựa chọn nhà thầu;"}
+      - {doc: 60/2026/QH16, at: khoản 2 Điều 38, page: 33, from: 2027-03-01, quote: "Nội dung hợp đồng được các bên thỏa thuận phải phù hợp với hồ sơ mời thầu, hồ sơ yêu cầu, hồ sơ dự thầu, hồ sơ đề xuất, … quyết định phê duyệt kết quả lựa chọn nhà thầu và quy định của pháp luật."}
+      - {doc: 60/2026/QH16, at: điểm b khoản 1 Điều 59, page: 44, from: 2027-03-01, quote: "Gói thầu đã phê duyệt và phát hành hồ sơ mời quan tâm, hồ sơ mời sơ tuyển, hồ sơ mời thầu, hồ sơ yêu cầu thì tiếp tục tổ chức lựa chọn danh sách ngắn, lựa chọn nhà thầu, ký kết và quản lý thực hiện hợp đồng theo quy định của Luật Đấu thầu số 22/2023/QH15 …"}
   - id: hop-dong
     stage: Trước khi khởi công
     title: Hợp đồng xây dựng với nhà thầu
@@ -415,12 +435,14 @@ items:
   - id: nghiem-thu-phong-chay
     stage: Hoàn thành
     title: Nghiệm thu về phòng cháy và chữa cháy, khai báo trước khi đưa công trình vào hoạt động
-    note: "Luật còn ghi cơ quan quản lý chuyên ngành phải chấp thuận kết quả nghiệm thu (khoản 4 Điều 18), nhưng Nghị định 347/2026/NĐ-CP đã bãi bỏ điều quy định thủ tục đó. Hãy hỏi cơ quan quản lý cách làm hiện hành."
+    note: "Tới hết 28/02/2027, luật còn ghi cơ quan quản lý chuyên ngành phải chấp thuận kết quả nghiệm thu (khoản 4 Điều 18), nhưng Nghị định 347/2026/NĐ-CP đã bãi bỏ điều quy định thủ tục đó, nên hãy hỏi cơ quan quản lý cách làm. Từ 01/03/2027, Luật 42/2026/QH16 bỏ yêu cầu chấp thuận này: chủ đầu tư tự nghiệm thu và chịu trách nhiệm."
     when: [{fire: {need: [ham, nha, khac], check: [unknown]}}]
     cites:
       - {doc: 347/2026/NĐ-CP, at: "khoản 1 Điều 16 (sửa điểm đ khoản 1 Điều 12 Nghị định 105/2025/NĐ-CP)", page: 7, from: 2026-09-15, quote: "Tổ chức nghiệm thu về phòng cháy và chữa cháy đối với dự án, công trình và chịu trách nhiệm trước pháp luật về kết quả nghiệm thu; khai báo trên hệ thống Cơ sở dữ liệu về phòng cháy, chữa cháy, cứu nạn, cứu hộ và truyền tin báo cháy trước khi đưa công trình vào hoạt động;"}
       - {doc: 347/2026/NĐ-CP, at: khoản 1 Điều 30, page: 15, from: 2026-09-15, quote: "Bãi bỏ Điều 10."}
-      - {doc: 58/VBHN-VPQH, at: khoản 4 Điều 18, page: 16, quote: "Công trình, phương tiện giao thông thuộc diện phải thẩm định thiết kế về phòng cháy và chữa cháy sau khi tổ chức nghiệm thu về phòng cháy và chữa cháy phải được cơ quan quản lý chuyên ngành kiểm tra công tác nghiệm thu về phòng cháy và chữa cháy; chỉ được đưa công trình, phần công trình, hạng mục công trình, phương tiện giao thông vào khai thác, sử dụng sau khi được cơ quan quản lý chuyên ngành chấp thuận kết quả nghiệm thu về phòng cháy và chữa cháy."}
+      - {doc: 58/VBHN-VPQH, at: khoản 4 Điều 18, page: 16, until: 2027-02-28, quote: "Công trình, phương tiện giao thông thuộc diện phải thẩm định thiết kế về phòng cháy và chữa cháy sau khi tổ chức nghiệm thu về phòng cháy và chữa cháy phải được cơ quan quản lý chuyên ngành kiểm tra công tác nghiệm thu về phòng cháy và chữa cháy; chỉ được đưa công trình, phần công trình, hạng mục công trình, phương tiện giao thông vào khai thác, sử dụng sau khi được cơ quan quản lý chuyên ngành chấp thuận kết quả nghiệm thu về phòng cháy và chữa cháy."}
+      - {doc: 42/2026/QH16, at: "khoản 4 Điều 2 (sửa khoản 3 Điều 18 Luật Phòng cháy)", page: 6, from: 2027-03-01, quote: "Chủ đầu tư, chủ sở hữu công trình, chủ phương tiện giao thông chịu trách nhiệm trước pháp luật về kết quả nghiệm thu về phòng cháy và chữa cháy đối với công trình, phương tiện giao thông."}
+      - {doc: 42/2026/QH16, at: "khoản 4 Điều 2 (sửa khoản 4 Điều 18 Luật Phòng cháy)", page: 6, from: 2027-03-01, quote: "Chỉ được đưa công trình, phần công trình, hạng mục công trình, phương tiện giao thông vào khai thác, sử dụng sau khi đã nghiệm thu về phòng cháy và chữa cháy theo thiết kế về phòng cháy và chữa cháy được thẩm định, thẩm duyệt."}
   - id: ho-so-hoan-thanh
     stage: Hoàn thành
     title: Hồ sơ hoàn thành công trình theo Phụ lục VII Nghị định 207/2026/NĐ-CP
@@ -440,6 +462,6 @@ items:
 
 no_basis:
   - "Môi trường: dự án nào phải xin giấy phép hoặc đăng ký môi trường."
-  - "Đất đai: chuyển mục đích đất lúa, đất rừng; giá đất và mức bồi thường; trường hợp chủ đầu tư tự thỏa thuận với người dân; nội dung Nghị quyết 254/2025/QH15 và Luật Đất đai 47/2026/QH16 (áp dụng từ 01/07/2027)."
-  - "Chủ trương đầu tư của dự án kinh doanh; cấp nào quyết định chủ trương; cách chọn nhà thầu, nhà đầu tư cho từng gói (đấu thầu rộng rãi, chỉ định thầu…); nội dung Luật Đấu thầu 60/2026/QH16."
+  - "Đất đai: chuyển mục đích đất lúa, đất rừng; giá đất và mức bồi thường; trường hợp chủ đầu tư tự thỏa thuận với người dân; số ngày báo trước theo Nghị quyết 254/2025/QH15 (chưa có bản chính thức); nghị định hướng dẫn Luật Đất đai 47/2026/QH16."
+  - "Chủ trương đầu tư của dự án kinh doanh; cấp nào quyết định chủ trương; cách chọn nhà thầu, nhà đầu tư cho từng gói (đấu thầu rộng rãi, chỉ định thầu…); nghị định hướng dẫn Luật Đấu thầu 60/2026/QH16."
   - "Cơ quan giải quyết, thời hạn và mẫu biểu của từng thủ tục."
