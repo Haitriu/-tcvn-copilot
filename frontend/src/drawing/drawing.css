@@ -146,6 +146,17 @@ main:has(.pdf-plan) { max-width: 1500px; }
 .pdf-profile :is(th,td) { text-align: left; vertical-align: middle; }
 .pdf-profile input { margin-top: 0; }
 .pdf-plan button { white-space: nowrap; justify-self: start; }
+.profile-read { display: grid; gap: 8px; margin: 8px 0; }
+.profile-read > * { margin: 0; min-width: 0; }
+.profile-read .file-button { position: relative; display: inline-flex; align-items: center; min-height: 44px; margin: 0; cursor: pointer; }
+.profile-read .file-button input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.profile-read .file-button:focus-within { outline: 2px solid var(--brand); }
+.profile-read .page-pick { display: flex; align-items: center; gap: 6px; margin: 0; }
+.profile-read .page-pick input { width: 74px; min-height: 44px; }
+.profile-read button { min-height: 44px; justify-self: start; }
+.profile-read table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.profile-read :is(th, td) { padding: 5px 4px; text-align: right; border-bottom: 1px solid var(--line); }
+.profile-read td small { display: block; color: var(--muted, #667085); }
 .page-trace { display: grid; gap: 8px; }
 .page-trace > * { margin: 0; min-width: 0; }
 .page-frame { overflow: auto; max-height: 60vh; border: 1px solid var(--line); border-radius: 8px; background: #e9edf2; }

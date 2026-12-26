@@ -1,0 +1,291 @@
+"""Đọc trắc dọc thiết kế từ bảng số dưới bản vẽ trắc dọc PDF.
+
+Chỉ dùng chữ trong PDF, không đo nét vẽ và không đoán số. Vị trí cột trên giấy tỉ lệ với lý trình, nên
+dùng để kiểm chéo lý trình đọc được. Kết quả là đề xuất, người dùng phải xem lại trước khi dùng.
+"""
+
+import re
+from dataclasses import dataclass
+from typing import Literal
+
+import numpy as np
+import pymupdf
+from app.drawing.parsers.grade_fit import fit_grade, suspect_stake
+from app.drawing.parsers.pdf import _TOO_HEAVY, BBox, PdfPlanError, _guarded, _number, _plain, _texts
+from pydantic import BaseModel
+
+MAX_PAGES = 40
+_NUMBER = re.compile(r"[+-]?\d{1,5}(?:[.,]\d{1,4})?")
+_CHAINAGE = re.compile(r"(?:KM\s*)?(\d{1,4})\s*\+\s*(\d{1,3}(?:[.,]\d+)?)")
+_CURVE_RADIUS = re.compile(r"(?<![A-Z0-9])R\s*=\s*(\d{2,6}(?:[.,]\d+)?)")
+type Row = Literal["design", "chainage", "total", "step", "other"]
+#: Tên dòng sau khi bỏ dấu, viết hoa. Thứ tự có nghĩa: dòng cộng dồn cũng chứa chữ "khoảng cách".
+_ROWS: list[tuple[Row, re.Pattern[str]]] = [
+    ("design", re.compile(r"CAO DO (?:THIET KE|TK\b|DUONG DO|TIM DUONG)|DESIGN (?:LEVEL|ELEVATION)|PROPOSED (?:LEVEL|ELEVATION)")),
+    ("total", re.compile(r"(?:KHOANG CACH|CU LY|K/?C)[^A-Z]*(?:CONG DON|DON\b|TICH LUY)|CUMULATIVE")),
+    ("step", re.compile(r"(?:KHOANG CACH|CU LY|K/?C)[^A-Z]*(?:LE\b|GIUA)|PARTIAL DISTANCE")),
+    ("chainage", re.compile(r"LY TRINH|CHAINAGE|\bSTATION\b")),
+    ("other", re.compile(r"CAO DO|TEN COC|^DOC\b|DO DOC|DOC DOC|DOAN THANG|DOAN CONG|DUONG CONG|SIEU CAO|KHOANG CACH|CU LY|LEVEL|GRADE|MUC SO SANH|CHENH CAO|DAO|DAP")),
+]  # fmt: skip
+
+
+class ProfileVertex(BaseModel):
+    sta: float  # tính từ đầu trắc dọc (m)
+    elev: float
+    curve_length: float | None
+    curve_uncertainty: float | None  # ± m, do cao độ trên bản vẽ đã làm tròn
+    radius_m: float | None
+    label_radius_m: float | None  # R ghi trên bản vẽ gần đỉnh này
+
+
+class PdfProfileResult(BaseModel):
+    pages: list[int]
+    start_chainage: float | None  # lý trình đầu, nếu bản vẽ có ghi
+    length_m: float
+    points: list[ProfileVertex]
+    stakes: list[tuple[float, float]]  # (lý trình tính từ đầu, cao độ thiết kế) đọc được
+    max_deviation_m: float
+    source: Literal["chainage", "total", "step"]
+    warnings: list[str]
+
+
+@dataclass(frozen=True)
+class _Cell:
+    x: float
+    y: float
+    text: str
+
+
+@dataclass(frozen=True)
+class _Sheet:
+    page: int
+    sta: np.ndarray
+    elev: np.ndarray
+    x: np.ndarray
+    source: Literal["chainage", "total", "step"]
+    decimals: int
+    radii: list[tuple[float, float]]  # (x, R)
+
+
+def read_pdf_profile(data: bytes, page: int | None = None) -> PdfProfileResult:
+    """Đọc bảng trắc dọc ở một trang, hoặc ghép các trang có bảng khi bỏ trống `page`."""
+    try:
+        return PdfProfileResult.model_validate_json(_guarded(data, {"profile": True, "page": page}))
+    except PdfPlanError as exc:
+        if str(exc) != _TOO_HEAVY:
+            raise
+        raise PdfPlanError("Trắc dọc quá dài hoặc tệp quá nặng để đọc một lần. Hãy chọn từng trang, hoặc nhập tay.") from None
+
+
+def _row_titles(lines: list[tuple[str, BBox]]) -> list[tuple[Row, BBox]]:
+    """Tên các dòng của bảng. Tên có thể xuống dòng nên thử ghép với dòng chữ ngay dưới."""
+    found: list[tuple[Row, BBox]] = []
+    used: set[int] = set()
+    joined = []
+    for i, (text, box) in enumerate(lines):
+        joined.append(((i,), _plain(text), box))
+        for j, (below, lower) in enumerate(lines):
+            tall = box[3] - box[1]
+            if i != j and 0 < box[1] - lower[1] < 2 * tall and min(box[2], lower[2]) > max(box[0], lower[0]):
+                both = (min(box[0], lower[0]), lower[1], max(box[2], lower[2]), box[3])
+                joined.append(((i, j), f"{_plain(text)} {_plain(below)}", both))
+    for kind, pattern in _ROWS:
+        for ids, text, box in joined:
+            text = re.sub(r"\s+", " ", text)
+            if not used & set(ids) and len(text) < 60 and pattern.search(text):
+                used.update(ids)
+                found.append((kind, box))
+    return found
+
+
+def _sheet(pg: pymupdf.Page) -> _Sheet | None:
+    lines = [(text.strip(), box) for text, box, is_block in _texts(pg) if not is_block]
+    titles = _row_titles(lines)
+    designs = [box for kind, box in titles if kind == "design"]
+    if not designs:
+        return None
+    if len(designs) > 1:
+        raise PdfPlanError(f"Trang {pg.number + 1} có {len(designs)} dòng cao độ thiết kế, chưa biết chọn dòng nào.")
+    head = designs[0]
+    # Chỉ lấy tên dòng nằm cùng cột với tên "Cao độ thiết kế", để chữ ở khung tên không lẫn vào.
+    rows = [(kind, (b[1] + b[3]) / 2, b[2]) for kind, b in titles if min(b[2], head[2]) > max(b[0], head[0])]
+    levels = sorted(y for _, y, _ in rows)
+    pitch = float(np.median(np.diff(levels))) if len(levels) > 1 else 4 * (head[3] - head[1])
+    cells: dict[Row, list[_Cell]] = {}
+    for text, (x0, y0, x1, y1) in lines:
+        x, y = (x0 + x1) / 2, (y0 + y1) / 2
+        kind, level, right = min(rows, key=lambda row: abs(row[1] - y))
+        if abs(level - y) <= 0.75 * pitch and x0 >= right - 1:
+            cells.setdefault(kind, []).append(_Cell(x, y, text))
+    design = sorted((c for c in cells.get("design", []) if _NUMBER.fullmatch(c.text)), key=lambda c: c.x)
+    if len(design) < 3:
+        raise PdfPlanError(f"Trang {pg.number + 1}: dòng cao độ thiết kế chỉ đọc được {len(design)} số.")
+    x = np.array([c.x for c in design])
+    if np.min(np.diff(x)) <= 0.5:
+        raise PdfPlanError(f"Trang {pg.number + 1}: các số ở dòng cao độ thiết kế chồng lên nhau, không tách được cột.")
+    picked = _stations(cells, x)
+    if picked is None:
+        raise PdfPlanError(
+            f"Trang {pg.number + 1}: có cao độ thiết kế nhưng không ghép được lý trình hay khoảng cách cho từng cọc."
+        )
+    sta, source = picked
+    # Dòng khác của bảng có số nằm ngoài các cột đã đọc nghĩa là còn cọc bị sót.
+    spacing = float(np.median(np.diff(x)))
+    numbers = [c.x for kind in ("total", "chainage", "step") for c in cells.get(kind, []) if _chainage(c.text, "total") is not None]
+    if any(at < x[0] - 0.6 * spacing or at > x[-1] + 0.6 * spacing for at in numbers):
+        raise PdfPlanError(f"Trang {pg.number + 1}: dòng cao độ thiết kế thiếu số ở đầu hoặc cuối so với các dòng khác.")
+    decimals = max(len(re.split(r"[.,]", c.text)[1]) if re.search(r"[.,]", c.text) else 0 for c in design)
+    radii = [
+        ((b[0] + b[2]) / 2, _number(m[1]))
+        for text, b in lines
+        if (b[1] + b[3]) / 2 > max(levels) and (m := _CURVE_RADIUS.search(_plain(text)))
+    ]
+    return _Sheet(pg.number + 1, sta, np.array([_number(c.text) for c in design]), x, source, decimals, radii)
+
+
+def _stations(cells: dict[Row, list[_Cell]], x: np.ndarray) -> tuple[np.ndarray, Literal["chainage", "total", "step"]] | None:
+    """Lý trình của từng cột: ưu tiên số ghi đủ, rồi tới cộng khoảng cách lẻ."""
+    near = 0.45 * float(np.min(np.diff(x)))
+    for kind in ("chainage", "total"):
+        values: list[float | None] = []
+        read = [(c.x, v) for c in cells.get(kind, []) if (v := _chainage(c.text, kind)) is not None]
+        for at in x:
+            match = [v for cx, v in read if abs(cx - at) <= near]
+            values.append(match[0] if len(match) == 1 else None)
+        if all(v is not None for v in values):
+            return np.array(values, dtype=float), kind
+    steps = sorted((c.x, _number(c.text)) for c in cells.get("step", []) if _NUMBER.fullmatch(c.text))
+    if len(steps) == len(x) - 1 and all(a < cx < b for (cx, _), a, b in zip(steps, x, x[1:], strict=False)):
+        return np.concatenate([[0], np.cumsum([v for _, v in steps])]), "step"
+    return None
+
+
+def _chainage(text: str, kind: str) -> float | None:
+    plain = _plain(text)
+    if m := _CHAINAGE.fullmatch(plain):
+        return int(m[1]) * 1000 + _number(m[2])
+    return _number(plain) if kind == "total" and _NUMBER.fullmatch(plain) else None
+
+
+def _check(sheet: _Sheet) -> None:
+    where = f"Trang {sheet.page}"
+    if np.any(np.diff(sheet.sta) <= 0):
+        i = int(np.argmax(np.diff(sheet.sta) <= 0))
+        raise PdfPlanError(f"{where}: lý trình không tăng dần ở cọc thứ {i + 2} ({sheet.sta[i + 1]:.2f} m).")
+    # Cột đặt theo tỉ lệ ngang của bản vẽ; số nào lệch hẳn khỏi đường thẳng là đọc sai hoặc ghi sai.
+    slopes = np.diff(sheet.sta) / np.diff(sheet.x)
+    scale = float(np.median(slopes))
+    off = sheet.sta - scale * sheet.x
+    off -= np.median(off)
+    # Chữ có thể bị đẩy sang bên cho khỏi chồng nhau, nên cho phép lệch vài mm trên giấy.
+    allowed = max(8.0, 0.6 * float(np.median(np.diff(sheet.x)))) * scale
+    if np.max(np.abs(off)) > allowed:
+        i = int(np.argmax(np.abs(off)))
+        raise PdfPlanError(
+            f"{where}: lý trình cọc thứ {i + 1} ({sheet.sta[i]:.2f} m) không khớp vị trí của nó trên bản vẽ. "
+            "Có thể số đọc sai hoặc bản vẽ cắt đoạn, hãy nhập tay."
+        )
+
+
+def _join(sheets: list[_Sheet]) -> tuple[np.ndarray, np.ndarray]:
+    sheets.sort(key=lambda s: s.sta[0])
+    sta, elev = sheets[0].sta, sheets[0].elev
+    for sheet in sheets[1:]:
+        gap = float(sheet.sta[0] - sta[-1])
+        usual = 3 * float(np.median(np.diff(sheet.sta)))
+        if gap > usual:
+            raise PdfPlanError(f"Giữa các trang thiếu đoạn {gap:.1f} m trước trang {sheet.page}. Hãy chọn một trang để đọc.")
+        for s, z in zip(sheet.sta, sheet.elev, strict=True):
+            same = np.abs(sta - s) < 0.005
+            if same.any():
+                if abs(elev[same][0] - z) > 0.011:
+                    raise PdfPlanError(f"Hai trang ghi cao độ khác nhau tại lý trình {s:.2f} m. Hãy chọn một trang để đọc.")
+            elif s < sta[-1]:
+                raise PdfPlanError(f"Các trang có lý trình chồng lên nhau tại {s:.2f} m. Hãy chọn một trang để đọc.")
+            else:
+                sta, elev = np.append(sta, s), np.append(elev, z)
+    return sta, elev
+
+
+def read_profile(doc: pymupdf.Document, page: int | None) -> PdfProfileResult:
+    """Chạy trong tiến trình con có giới hạn thời gian và bộ nhớ."""
+    if page is None and doc.page_count > MAX_PAGES:
+        raise PdfPlanError(f"Tệp có {doc.page_count} trang, hãy nhập số trang có trắc dọc.")
+    numbers = [page - 1] if page else range(doc.page_count)
+    sheets = [sheet for n in numbers if (sheet := _sheet(doc[n])) is not None]
+    if not sheets:
+        if not any(doc[n].get_text().strip() for n in numbers):
+            raise PdfPlanError("Trang này không có chữ đọc được, có thể là bản quét. Hãy nhập trắc dọc bằng tay.")
+        raise PdfPlanError('Không tìm thấy dòng "Cao độ thiết kế" trong bảng trắc dọc. Hãy chọn trang khác hoặc nhập tay.')
+    if len(sheets) > 1 and any(s.source == "step" for s in sheets):
+        raise PdfPlanError("Trắc dọc nằm trên nhiều trang mà chỉ ghi khoảng cách lẻ. Hãy chọn một trang để đọc.")
+    for sheet in sheets:
+        _check(sheet)
+    sta, elev = _join(sheets)
+    start = float(sta[0])
+    sta = sta - start
+    decimals = max(s.decimals for s in sheets)
+    warnings = []
+    if decimals < 2:
+        warnings.append(f"Cao độ trên bản vẽ chỉ ghi {decimals} số lẻ, nên đỉnh đổi dốc và cong đứng chỉ gần đúng.")
+    tolerance = max(0.012, 1.2 * 10.0**-decimals)
+    if bad := suspect_stake(sta, elev, tolerance):
+        i, expected = bad
+        raise PdfPlanError(
+            f"Cao độ thiết kế {elev[i]:.2f} m ở cọc thứ {i + 1} (cách đầu {sta[i]:.2f} m) lệch hẳn các cọc bên cạnh, "
+            f"đáng lẽ khoảng {expected:.2f} m. Hãy kiểm tra bản vẽ, hoặc nhập trắc dọc bằng tay."
+        )
+    line = fit_grade(sta, elev, tolerance)
+    if line is None:
+        raise PdfPlanError(
+            f"Đọc được cao độ của {len(sta)} cọc nhưng không khớp thành các dốc và cong đứng. "
+            "Có thể một số bị đọc sai hoặc cọc quá thưa, hãy nhập tay."
+        )
+    points = []
+    for k, v in enumerate(line.vertices):
+        radius = None
+        if v.curve_length:
+            before, after = line.vertices[k - 1], line.vertices[k + 1]
+            change = (after.elev - v.elev) / (after.sta - v.sta) - (v.elev - before.elev) / (v.sta - before.sta)
+            radius = v.curve_length / abs(change)
+        label = _label_near(sheets, v.sta + start) if 0 < k < len(line.vertices) - 1 else None
+        points.append(
+            ProfileVertex(
+                sta=round(v.sta, 2),
+                elev=round(v.elev, 3),
+                curve_length=v.curve_length and round(v.curve_length, 1),
+                curve_uncertainty=v.curve_sigma and round(2 * v.curve_sigma, 1),
+                radius_m=radius and round(radius, 0),
+                label_radius_m=label,
+            )
+        )
+        name = f"Đỉnh tại {v.sta:.0f} m"
+        if v.curve_length and v.curve_sigma and 2 * v.curve_sigma > 0.1 * v.curve_length:
+            warnings.append(f"{name}: chiều dài cong đứng chỉ chắc trong khoảng ± {2 * v.curve_sigma:.0f} m.")
+        if label and radius and abs(radius - label) > max(0.05 * label, 2 * (v.curve_sigma or 0) / v.curve_length * radius):
+            warnings.append(f"{name}: bán kính suy từ cao độ là {radius:.0f} m, bản vẽ ghi R={label:g}. Hãy kiểm tra lại.")
+        elif label and not radius and 0 < k < len(line.vertices) - 1:
+            warnings.append(f"{name}: bản vẽ ghi R={label:g} nhưng cọc quá thưa để thấy đường cong. Hãy tự nhập chiều dài.")
+    source = sheets[0].source
+    return PdfProfileResult(
+        pages=sorted(s.page for s in sheets),
+        start_chainage=start if source != "step" else None,
+        length_m=round(float(sta[-1]), 3),
+        points=points,
+        stakes=[(round(float(s), 3), float(z)) for s, z in zip(sta, elev, strict=True)],
+        max_deviation_m=round(line.deviation, 4),
+        source=source,
+        warnings=warnings,
+    )
+
+
+def _label_near(sheets: list[_Sheet], sta: float) -> float | None:
+    """R ghi phía trên bảng, gần đỉnh nhất trong khoảng một cọc rưỡi; có hai số ngang nhau thì bỏ."""
+    for sheet in sheets:
+        if not sheet.sta[0] <= sta <= sheet.sta[-1]:
+            continue
+        x = float(np.interp(sta, sheet.sta, sheet.x))
+        reach = max(1.5 * float(np.median(np.diff(sheet.x))), 40)
+        near = {r for at, r in sheet.radii if abs(at - x) <= reach}
+        return near.pop() if len(near) == 1 else None
+    return None

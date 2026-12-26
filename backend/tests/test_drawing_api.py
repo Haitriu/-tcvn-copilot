@@ -153,6 +153,7 @@ def test_drawing_openapi_describes_stub_endpoints() -> None:
         f"{_ROOT}/{{id}}/cross-section.dxf",
         f"{_ROOT}/{{id}}/structures/{{structure_id}}/bridge.glb",
         f"{_ROOT}/{{id}}/plan.dxf",
+        f"{_ROOT}/{{id}}/pdf-profile",
         f"{_ROOT}/{{id}}/pdf-plan",
         f"{_ROOT}/{{id}}/pdf-plan/page",
         f"{_ROOT}/{{id}}/dxf-plan",
