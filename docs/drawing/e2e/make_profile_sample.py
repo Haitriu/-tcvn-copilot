@@ -92,3 +92,12 @@ if __name__ == "__main__":
         target = Path(__file__).resolve().parents[3] / "samples/drawing/trac_doc_mau_gia.pdf"
         doc.save(target, garbage=4, deflate=True, no_new_id=True)
         print(target, target.stat().st_size, "byte")
+        # Bản thứ hai có một cao độ ghi sai, để thử việc người dùng sửa bảng cọc.
+        page = doc[0]
+        box = page.search_for("11.55")[0]
+        page.add_redact_annot(box)
+        page.apply_redactions()
+        page.insert_text((box.x1 - 1.5, box.y1), "14.55", fontsize=7, rotate=90)
+        target = target.with_name("trac_doc_sai_so_gia.pdf")
+        doc.save(target, garbage=4, deflate=True, no_new_id=True)
+        print(target, target.stat().st_size, "byte")

@@ -6,6 +6,7 @@
 - `binh_do_mau_gia.pdf`: bình đồ **mẫu giả** do `docs/drawing/e2e/make_pdf_sample.py` sinh ra để thử bộ đọc PDF và E2E. Không phải hồ sơ thiết kế thật, không dùng để đánh giá độ chính xác.
 - `ban_quet_gia.jpg`: bình đồ **mẫu giả** ở trên, làm giả như bản quét (nghiêng, sáng lệch, có nhiễu) bằng `docs/drawing/e2e/make_scan_sample.py`, để thử dò nét. Không phải bản quét thật.
 - `trac_doc_mau_gia.pdf`: trắc dọc **mẫu giả** do `docs/drawing/e2e/make_profile_sample.py` sinh ra, cùng chiều dài với bình đồ mẫu giả. Không phải hồ sơ thiết kế thật.
+- `trac_doc_sai_so_gia.pdf`: như trên nhưng cố ý ghi sai một cao độ (14.55 thay cho 11.55), để thử việc sửa bảng cọc. **Mẫu giả**.
 - `anh_nghieng_gia.jpg`: ảnh chụp nghiêng **giả lập** của `binh_do_mau_gia.pdf`, do `docs/drawing/e2e/make_photo_sample.py` sinh ra. Không phải ảnh thật.
 - `bo_ho_so_mau_gia.pdf`: ba tệp mẫu giả mặt cắt, trắc dọc, bình đồ gộp lại bằng `docs/drawing/e2e/make_set_sample.py`.
 - `mat_cat_mau_gia.pdf`: mặt cắt ngang **mẫu giả** do `docs/drawing/e2e/make_section_sample.py` sinh ra. Không phải hồ sơ thiết kế thật.

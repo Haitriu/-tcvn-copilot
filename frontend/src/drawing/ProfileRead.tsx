@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
-import { readPdfProfile, type PdfProfile } from "./api";
+import { ApiError } from "../api";
+import { fitStakes, readPdfProfile, type PdfProfile, type Stake } from "./api";
 import { metres, ProfileChart, profileAt } from "./ProfileChart";
+import { stakeRows, StakeTable, type StakeRow } from "./StakeTable";
 
 export type ReadProfile = { zStart: string; zEnd: string; rows: { sta: string; elev: string; curve_length: string }[] };
 
@@ -16,21 +18,32 @@ export function ProfileRead({ id, length, source, memory, onUse }: { id: string;
   const [busy, setBusy] = useState(false);
   const [usedFor, setUsedFor] = useState<number | null>(); // chiều dài tuyến lúc bấm dùng
   const [error, setError] = useState("");
+  const [table, setTable] = useState<StakeRow[]>(); // bảng cọc đang sửa
   const controller = useRef<AbortController>();
   useEffect(() => () => controller.current?.abort(), []);
 
-  async function read(next: File, at: string) {
+  function read(next: File, at: string) {
+    setFile(next); setTable(undefined);
+    return load(next, at, signal => readPdfProfile(id, next, at.trim(), signal));
+  }
+
+  async function load(from: File, at: string, get: (signal: AbortSignal) => Promise<PdfProfile>) {
     controller.current?.abort();
     const mine = controller.current = new AbortController();
-    setFile(next); setBusy(true); setError(""); setFound(undefined); setUsedFor(undefined);
+    setBusy(true); setError(""); setFound(undefined); setUsedFor(undefined);
     if (memory) memory.current = undefined;
     try {
-      const result = await readPdfProfile(id, next, at.trim(), mine.signal);
+      const result = await get(mine.signal);
       if (mine.signal.aborted) return;
-      setFound(result);
-      if (memory) memory.current = { file: next, page: at, found: result };
+      setFound(result); setTable(undefined);
+      if (memory) memory.current = { file: from, page: at, found: result };
     }
-    catch (e) { if (!mine.signal.aborted) setError(e instanceof Error && !(e instanceof TypeError) ? e.message : "Không kết nối được máy chủ. Hãy thử lại."); }
+    catch (e) {
+      if (mine.signal.aborted) return;
+      setError(e instanceof Error && !(e instanceof TypeError) ? e.message : "Không kết nối được máy chủ. Hãy thử lại.");
+      const stakes = e instanceof ApiError ? (e.body as { stakes?: Stake[] | null } | undefined)?.stakes : null;
+      if (stakes) setTable(stakeRows(stakes));
+    }
     finally { if (!mine.signal.aborted) setBusy(false); }
   }
 
@@ -63,10 +76,12 @@ export function ProfileRead({ id, length, source, memory, onUse }: { id: string;
       {file && <><label className="page-pick">Trang<input inputMode="numeric" placeholder="tự tìm" value={page} onChange={e => setPage(e.target.value.replace(/\D/g, ""))} /></label>
         <button type="button" className="s" disabled={busy} onClick={() => void read(file, page)}>Đọc lại</button></>}
     </div>
-    {busy && <p role="status">Đang đọc bảng trắc dọc… Bản quét có thể mất nửa phút.</p>}
+    {busy && <p role="status">{table ? "Đang tính lại trắc dọc…" : "Đang đọc bảng trắc dọc… Bản quét có thể mất nửa phút."}</p>}
     {error && <p className="msg bad" role="alert">{error}</p>}
-    {found && <>
-      <p>Đọc được <b>{found.stakes.length} cọc</b> ở trang {found.pages.join(", ")}, dài <b>{metres(found.length_m, 2)} m</b>
+    {table && file && <StakeTable rows={table} busy={busy} onChange={setTable} onClose={found && (() => setTable(undefined))}
+      onFit={stakes => void load(file, page, signal => fitStakes(id, stakes, signal))}/>}
+    {found && !table && <>
+      <p>{found.source === "typed" ? "Bảng đã sửa có" : "Đọc được"} <b>{found.stakes.length} cọc</b>{found.pages.length > 0 && ` ở trang ${found.pages.join(", ")}`}, dài <b>{metres(found.length_m, 2)} m</b>
         {found.start_chainage ? `, bắt đầu từ Km${Math.floor(found.start_chainage / 1000)}+${metres(found.start_chainage % 1000, 2)}` : ""}.
         Khớp thành {found.points.length - 2} đỉnh đổi dốc, lệch lớn nhất {metres(found.max_deviation_m * 1000, 0)} mm so với cao độ ghi trên bản vẽ.</p>
       <ProfileChart points={found.points} />
@@ -79,6 +94,7 @@ export function ProfileRead({ id, length, source, memory, onUse }: { id: string;
         {short ? " Trắc dọc không phủ hết tuyến, hãy kiểm tra lại tỉ lệ, chọn đúng bản vẽ hoặc nhập tay." : ` Phần dư ở cuối sẽ bị bỏ${cut ? ", kể cả đỉnh nằm ở đó" : ""}. Hãy kiểm tra hai bản vẽ có cùng đoạn tuyến không.`}</p>}
       {usedFor !== undefined && !used && <p className="msg warning" role="alert">Chiều dài tuyến đã đổi sau khi điền trắc dọc, nên cao độ cuối tuyến không còn đúng. Hãy bấm dùng lại.</p>}
       <button type="button" className={used ? "s" : "p"} disabled={short} onClick={use}>{used ? "Đã điền vào bảng dưới" : "Dùng trắc dọc này"}</button>
+      <button type="button" className="s" onClick={() => setTable(stakeRows(found.stakes.map(([sta, elev]) => [sta + (found.start_chainage ?? 0), elev])))}>Sửa bảng cọc</button>
       {!known && <p className="muted">Chưa biết chiều dài tuyến nên chưa đối chiếu được.</p>}
     </>}
   </div>;

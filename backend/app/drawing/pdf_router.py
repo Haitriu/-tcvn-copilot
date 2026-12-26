@@ -5,7 +5,8 @@ from pathlib import PurePath
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
-from pydantic import BaseModel, ValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field, FiniteFloat, ValidationError
 from pyproj.exceptions import ProjError
 from sqlalchemy.orm import Session
 
@@ -24,7 +25,7 @@ from app.drawing.parsers.pdf import (
     read_pdf_plan,
     render_page,
 )
-from app.drawing.parsers.pdf_profile import PdfProfileResult, read_pdf_profile
+from app.drawing.parsers.pdf_profile import PdfProfileResult, profile_from_stakes, read_pdf_profile
 from app.drawing.parsers.pdf_section import PdfSectionResult, read_pdf_section
 from app.drawing.pdf_confirm import PdfConfirmation, PlacedPlan, build_confirmed
 from app.drawing.router import record_upload
@@ -75,7 +76,36 @@ def pdf_plan_page(
         raise HTTPException(422, str(exc)) from exc
 
 
-@router.post("/projects/{id}/pdf-profile", dependencies=_WRITE)
+type _Stake = tuple[Annotated[FiniteFloat, Field(ge=0, le=10_000_000)], Annotated[FiniteFloat, Field(ge=-1000, le=10_000)]]
+
+
+class ProfileStakes(BaseModel):
+    """Bảng cọc người dùng đã sửa: (lý trình, cao độ thiết kế), mét."""
+
+    stakes: list[_Stake] = Field(min_length=3, max_length=1000)
+
+
+class UnfinishedProfile(BaseModel):
+    detail: str
+    stakes: list[tuple[float | None, float | None]] | None = None  # None trong ô là số không đọc được
+
+
+@router.post("/projects/{id}/profile-stakes", dependencies=_WRITE, responses={422: {"model": UnfinishedProfile}})
+def fit_profile_stakes(id: str, body: ProfileStakes, settings: _SETTINGS) -> PdfProfileResult:
+    """Tính lại đỉnh trắc dọc từ bảng cọc người dùng đã sửa. Không lưu gì, người dùng xem lại rồi mới dùng."""
+    try:
+        pipeline.project_for(pipeline.LocalStorage(settings.data_dir / "drawing"), id)
+    except FileNotFoundError:
+        raise HTTPException(404, "Không tìm thấy dự án.") from None
+    try:
+        return profile_from_stakes(body.stakes)
+    except PdfBusyError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except PdfPlanError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/projects/{id}/pdf-profile", dependencies=_WRITE, responses={422: {"model": UnfinishedProfile}})
 def read_pdf_profile_upload(
     id: str, file: Annotated[UploadFile, File()], settings: _SETTINGS, page: Annotated[int | None, Query(ge=1)] = None
 ) -> PdfProfileResult:
@@ -86,7 +116,7 @@ def read_pdf_profile_upload(
     except PdfBusyError as exc:
         raise HTTPException(503, str(exc)) from exc
     except PdfPlanError as exc:
-        raise HTTPException(422, str(exc)) from exc
+        return JSONResponse(UnfinishedProfile(detail=str(exc), stakes=exc.stakes).model_dump(), 422)
 
 
 @router.post("/projects/{id}/pdf-section", dependencies=_WRITE)

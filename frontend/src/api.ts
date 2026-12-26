@@ -86,6 +86,11 @@ async function doRefresh(refresh: string): Promise<boolean> {
   return true;
 }
 
+/** Lỗi máy chủ trả về, kèm nguyên nội dung để nơi gọi dùng thêm dữ liệu trong đó. */
+export class ApiError extends Error {
+  constructor(message: string, readonly body?: unknown) { super(message); }
+}
+
 export async function requestResponse(path: string, init: RequestInit = {}, retry = true): Promise<Response> {
   const headers = new Headers(init.headers);
   const access = stored();
@@ -95,9 +100,9 @@ export async function requestResponse(path: string, init: RequestInit = {}, retr
   if (r.status === 401 && retry && (await tryRefresh(access))) return requestResponse(path, init, false);
   if (r.status === 401) { window.dispatchEvent(new Event("session-expired")); throw new Error("Phiên đăng nhập đã hết hạn."); }
   if (!r.ok) {
-    let detail = `Lỗi ${r.status}`;
-    try { const j = await r.json(); detail = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch { /* giữ mặc định */ }
-    throw new Error(detail);
+    let detail = `Lỗi ${r.status}`, body: unknown;
+    try { const j = body = await r.json(); detail = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch { /* giữ mặc định */ }
+    throw new ApiError(detail, body);
   }
   return r;
 }

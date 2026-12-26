@@ -12,7 +12,7 @@ from app.core.config import Settings
 from app.drawing.geo import SAMPLE_DIR
 from app.drawing.parsers.grade_fit import _bend, fit_grade
 from app.drawing.parsers.pdf import PdfPlanError
-from app.drawing.parsers.pdf_profile import _row_titles, read_pdf_profile
+from app.drawing.parsers.pdf_profile import _row_titles, profile_from_stakes, read_pdf_profile
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
@@ -247,3 +247,80 @@ def test_api_proposes_without_saving(client: TestClient) -> None:
     refused = client.post(url, files={"file": ("a.jpg", picture, "image/jpeg")})  # bình đồ, không có bảng trắc dọc
     assert refused.status_code == 422 and "nhập" in refused.json()["detail"]
     assert client.post(url, files={"file": ("td.pdf", data, "application/pdf")}, params={"page": 3}).status_code == 422
+
+
+def _refused(data: bytes) -> list:
+    with pytest.raises(PdfPlanError) as caught:
+        read_pdf_profile(data)
+    return caught.value.stakes and [tuple(row) for row in caught.value.stakes]
+
+
+def _truth_table(offset: float = 0) -> list:
+    return [(pytest.approx(s + offset), pytest.approx(sample.elevation(s), abs=0.0051)) for s in STAKES]
+
+
+def test_a_refused_table_comes_back_for_the_user_to_correct() -> None:
+    rows, at = ("design", "total"), STAKES.index(620)
+    # Mất một số cộng dồn: đúng ô đó trống, các ô khác giữ nguyên.
+    stakes = _refused(_pdf({"rows": rows}, edit=_swap("620.00", "")))
+    assert stakes[at][0] is None
+    stakes[at] = (620, stakes[at][1])
+    assert stakes == _truth_table()
+    _is_truth(profile_from_stakes(stakes))
+    # Ba cọc không ghi cao độ: cột vẫn còn trong bảng với ô cao độ trống.
+    stakes = _refused(_pdf({"rows": rows}, edit=_blank(460, 480, 500)))
+    assert [s for s, z in stakes if z is None] == [460, 480, 500] and len(stakes) == len(STAKES)
+    # Số đủ nhưng sai: trả lại y nguyên số trên bản vẽ, không tự chữa.
+    stakes = _refused(_pdf({"rows": rows}, edit=_swap("11.55", "14.55")))
+    assert stakes[33][1] == 14.55
+    assert all(z is not None and s is not None for s, z in stakes)
+    # Lý trình ghi đủ thì bảng giữ lý trình thật.
+    stakes = _refused(_pdf({"rows": ("design", "chainage"), "offset": 12_340.0}, edit=_swap("11.55", "14.55")))
+    assert stakes[0][0] == 12_340
+    assert _refused((SAMPLE_DIR / "binh_do_mau_gia.pdf").read_bytes()) is None
+
+
+def test_table_with_only_partial_distances_is_added_up() -> None:
+    stakes = _refused(_pdf({"rows": ("design", "step")}, edit=_swap("11.55", "14.55")))
+    assert [s for s, _ in stakes] == [pytest.approx(s, abs=0.02) for s in STAKES]
+
+
+def test_corrected_stakes_are_fitted_and_still_checked() -> None:
+    stakes = [(s + 5000, round(sample.elevation(s), 2)) for s in STAKES]
+    result = profile_from_stakes(stakes)
+    _is_truth(result)
+    assert (result.source, result.pages, result.start_chainage) == ("typed", [], 5000)
+    assert len(result.warnings) == 1 and "sửa bằng tay" in result.warnings[0]
+    # Sửa vẫn sai thì vẫn bị báo, kèm bảng như người dùng gửi.
+    with pytest.raises(PdfPlanError, match="cọc thứ 34") as caught:
+        profile_from_stakes([*stakes[:33], (stakes[33][0], 14.55), *stakes[34:]])
+    assert caught.value.stakes[33] == [stakes[33][0], 14.55]
+    with pytest.raises(PdfPlanError, match="không tăng dần ở cọc thứ 3"):
+        profile_from_stakes([stakes[0], stakes[2], stakes[1], *stakes[3:]])
+    # Dốc ngắn mà người dùng đã xem lại thì chỉ nhắc, không chặn.
+    # Mọi cao độ là số tròn cũng không được coi là bản vẽ làm tròn thô.
+    short = profile_from_stakes([(20.0 * i, z) for i, z in enumerate([0] * 8 + [1, 2] + [2] * 8)])
+    assert [p.elev for p in short.points] == pytest.approx([0, 0, 2, 2], abs=0.02)
+    assert len(short.warnings) == 2 and "Đoạn dốc" in short.warnings[1]
+
+
+def test_corrected_stakes_with_one_decimal_fit_loosely_and_say_so() -> None:
+    result = profile_from_stakes([(s, round(sample.elevation(s), 1)) for s in STAKES])
+    assert len(result.points) == 4 and any("chỉ ghi 1 số lẻ" in w for w in result.warnings)
+
+
+def test_api_returns_the_table_and_refits_it(client: TestClient) -> None:
+    body = {"name": "TD", "crs": "EPSG:5897", "design_speed_kmh": 60, "road_class": "do_thi", "terrain": "dong_bang"}
+    url = f"/drawing/projects/{client.post('/drawing/projects', json=body).json()['id']}"
+    data = (SAMPLE_DIR / "trac_doc_sai_so_gia.pdf").read_bytes()
+    refused = client.post(url + "/pdf-profile", files={"file": ("td.pdf", data, "application/pdf")})
+    assert refused.status_code == 422 and "cọc thứ 34" in refused.json()["detail"]
+    stakes = refused.json()["stakes"]
+    again = client.post(url + "/profile-stakes", json={"stakes": stakes})
+    assert again.status_code == 422 and "cọc thứ 34" in again.json()["detail"]
+    stakes[33][1] = 11.55
+    fitted = client.post(url + "/profile-stakes", json={"stakes": stakes})
+    assert fitted.status_code == 200 and len(fitted.json()["points"]) == 4
+    for bad in [], stakes[:2], [*stakes, [900, None]], [*stakes, [900, 1e9]], stakes * 30:
+        assert client.post(url + "/profile-stakes", json={"stakes": bad}).status_code == 422
+    assert client.post(f"/drawing/projects/{'0' * 32}/profile-stakes", json={"stakes": stakes}).status_code == 404

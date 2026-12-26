@@ -277,8 +277,14 @@ export interface PdfProfile {
   points: { sta: number; elev: number; curve_length: number | null; curve_uncertainty: number | null; radius_m: number | null; label_radius_m: number | null }[];
   stakes: PdfPoint[];
   max_deviation_m: number;
-  source: "chainage" | "total" | "step";
+  source: "chainage" | "total" | "step" | "typed";
   warnings: string[];
+}
+/** Một cọc trong bảng trắc dọc: lý trình, cao độ thiết kế. null là số không đọc được. */
+export type Stake = [number | null, number | null];
+/** Tính lại đỉnh trắc dọc từ bảng cọc người dùng đã sửa. Máy chủ không lưu gì. */
+export function fitStakes(id: string, stakes: [number, number][], signal: AbortSignal) {
+  return request<PdfProfile>(`${root}/${id}/profile-stakes`, { method: "POST", body: JSON.stringify({ stakes }), signal });
 }
 /** Đề xuất trắc dọc từ bảng số trong PDF. Máy chủ không lưu gì. */
 export function readPdfProfile(id: string, file: File, page: string, signal: AbortSignal) {

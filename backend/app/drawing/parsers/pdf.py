@@ -78,6 +78,11 @@ type Selection = Literal["layer", "style", "longest", "trace"]
 class PdfPlanError(ValueError):
     """PDF không đọc được hoặc tham số không hợp lệ."""
 
+    def __init__(self, message: str, stakes: list[tuple[float | None, float | None]] | None = None) -> None:
+        super().__init__(message)
+        #: Bảng trắc dọc đọc được tới lúc báo lỗi (lý trình, cao độ), None ở số không đọc được. Để người dùng sửa.
+        self.stakes = stakes
+
 
 class PdfBusyError(PdfPlanError):
     """Máy chủ đang đọc đủ số tệp cho phép; tệp gửi lên không có lỗi."""
@@ -830,7 +835,7 @@ def _run_child(data: bytes, options: dict) -> bytes:
         _log.warning("Tiến trình đọc PDF dừng với mã %s", done.returncode)
         raise PdfPlanError(_TOO_HEAVY)
     if done.stdout.startswith(b"!"):
-        raise PdfPlanError(done.stdout[1:].decode())
+        raise PdfPlanError(**json.loads(done.stdout[1:]))
     return done.stdout
 
 
@@ -856,6 +861,10 @@ def _child_main() -> None:
 
             page = options["page"]
             reply = _open(data, page, lambda doc: clean_image(doc[(page or 1) - 1]))
+        elif "stakes" in options:
+            from app.drawing.parsers.pdf_profile import fit_stakes  # tránh nhập vòng
+
+            reply = fit_stakes(options["stakes"]).model_dump_json().encode()
         elif "profile" in options:
             from app.drawing.parsers.pdf_profile import read_profile  # tránh nhập vòng
 
@@ -871,7 +880,7 @@ def _child_main() -> None:
             sha = hashlib.sha256(data).hexdigest()
             reply = _open(data, o.page, lambda doc: _read(doc, sha, o)).model_dump_json().encode()
     except PdfPlanError as exc:
-        reply = f"!{exc}".encode()
+        reply = b"!" + json.dumps({"message": str(exc), "stakes": exc.stakes}).encode()
     with os.fdopen(output, "wb") as stream:
         stream.write(reply)
 

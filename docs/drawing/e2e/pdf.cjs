@@ -221,6 +221,34 @@ trailer<</Root 1 0 R>>
     const read = page.getByTestId('profile-read');
     await read.getByTestId('profile-upload').setInputFiles(path.resolve(__dirname, '../../../samples/drawing/binh_do_mau_gia.pdf'));
     await read.getByRole('alert').getByText('Không tìm thấy dòng', { exact: false }).waitFor();
+    // Một cao độ ghi sai: báo đúng cọc, cho sửa ngay trong bảng thay vì nhập lại từ đầu.
+    await read.getByTestId('profile-upload').setInputFiles(path.resolve(__dirname, '../../../samples/drawing/trac_doc_sai_so_gia.pdf'));
+    await read.getByRole('alert').getByText('14.55 m ở cọc thứ 34', { exact: false }).waitFor();
+    const stakes = read.getByTestId('stake-table'), wrong = stakes.getByLabel('Cao độ cọc 34', { exact: true });
+    const fit = stakes.getByRole('button', { name: 'Tính lại trắc dọc' });
+    assert.equal(await wrong.inputValue(), '14,55');
+    await wrong.fill('');
+    assert.equal(await fit.isDisabled(), true);
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await stakes.getByRole('button', { name: 'Tới ô cần điền' }).click();
+    assert.equal(await wrong.evaluate(e => e === document.activeElement), true);
+    for (const box of [await wrong.boundingBox(), await fit.boundingBox(), await stakes.getByLabel('Bỏ cọc 34', { exact: true }).boundingBox()]) assert.ok(box.height >= 43.5 && box.width >= 43.5, JSON.stringify(box));
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Bảng cọc làm tràn ngang');
+    await stakes.evaluate(e => e.scrollIntoView({ block: 'start' }));
+    await shot('6-sua-coc');
+    await wrong.fill('11,55');
+    // Bỏ một cọc giữa tuyến rồi thêm lại ở cuối bảng: khi tính phải về đúng thứ tự lý trình.
+    const lost = [await stakes.getByLabel('Lý trình cọc 20', { exact: true }).inputValue(), await stakes.getByLabel('Cao độ cọc 20', { exact: true }).inputValue()];
+    await stakes.getByLabel('Bỏ cọc 20', { exact: true }).click();
+    await stakes.getByRole('button', { name: 'Thêm cọc' }).click();
+    await stakes.getByLabel('Lý trình cọc 48', { exact: true }).fill(lost[0]);
+    await stakes.getByLabel('Cao độ cọc 48', { exact: true }).fill(lost[1]);
+    const [refit] = await Promise.all([page.waitForRequest(r => r.url().endsWith('/profile-stakes')), fit.click()]);
+    assert.deepEqual(refit.postDataJSON().stakes[19], lost.map(v => Number(v.replace(',', '.'))));
+    await read.getByText('Bảng đã sửa có', { exact: false }).waitFor();
+    assert.equal(await read.locator('tbody tr').count(), 4);
+    await page.setViewportSize(size);
     await read.getByTestId('profile-upload').setInputFiles(path.resolve(__dirname, '../../../samples/drawing/trac_doc_mau_gia.pdf'));
     await read.getByText('48 cọc', { exact: false }).waitFor();
     assert.equal(await page.getByLabel('Cao độ đỉnh 1').inputValue(), '', 'Chưa bấm dùng thì chưa điền');
