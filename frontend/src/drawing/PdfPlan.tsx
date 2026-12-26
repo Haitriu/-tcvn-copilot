@@ -39,7 +39,7 @@ function metersPerDegree(lat: number): XY {
 }
 
 /** Xoay và tịnh tiến nét theo mét, không co giãn: đầu nét ở điểm 1, dây cung hướng về điểm 2. */
-function place(points: XY[], start: XY, toward: XY) {
+export function place(points: XY[], start: XY, toward: XY) {
   const [mx, my] = metersPerDegree(start[1]);
   const east = (toward[0] - start[0]) * mx, north = (toward[1] - start[1]) * my;
   const [dx, dy] = points[points.length - 1];
@@ -83,7 +83,7 @@ function PlanFigure({ plan, selected, onSelect }: { plan: PdfPlanResult; selecte
 }
 
 /** Ô nhập tọa độ đi cùng thao tác bấm bản đồ, dành cho người đã có tọa độ chính xác. */
-function PointInput({ label, value, onPoint }: { label: string; value?: XY; onPoint: (p: XY) => void }) {
+export function PointInput({ label, value, onPoint }: { label: string; value?: XY; onPoint: (p: XY) => void }) {
   const [text, setText] = useState("");
   const [bad, setBad] = useState(false);
   useEffect(() => { setText(value ? value.map(v => v.toFixed(7)).join(", ") : ""); setBad(false); }, [value]);

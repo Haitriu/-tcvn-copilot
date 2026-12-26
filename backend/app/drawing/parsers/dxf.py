@@ -9,11 +9,11 @@ from io import BytesIO
 from itertools import pairwise
 from math import atan, ceil, degrees, dist, floor, inf, isfinite, radians, remainder, sin, sqrt, tau
 from pathlib import Path
-from typing import BinaryIO, TextIO
+from typing import Annotated, BinaryIO, Literal, TextIO
 
 import ezdxf
 import numpy as np
-from app.drawing.geo import in_vietnam, to_wgs84
+from app.drawing.geo import from_wgs84, in_vietnam, to_wgs84
 from app.drawing.geometry import point_at, sample_stations
 from app.drawing.models import Alignment, Arc, Horizontal, Line, Project, RoadModel, Source, Spiral
 from ezdxf import recover
@@ -21,7 +21,7 @@ from ezdxf.entities import Arc as DxfArc
 from ezdxf.entities import DXFEntity, Insert, LWPolyline, Polyline
 from ezdxf.entities import Line as DxfLine
 from ezdxf.math import Vec2
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 from pyproj.exceptions import ProjError
 from scipy.spatial import cKDTree
 
@@ -300,6 +300,21 @@ class DxfCandidate(BaseModel):
     segments: int
     arcs: int
     line: list[tuple[float, float]] | None  # kinh, vĩ độ; None khi tọa độ không khớp hệ dự án
+    # Hình nét tính từ điểm đầu, theo đơn vị bản vẽ. Chỉ có khi không nét nào khớp hệ dự án, để người dùng tự đặt lên bản đồ.
+    shape: list[tuple[float, float]] | None = None
+
+
+type _LonLat = tuple[Annotated[FiniteFloat, Field(ge=-180, le=180)], Annotated[FiniteFloat, Field(ge=-90, le=90)]]
+
+
+class DxfPlacement(BaseModel):
+    """Chỗ đặt bản vẽ dùng tọa độ cục bộ, do người dùng chọn. Chỉ xoay và tịnh tiến, không co giãn theo hai điểm."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    start: _LonLat  # điểm đầu nét, kinh và vĩ độ WGS84
+    toward: _LonLat  # điểm chỉ hướng về cuối nét
+    unit_m: Literal[1, 0.1, 0.01, 0.001] = 1  # một đơn vị bản vẽ dài bao nhiêu mét
 
 
 class DxfPlan(BaseModel):
@@ -409,6 +424,30 @@ def _place_warning(project: Project, points: list[Vec2]) -> list[str]:
     return [f"{where}; chiều dài và vị trí tuyến có thể sai. {hint}"]
 
 
+def _placed(chain: list[_Segment], crs: str, place: DxfPlacement) -> tuple[list[_Segment], str]:
+    """Đưa nét có tọa độ cục bộ về hệ dự án, kèm số liệu để người dùng tự đối chiếu."""
+    if not crs:
+        raise ValueError("Dự án chưa có hệ tọa độ nên không đặt được bản vẽ lên bản đồ.")
+    if not in_vietnam(*place.start) or not in_vietnam(*place.toward):
+        raise ValueError("Điểm chọn nằm ngoài vùng hỗ trợ (khung bao Việt Nam).")
+    start, toward = (Vec2(from_wgs84(crs, p)) for p in (place.start, place.toward))
+    origin, chord = chain[0].start, chain[-1].end - chain[0].start
+    drawn, picked = chord.magnitude * place.unit_m, start.distance(toward)
+    if min(drawn, picked) < 1:
+        raise ValueError("Hai đầu nét hoặc hai điểm trên bản đồ gần trùng nhau nên không xác định được hướng đặt.")
+    turn = (toward - start).angle - chord.angle
+
+    def move(p: Vec2) -> Vec2:
+        return start + ((p - origin) * place.unit_m).rotate(turn)
+
+    note = (
+        f"Bản vẽ dùng tọa độ cục bộ, vị trí và hướng do người dùng chọn trên bản đồ, một đơn vị bản vẽ là "
+        f"{place.unit_m:g} m. Hai điểm chọn cách nhau {picked:.2f} m, hai đầu nét trên bản vẽ cách nhau {drawn:.2f} m, "
+        f"chênh {(picked - drawn) / drawn * 100:+.2f}%. Tuyến giữ đúng chiều dài bản vẽ, không co giãn theo hai điểm."
+    )
+    return [_Segment(move(s.start), move(s.end), s.length * place.unit_m, s.turn) for s in chain], note
+
+
 def read_dxf_plan(data: bytes, project: Project) -> DxfPlan:
     """Liệt kê các nét liền trên mọi lớp để người dùng chọn tim tuyến. Không tự kết luận nét nào là tim."""
     try:
@@ -420,8 +459,9 @@ def read_dxf_plan(data: bytes, project: Project) -> DxfPlan:
         ) from None
     except Exception as exc:
         raise ValueError("Không đọc được DXF, hãy kiểm tra tệp và số liệu.") from exc
-    frame, warnings = _frame(doc.units, project.crs, drawing.segments())
+    frame, units = _frame(doc.units, project.crs, drawing.segments())
     drawing.apply(frame)
+    warnings = list(units)
     found: list[tuple[float, DxfCandidate, list[_Segment]]] = []
     ready = False
     for layer in drawing.layers.values():
@@ -455,9 +495,21 @@ def read_dxf_plan(data: bytes, project: Project) -> DxfPlan:
             f"Bản vẽ tham chiếu {drawing.external} tệp ngoài (XREF), nét trong đó không có ở đây. "
             "Nếu tim tuyến nằm trong tệp đó, hãy tải chính tệp đó."
         )
-    for _, candidate, chain in found[:_MAX_CANDIDATES]:
-        candidate.line = _lonlat(project.crs, _outline(chain))
-    if found:  # nét phụ ở gốc bản vẽ là chuyện thường và đã báo ở từng dòng, chỉ xét nét dài nhất
+    outlines = [(candidate, _outline(chain)) for _, candidate, chain in found[:_MAX_CANDIDATES]]
+    for candidate, points in outlines:
+        candidate.line = _lonlat(project.crs, points)
+    # Có nét khớp dự án thì bản vẽ đã có vị trí thật, nét lạc ở gốc tọa độ không phải thứ cần đặt.
+    if project.crs and outlines and not any(candidate.line for candidate, _ in outlines):
+        for candidate, points in outlines:
+            candidate.shape = [(p.x - points[0].x, p.y - points[0].y) for p in points]
+        p = outlines[0][1][0]
+        warnings = [w for w in warnings if w not in units] + [
+            (
+                f"Tọa độ bản vẽ (X={p.x:.0f}, Y={p.y:.0f}) không khớp hệ {project.crs}, có thể là tọa độ cục bộ. Chọn tim "
+                "tuyến rồi đặt lên bản đồ. Nếu bản vẽ có tọa độ thật, hãy kiểm tra lại hệ tọa độ của dự án."
+            )
+        ]
+    elif found:  # nét phụ ở gốc bản vẽ là chuyện thường và đã báo ở từng dòng, chỉ xét nét dài nhất
         warnings.extend(_place_warning(project, _outline(found[0][2])))
     return DxfPlan(
         default_layer=ready, candidates=[c for _, c, _ in found[:_MAX_CANDIDATES]], warnings=warnings
@@ -621,6 +673,7 @@ def parse_dxf(
     design_speed_kmh: int = 100,
     layer: str = DEFAULT_LAYER,
     part: int | None = None,
+    place: DxfPlacement | None = None,
 ) -> RoadModel:
     path = Path(source) if isinstance(source, (str, Path)) else None
     try:
@@ -658,6 +711,9 @@ def parse_dxf(
             terrain="dong_bang",
         )
     chain = _chain(parts)
+    if place:
+        chain, note = _placed(chain, project.crs, place)
+        warnings = [w for w in warnings if w not in units] + [note]
     warnings.extend(_place_warning(project, _outline(chain)))
     return RoadModel(
         project=project,

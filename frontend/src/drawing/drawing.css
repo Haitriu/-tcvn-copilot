@@ -186,6 +186,8 @@ main:has(.pdf-plan) { max-width: 1500px; }
 .pdf-bad { color: var(--err); font-weight: 600; }
 
 .dxf-pick { display: grid; gap: 10px; margin: 12px 0; }
+.dxf-pick :is(.p,select,input:not([type=radio])) { min-height: 44px; }
+.dxf-pick select { display: block; width: 100%; margin-top: 3px; }
 .dxf-pick > * { margin: 0; }
 .dxf-pick h3 { font-size: 16px; }
 .dxf-list { max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }

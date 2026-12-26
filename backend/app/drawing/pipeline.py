@@ -34,7 +34,7 @@ from app.drawing.models import (
     same_settings,
     with_settings,
 )
-from app.drawing.parsers.dxf import DEFAULT_LAYER, parse_dxf
+from app.drawing.parsers.dxf import DEFAULT_LAYER, DxfPlacement, parse_dxf
 from app.drawing.parsers.ifc import parse_ifc
 from app.drawing.parsers.landxml import parse_landxml
 from app.drawing.rules import load_rules, rules_path
@@ -92,6 +92,8 @@ class Upload(BaseModel):
     # Nét DXF người dùng chọn làm tim tuyến; bỏ trống thì dùng cả lớp TIM_TUYEN. Với IFC và LandXML, `part` là thứ tự tuyến.
     layer: str | None = None
     part: int | None = None
+    # Chỗ đặt bản vẽ DXF dùng tọa độ cục bộ.
+    place: DxfPlacement | None = None
     # Mặt cắt, trắc dọc người dùng khai vì bản vẽ không ghi.
     supplement: Supplement | None = None
 
@@ -158,6 +160,7 @@ def upload(
     attachments: Mapping[str, bytes] | None = None,
     layer: str | None = None,
     part: int | None = None,
+    place: DxfPlacement | None = None,
     supplement: Supplement | None = None,
 ) -> str:
     """Ghi phiên bản mới rồi mới đặt làm hiện hành. `attachments` là tệp truy vết đi kèm (bản gốc, phiếu xác nhận)."""
@@ -171,6 +174,7 @@ def upload(
         contains_xml_markup=b"<" in data,
         layer=layer,
         part=part,
+        place=place,
         supplement=supplement,
     )
     store.write(f"{key}/{revision}/{info.input_name}", data)
@@ -211,7 +215,7 @@ def read_input(info: Upload, data: bytes, project: Project) -> RoadModel:
     if info.sketch:
         model = build_sketch(Sketch.model_validate_json(data), project)
     elif info.is_dxf:
-        model = parse_dxf(data, project, layer=info.layer or DEFAULT_LAYER, part=info.part)
+        model = parse_dxf(data, project, layer=info.layer or DEFAULT_LAYER, part=info.part, place=info.place)
     elif info.is_ifc:
         model = parse_ifc(data, project, part=info.part)
     else:

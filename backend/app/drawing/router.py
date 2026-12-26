@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, Response, UploadFile
 from fastapi.responses import FileResponse
 from openpyxl import Workbook
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from pyproj.exceptions import ProjError
 from shapely.errors import GEOSException
 from sqlalchemy.orm import Session
@@ -33,7 +33,7 @@ from app.drawing.models import (
     RuleOutcome,
     Violation,
 )
-from app.drawing.parsers.dxf import DEFAULT_LAYER, DxfPlan, parse_dxf, read_dxf_plan
+from app.drawing.parsers.dxf import DEFAULT_LAYER, DxfPlacement, DxfPlan, parse_dxf, read_dxf_plan
 from app.drawing.parsers.ifc import parse_ifc, read_ifc_plan
 from app.drawing.parsers.landxml import parse_landxml, read_landxml_plan
 from app.drawing.report import build_report_xlsx
@@ -248,11 +248,22 @@ def upload_drawing(
     db: Annotated[Session, Depends(get_db)],
     layer: Annotated[str | None, Query(max_length=255, description="Lớp DXF chứa tim tuyến")] = None,
     part: Annotated[int | None, Query(ge=1, description="Thứ tự nét theo dxf-plan, hoặc tuyến theo ifc-plan, landxml-plan")] = None,
+    start: Annotated[list[float] | None, Query(description="Kinh, vĩ độ điểm đầu nét của DXF dùng tọa độ cục bộ")] = None,
+    toward: Annotated[list[float] | None, Query(description="Kinh, vĩ độ điểm chỉ hướng về cuối nét")] = None,
+    unit_m: Annotated[float, Query(description="Một đơn vị bản vẽ dài bao nhiêu mét, dùng cùng start và toward")] = 1,
 ) -> UploadResult:
     info = _upload_result(id, file, settings, _DRAWING_FORMATS)
     store = _store(settings, id)
     if info.format not in {"landxml", "dxf", "ifc"}:
         raise HTTPException(422, "Hiện chỉ hỗ trợ kiểm tra LandXML, DXF và IFC 4.3.")
+    place = None
+    if start is not None or toward is not None:
+        if info.format != "dxf":
+            raise HTTPException(422, "Chỉ đặt lên bản đồ được bản vẽ DXF.")
+        try:
+            place = DxfPlacement(start=start, toward=toward, unit_m=unit_m)
+        except ValidationError:
+            raise HTTPException(422, "Hai điểm đặt hoặc đơn vị bản vẽ không hợp lệ.") from None
     data = file.file.read()
     info.warnings = ["Bộ luật có ngưỡng chưa xác minh."]
     # LandXML không chọn tuyến thì để bước kiểm tra báo lỗi, như trước.
@@ -264,12 +275,12 @@ def upload_drawing(
             elif info.format == "landxml":
                 model = parse_landxml(data, project, part=part)
             else:
-                model = parse_dxf(data, project, layer=layer or DEFAULT_LAYER, part=part)
+                model = parse_dxf(data, project, layer=layer or DEFAULT_LAYER, part=part, place=place)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         info.warnings.extend(model.source.warnings)
     name = PurePath(info.filename).name
-    chosen = {"dxf": {"layer": layer, "part": part}, "ifc": {"part": part}, "landxml": {"part": part}}.get(info.format, {})
+    chosen = {"dxf": {"layer": layer, "part": part, "place": place}, "ifc": {"part": part}, "landxml": {"part": part}}.get(info.format, {})
     record_upload(db, store, id, pipeline.upload(store, id, name, data, **chosen), name, data)
     return info
 
