@@ -2,8 +2,9 @@
 
 from cmath import exp
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from heapq import nlargest
 from io import BytesIO
 from itertools import pairwise
 from math import atan, ceil, degrees, dist, floor, isfinite, radians, remainder, sin, sqrt, tau
@@ -33,7 +34,10 @@ _PLAN_ONLY = "DXF chỉ có bình đồ: chưa kiểm trắc dọc và mặt c�
 DEFAULT_LAYER = "TIM_TUYEN"
 _MAX_CANDIDATES = 20
 _MAX_SEGMENTS = 100_000  # giới hạn thời gian dò trên bản vẽ lớn
-_UNITS = {1: "inch", 2: "foot", 4: "milimét", 5: "xentimét", 7: "kilômét", 14: "đêximét"}
+_UNITS = {
+    1: ("inch", 0.0254), 2: ("foot", 0.3048), 4: ("milimét", 0.001),
+    5: ("xentimét", 0.01), 7: ("kilômét", 1000), 14: ("đêximét", 0.1),
+}  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -229,34 +233,47 @@ def _open(source: bytes) -> ezdxf.document.Drawing:
     return doc
 
 
-def _unit_warning(doc: ezdxf.document.Drawing) -> list[str]:
-    unit = _UNITS.get(doc.units)
-    return (
-        [f"Tệp khai báo đơn vị {unit}, hệ thống đọc tọa độ như mét. Hãy kiểm tra chiều dài tuyến."]
-        if unit
-        else []
-    )
-
-
-def _lonlat(project: Project, points: list[Vec2]) -> list[tuple[float, float]] | None:
+def _lonlat(crs: str, points: list[Vec2]) -> list[tuple[float, float]] | None:
     """Kinh, vĩ độ của các điểm; None khi có điểm nằm ngoài vùng hợp lý của hệ tọa độ dự án."""
     try:
-        line = [to_wgs84(project.crs, (p.x, p.y)) for p in points]
+        line = [to_wgs84(crs, (p.x, p.y)) for p in points]
     except (ValueError, ProjError):
         return None
     return line if all(isfinite(x) and isfinite(y) and in_vietnam(x, y) for x, y in line) else None
 
 
+def _unit_scale(units: int, crs: str, segments: Iterable[_Segment]) -> tuple[float, list[str]]:
+    """Hệ số đổi cả bản vẽ sang mét, khác 1 chỉ khi tọa độ phải đổi đơn vị mới khớp hệ dự án.
+
+    Đơn vị khai trong tệp hay sai (AutoCAD tự ghi milimét cho bản vẽ bằng mét), nên tọa độ mới là căn cứ.
+    """
+    name, declared = _UNITS.get(units, ("", 1))
+    longest = nlargest(200, (s for s in segments if isfinite(s.length)), key=lambda s: s.length)
+
+    def fits(k: float) -> bool:
+        return any(_lonlat(crs, [s.start * k, s.end * k]) for s in longest)
+
+    if crs and fits(1):
+        note = f"Tệp khai báo đơn vị {name} nhưng tọa độ khớp hệ dự án khi đọc là mét, nên giữ nguyên là mét."
+        return 1, [note] if name else []
+    for unit, k in ((name, declared), ("milimét", 0.001)):
+        if crs and k != 1 and fits(k):
+            note = f"Bản vẽ dùng {unit}: đã đổi tọa độ sang mét vì chỉ khi đó mới khớp hệ dự án."
+            return k, [f"{note} Hãy đối chiếu chiều dài tuyến."]
+    note = f"Tệp khai báo đơn vị {name}, hệ thống đọc tọa độ như mét. Hãy kiểm tra chiều dài tuyến."
+    return 1, [note] if name else []
+
+
+def _scaled(segments: list[_Segment], k: float) -> list[_Segment]:
+    return segments if k == 1 else [_Segment(s.start * k, s.end * k, s.length * k, s.turn) for s in segments]
+
+
 def _place_warning(project: Project, points: list[Vec2]) -> list[str]:
     """Cảnh báo khi tuyến nằm ngoài vùng hợp lý của hệ dự án, kèm nguyên nhân hay gặp nếu nhận ra. Không tự sửa."""
-    if not project.crs or _lonlat(project, points):
+    if not project.crs or _lonlat(project.crs, points):
         return []
     p = points[0]
-    if _lonlat(project, [q / 1000 for q in points]):
-        hint = (
-            "Tọa độ khớp nếu chia cho 1000: bản vẽ có vẻ dùng milimét. Hãy đổi bản vẽ sang mét rồi tải lại."
-        )
-    elif _lonlat(project, [Vec2(q.y, q.x) for q in points]):
+    if _lonlat(project.crs, [Vec2(q.y, q.x) for q in points]):
         hint = "Tọa độ khớp nếu đổi chỗ X và Y: hãy kiểm tra thứ tự trục Đông, Bắc."
     else:
         hint = "Hãy kiểm tra đơn vị bản vẽ (cần mét), gốc tọa độ và hệ tọa độ dự án."
@@ -285,11 +302,11 @@ def read_dxf_plan(data: bytes, project: Project) -> DxfPlan:
         ) from None
     except Exception as exc:
         raise ValueError("Không đọc được DXF, hãy kiểm tra tệp và số liệu.") from exc
-    warnings = _unit_warning(doc)
+    scale, warnings = _unit_scale(doc.units, project.crs, (s for _, group in layers.values() for s in group))
     found: list[tuple[float, DxfCandidate, list[_Segment]]] = []
     ready = False
     for name, segments in layers.values():
-        usable = [s for s in segments if isfinite(s.length) and s.length > 0]
+        usable = _scaled([s for s in segments if isfinite(s.length) and s.length > 0], scale)
         for n, group in enumerate(_groups(usable), start=1):
             try:
                 chain = _chain(group)
@@ -315,7 +332,7 @@ def read_dxf_plan(data: bytes, project: Project) -> DxfPlan:
             f"Bỏ qua {blocks} khối (block). Nếu tim tuyến nằm trong khối, hãy phá khối (EXPLODE) rồi lưu lại."
         )
     for _, candidate, chain in found[:_MAX_CANDIDATES]:
-        candidate.line = _lonlat(project, _outline(chain))
+        candidate.line = _lonlat(project.crs, _outline(chain))
     if found:  # nét phụ ở gốc bản vẽ là chuyện thường và đã báo ở từng dòng, chỉ xét nét dài nhất
         warnings.extend(_place_warning(project, _outline(found[0][2])))
     return DxfPlan(
@@ -489,16 +506,19 @@ def parse_dxf(
             data = source if isinstance(source, bytes) else source.read()
         doc = _open(data.encode() if isinstance(data, str) else data)
         parts = list(_segments(doc, layer))
+        drawn = (s for entity in doc.modelspace() for s in _entity_segments(entity))
+        scale, units = _unit_scale(doc.units, project.crs if project else crs or "", drawn)
     except Exception as exc:
         raise ValueError("Không đọc được DXF, hãy kiểm tra tệp và số liệu.") from exc
     if not parts:
         raise ValueError(f"Không tìm thấy tim tuyến trên layer {layer} trong DXF.")
+    parts = _scaled(parts, scale)
     if part is not None:
         groups = _groups([s for s in parts if isfinite(s.length) and s.length > 0])
         if not 1 <= part <= len(groups):
             raise ValueError(f"Lớp {layer} không có nét số {part}.")
         parts = groups[part - 1]
-    warnings = [_PLAN_ONLY, *_unit_warning(doc)]
+    warnings = [_PLAN_ONLY, *units]
     if part is not None or layer.casefold() != DEFAULT_LAYER.casefold():
         warnings.append(
             f"Tim tuyến do người dùng chọn: lớp {layer}, nét số {part or 1}. Cần đối chiếu với bản vẽ gốc."
