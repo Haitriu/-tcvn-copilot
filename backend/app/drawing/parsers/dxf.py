@@ -1,13 +1,13 @@
 """Đọc tim tuyến DXF trong mặt phẳng XY, đơn vị mét."""
 
 from cmath import exp
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from heapq import nlargest
 from io import BytesIO
 from itertools import pairwise
-from math import atan, ceil, degrees, dist, floor, isfinite, radians, remainder, sin, sqrt, tau
+from math import atan, ceil, degrees, dist, floor, inf, isfinite, radians, remainder, sin, sqrt, tau
 from pathlib import Path
 from typing import BinaryIO, TextIO
 
@@ -18,7 +18,7 @@ from app.drawing.geometry import point_at, sample_stations
 from app.drawing.models import Alignment, Arc, Horizontal, Line, Project, RoadModel, Source, Spiral
 from ezdxf import recover
 from ezdxf.entities import Arc as DxfArc
-from ezdxf.entities import DXFEntity, LWPolyline, Polyline
+from ezdxf.entities import DXFEntity, Insert, LWPolyline, Polyline
 from ezdxf.entities import Line as DxfLine
 from ezdxf.math import Vec2
 from pydantic import BaseModel
@@ -34,6 +34,8 @@ _PLAN_ONLY = "DXF chỉ có bình đồ: chưa kiểm trắc dọc và mặt c�
 DEFAULT_LAYER = "TIM_TUYEN"
 _MAX_CANDIDATES = 20
 _MAX_SEGMENTS = 100_000  # giới hạn thời gian dò trên bản vẽ lớn
+_MAX_BLOCK_ENTITIES = 20_000  # tổng nét đọc trong khối, tránh khối lồng nhau phình ra vô hạn
+_MAX_DEPTH = 8
 _UNITS = {
     1: ("inch", 0.0254), 2: ("foot", 0.3048), 4: ("milimét", 0.001),
     5: ("xentimét", 0.01), 7: ("kilômét", 1000), 14: ("đêximét", 0.1),
@@ -87,10 +89,114 @@ def _entity_segments(entity: DXFEntity) -> Iterator[_Segment]:
             yield _Segment(a, b, radius * abs(turn) if bulge else chord, turn)
 
 
-def _segments(doc: ezdxf.document.Drawing, layer: str) -> Iterator[_Segment]:
+@dataclass
+class _Layer:
+    name: str
+    direct: list[_Segment] = field(default_factory=list)
+    inside: list[_Segment] = field(default_factory=list)  # nét nằm trong khối
+
+    def lines(self) -> list[_Segment]:
+        """Nét dùng khi người dùng không chỉ rõ cụm: ưu tiên nét vẽ trực tiếp, không trộn với ký hiệu trong khối."""
+        return self.direct or self.inside
+
+    def groups(self) -> "list[list[_Segment]]":
+        """Các cụm nét liền; cụm vẽ trực tiếp đứng trước để số thứ tự đã lưu của dự án cũ không đổi."""
+        return [
+            group
+            for segments in (self.direct, self.inside)
+            for group in _groups([s for s in segments if isfinite(s.length) and s.length > 0])
+        ]
+
+
+@dataclass
+class _Drawing:
+    layers: dict[str, _Layer]
+    skipped: int = 0  # khối chưa đọc hết
+    external: int = 0  # bản vẽ tham chiếu ngoài, nét không có trong tệp
+
+    def segments(self) -> Iterator[_Segment]:
+        for layer in self.layers.values():
+            yield from layer.direct
+            yield from layer.inside
+
+    def apply(self, frame: "_Frame") -> None:
+        for layer in self.layers.values():
+            layer.direct, layer.inside = frame.apply(layer.direct), frame.apply(layer.inside)
+
+
+def _block_entities(insert: Insert, room: int) -> tuple[list[tuple[str, DXFEntity]] | None, int]:
+    """Nét trong khối đã đưa về tọa độ bản vẽ, kèm tên lớp, và số bước đã đọc.
+
+    Trả None thay cho nét khi khối quá lớn hoặc lồng quá sâu.
+    """
+    out: list[tuple[str, DXFEntity]] = []
+    stack = [(insert, 1)]
+    seen = 0
+    while stack:
+        parent, depth = stack.pop()
+        if depth > _MAX_DEPTH or parent.mcount > room:
+            return None, seen
+        copies = parent.multi_insert() if parent.mcount > 1 else (parent,)
+        for copy in copies:
+            seen += 1
+            if seen > room:
+                return None, seen
+            for entity in copy.virtual_entities():
+                seen += 1
+                if seen > room:
+                    return None, seen
+                if entity.dxf.layer == "0":  # nét ở lớp 0 trong khối mang lớp của khối
+                    entity.dxf.layer = parent.dxf.layer
+                if isinstance(entity, Insert):
+                    stack.append((entity, depth + 1))
+                else:
+                    out.append((entity.dxf.layer, entity))
+    return out, seen
+
+
+def _read(doc: ezdxf.document.Drawing, limit: float = inf) -> _Drawing:
+    """Gom nét theo lớp. Khối ít lần chèn đọc trước, vì tim tuyến không phải ký hiệu lặp lại."""
+    drawing = _Drawing({})
+    inserts: list[Insert] = []
+    total = 0
+
+    def layer(name: str) -> _Layer:
+        return drawing.layers.setdefault(name.casefold(), _Layer(name))
+
     for entity in doc.modelspace():
-        if entity.dxf.layer.casefold() == layer.casefold():
-            yield from _entity_segments(entity)
+        if isinstance(entity, Insert):
+            inserts.append(entity)
+            continue
+        for segment in _entity_segments(entity):
+            total += 1
+            if total > limit:
+                raise _TooLarge
+            layer(entity.dxf.layer).direct.append(segment)
+    uses = Counter(i.dxf.name.casefold() for i in inserts)
+    room, too_big = _MAX_BLOCK_ENTITIES, set()
+    for insert in sorted(inserts, key=lambda i: uses[i.dxf.name.casefold()]):
+        block = insert.block()
+        if block is not None and block.block.dxf.flags & 4:
+            drawing.external += 1
+            continue
+        name = insert.dxf.name.casefold()
+        found = None
+        if room > 0 and name not in too_big:
+            try:
+                found, seen = _block_entities(insert, room)
+                lines = [(on, list(_entity_segments(entity))) for on, entity in found or ()]
+            except (ezdxf.DXFError, ArithmeticError, ValueError, TypeError):
+                found, seen = None, 1
+            # Khối quá lớn chỉ thử một lần và vẫn tính một phần công, để tệp cố ý phình to không làm treo máy.
+            room -= seen if found is not None else min(seen, _MAX_BLOCK_ENTITIES // 20)
+        if found is None:
+            too_big.add(name)
+            drawing.skipped += 1
+            continue
+        for on, segments in lines:
+            if segments:
+                layer(on).inside.extend(segments)
+    return drawing
 
 
 def _chain(parts: list[_Segment]) -> list[_Segment]:
@@ -307,29 +413,19 @@ def read_dxf_plan(data: bytes, project: Project) -> DxfPlan:
     """Liệt kê các nét liền trên mọi lớp để người dùng chọn tim tuyến. Không tự kết luận nét nào là tim."""
     try:
         doc = _open(data)
-        layers: dict[str, tuple[str, list[_Segment]]] = {}
-        blocks = total = 0
-        for entity in doc.modelspace():
-            name = entity.dxf.layer
-            blocks += entity.dxftype() == "INSERT"
-            segments = layers.setdefault(name.casefold(), (name, []))[1]
-            for segment in _entity_segments(entity):
-                total += 1
-                if total > _MAX_SEGMENTS:
-                    raise _TooLarge
-                segments.append(segment)
+        drawing = _read(doc, _MAX_SEGMENTS)
     except _TooLarge:
         raise ValueError(
             f"Bản vẽ có hơn {_MAX_SEGMENTS} đoạn nét. Hãy lưu riêng lớp tim tuyến rồi tải lại."
         ) from None
     except Exception as exc:
         raise ValueError("Không đọc được DXF, hãy kiểm tra tệp và số liệu.") from exc
-    frame, warnings = _frame(doc.units, project.crs, (s for _, group in layers.values() for s in group))
+    frame, warnings = _frame(doc.units, project.crs, drawing.segments())
+    drawing.apply(frame)
     found: list[tuple[float, DxfCandidate, list[_Segment]]] = []
     ready = False
-    for name, segments in layers.values():
-        usable = frame.apply([s for s in segments if isfinite(s.length) and s.length > 0])
-        for n, group in enumerate(_groups(usable), start=1):
+    for layer in drawing.layers.values():
+        for n, group in enumerate(layer.groups(), start=1):
             try:
                 chain = _chain(group)
             except ValueError:
@@ -340,18 +436,24 @@ def read_dxf_plan(data: bytes, project: Project) -> DxfPlan:
                 (
                     length,
                     DxfCandidate(
-                        layer=name, part=n, length_m=length, segments=len(chain), arcs=arcs, line=None
+                        layer=layer.name, part=n, length_m=length, segments=len(chain), arcs=arcs, line=None
                     ),
                     chain,
                 )
             )
-            ready |= name.casefold() == DEFAULT_LAYER.casefold() and len(group) == len(segments)
+            ready |= layer.name.casefold() == DEFAULT_LAYER.casefold() and len(group) == len(layer.lines())
     found.sort(key=lambda f: -f[0])
     if len(found) > _MAX_CANDIDATES:
         warnings.append(f"Có {len(found)} nét liền, chỉ liệt kê {_MAX_CANDIDATES} nét dài nhất.")
-    if blocks:
+    if drawing.skipped:
         warnings.append(
-            f"Bỏ qua {blocks} khối (block). Nếu tim tuyến nằm trong khối, hãy phá khối (EXPLODE) rồi lưu lại."
+            f"Bỏ qua {drawing.skipped} khối (block) vì quá nhiều nét hoặc bị lỗi. Nếu không thấy tim tuyến trong "
+            "danh sách, hãy phá khối chứa nó (EXPLODE) rồi lưu lại."
+        )
+    if drawing.external:
+        warnings.append(
+            f"Bản vẽ tham chiếu {drawing.external} tệp ngoài (XREF), nét trong đó không có ở đây. "
+            "Nếu tim tuyến nằm trong tệp đó, hãy tải chính tệp đó."
         )
     for _, candidate, chain in found[:_MAX_CANDIDATES]:
         candidate.line = _lonlat(project.crs, _outline(chain))
@@ -527,16 +629,16 @@ def parse_dxf(
         else:
             data = source if isinstance(source, bytes) else source.read()
         doc = _open(data.encode() if isinstance(data, str) else data)
-        parts = list(_segments(doc, layer))
-        drawn = (s for entity in doc.modelspace() for s in _entity_segments(entity))
-        frame, units = _frame(doc.units, project.crs if project else crs or "", drawn)
+        drawing = _read(doc)
+        frame, units = _frame(doc.units, project.crs if project else crs or "", drawing.segments())
+        drawing.apply(frame)
     except Exception as exc:
         raise ValueError("Không đọc được DXF, hãy kiểm tra tệp và số liệu.") from exc
-    if not parts:
+    chosen = drawing.layers.get(layer.casefold())
+    if chosen is None or not (parts := chosen.lines()):
         raise ValueError(f"Không tìm thấy tim tuyến trên layer {layer} trong DXF.")
-    parts = frame.apply(parts)
     if part is not None:
-        groups = _groups([s for s in parts if isfinite(s.length) and s.length > 0])
+        groups = chosen.groups()
         if not 1 <= part <= len(groups):
             raise ValueError(f"Lớp {layer} không có nét số {part}.")
         parts = groups[part - 1]
