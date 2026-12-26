@@ -14,7 +14,7 @@ export function ProfileRead({ id, length, source, memory, onUse }: { id: string;
   const [page, setPage] = useState(memory?.current?.page ?? "");
   const [found, setFound] = useState(memory?.current?.found);
   const [busy, setBusy] = useState(false);
-  const [used, setUsed] = useState(false);
+  const [usedFor, setUsedFor] = useState<number | null>(); // chiều dài tuyến lúc bấm dùng
   const [error, setError] = useState("");
   const controller = useRef<AbortController>();
   useEffect(() => () => controller.current?.abort(), []);
@@ -22,7 +22,7 @@ export function ProfileRead({ id, length, source, memory, onUse }: { id: string;
   async function read(next: File, at: string) {
     controller.current?.abort();
     const mine = controller.current = new AbortController();
-    setFile(next); setBusy(true); setError(""); setFound(undefined); setUsed(false);
+    setFile(next); setBusy(true); setError(""); setFound(undefined); setUsedFor(undefined);
     if (memory) memory.current = undefined;
     try {
       const result = await readPdfProfile(id, next, at.trim(), mine.signal);
@@ -34,6 +34,7 @@ export function ProfileRead({ id, length, source, memory, onUse }: { id: string;
     finally { if (!mine.signal.aborted) setBusy(false); }
   }
 
+  const used = usedFor !== undefined && (usedFor === length || usedFor !== null && length !== null && Math.abs(usedFor - length) <= 0.01);
   const known = length !== null && length > 0;
   const gap = found && known ? found.length_m - length : 0;
   // Trắc dọc dài hơn tuyến thì cắt ở cuối tuyến; ngắn hơn hẳn thì thiếu số liệu, không kéo dài hộ.
@@ -50,7 +51,7 @@ export function ProfileRead({ id, length, source, memory, onUse }: { id: string;
       zEnd: plain(known && gap > 0 ? profileAt(found.points, length).elev : last.elev),
       rows: inner.map(p => ({ sta: plain(p.sta), elev: plain(p.elev), curve_length: p.curve_length ? plain(p.curve_length) : "" })),
     });
-    setUsed(true);
+    setUsedFor(length);
   }
 
   return <div className="profile-read" data-testid="profile-read">
@@ -76,6 +77,7 @@ export function ProfileRead({ id, length, source, memory, onUse }: { id: string;
       {found.warnings.map(w => <p className="msg warning" key={w}>{w}</p>)}
       {known && Math.abs(gap) > Math.max(1, 0.003 * length) && <p className="msg warning" role="alert">Trắc dọc dài {metres(found.length_m, 1)} m nhưng tuyến dài {metres(length, 1)} m.
         {short ? " Trắc dọc không phủ hết tuyến, hãy kiểm tra lại tỉ lệ, chọn đúng bản vẽ hoặc nhập tay." : ` Phần dư ở cuối sẽ bị bỏ${cut ? ", kể cả đỉnh nằm ở đó" : ""}. Hãy kiểm tra hai bản vẽ có cùng đoạn tuyến không.`}</p>}
+      {usedFor !== undefined && !used && <p className="msg warning" role="alert">Chiều dài tuyến đã đổi sau khi điền trắc dọc, nên cao độ cuối tuyến không còn đúng. Hãy bấm dùng lại.</p>}
       <button type="button" className={used ? "s" : "p"} disabled={short} onClick={use}>{used ? "Đã điền vào bảng dưới" : "Dùng trắc dọc này"}</button>
       {!known && <p className="muted">Chưa biết chiều dài tuyến nên chưa đối chiếu được.</p>}
     </>}

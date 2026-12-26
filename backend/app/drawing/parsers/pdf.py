@@ -492,7 +492,7 @@ def _unique(seq: list[str]) -> list[str]:
 
 _STATION = re.compile(r"\bKM\s*(\d+)\s*\+\s*(\d{1,3}(?:[.,]\d+)?)(?![\d.,])")
 _RADIUS = re.compile(r"(?<![A-Z0-9])R\s*=\s*(\d+(?:[.,]\d+)?)")
-_SCALE = re.compile(r"(?:\bT[IY]\s*LE\b|\bTL\b|\bSCALE\b)\s*[:.]?\s*1\s*[:/]\s*(\d{1,3}(?:\.\d{3})+|\d+)")
+_SCALE = re.compile(r"(?:\bT[IY]\s*LE\b|\bTL\b|\bSCALE\b)\s*[:.]?\s*1\s*[:/]\s*(\d{1,3}(?:[., ]\d{3})+(?!\d)|\d+)")
 _SCALE_ALONE = re.compile(r"\s*1\s*/\s*(\d{3,6})\s*")
 #: "DO NOT SCALE" chỉ dặn đừng đo trên giấy, không có nghĩa bản vẽ không theo tỉ lệ.
 _NO_SCALE = re.compile(r"\bNO\s*SCALE\b|\bNOT\s+TO\s+SCALE\b|\bN\.?T\.?S\b|\bKHONG\s+(?:THEO\s+|CO\s+|DUNG\s+)?T[IY]\s*LE\b")
@@ -530,6 +530,35 @@ def _number(raw: str) -> float:
     return float(raw.replace(",", "."))
 
 
+def _radius(raw: str, least: float) -> float:
+    """Bán kính ghi trên bản vẽ. "3.200" là 3200 m khi đọc thành số lẻ thì nhỏ hơn `least`, mức không đường nào có."""
+    value = _number(raw)
+    return value * 1000 if value < least and re.fullmatch(r"\d{1,3}\.\d{3}", raw) else value
+
+
+def _reading_direction(page: pymupdf.Page, wanted: Callable[[str], int]) -> tuple[int, int]:
+    """Hướng đọc (trục y xuống) của những dòng chữ `wanted` cho điểm cao nhất.
+
+    Tờ khổ ngang hay được lưu xoay 90° hoặc 180° rồi mới gắn cờ xoay trang, nên tọa độ chữ không theo hướng người đọc.
+    """
+    votes = {(1, 0): 0}
+    for block in page.get_text("dict").get("blocks", []):
+        for line in block.get("lines", []):
+            along = (round(line["dir"][0]), round(line["dir"][1]))
+            text = "".join(decode(s["text"], encoding_of(s["font"])) for s in line["spans"])
+            if abs(along[0]) + abs(along[1]) == 1:
+                votes[along] = votes.get(along, 0) + wanted(text)
+    return max(votes, key=lambda d: votes[d])
+
+
+def _turned(box: BBox, along: tuple[int, int]) -> BBox:
+    """Xoay khung để hướng đọc `along` thành trục x."""
+    dx, dy = along
+    xs = [x * dx + y * dy for x in (box[0], box[2]) for y in (box[1], box[3])]
+    ys = [y * dx - x * dy for x in (box[0], box[2]) for y in (box[1], box[3])]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
 def _plan_rank(page: pymupdf.Page) -> int:
     """Trang nào giống bình đồ hơn thì số nhỏ hơn, theo tên bản vẽ ghi trên trang. Bằng nhau thì lấy trang trước."""
     text = _plain(page_text(page))
@@ -550,7 +579,7 @@ def _labels(texts: list[tuple[str, BBox, bool]]) -> list[PdfLabel]:
         box = tuple(round(v, 3) for v in box)
         # Bỏ cụm "NO SCALE" trước, nếu không chữ SCALE của nó sẽ ghép với số ở dòng sau.
         found = [m for m in _SCALE.finditer(_NO_SCALE.sub(" ; ", plain)) if not _is_date(m.group(0))]
-        values = [float(re.sub(r"[.\s]", "", m.group(1))) for m in found]
+        values = [float(re.sub(r"[.,\s]", "", m.group(1))) for m in found]
         if not is_block and not unscaled and (m := _SCALE_ALONE.fullmatch(plain)) and not _is_date(plain):
             found.append(m)
             values.append(float(m.group(1)))
@@ -565,7 +594,7 @@ def _labels(texts: list[tuple[str, BBox, bool]]) -> list[PdfLabel]:
             labels.append(PdfLabel(kind="station", text=m.group(0).strip(), value=value, bbox=box))
         for m in _RADIUS.finditer(plain):
             labels.append(
-                PdfLabel(kind="radius", text=m.group(0).strip(), value=_number(m.group(1)), bbox=box)
+                PdfLabel(kind="radius", text=m.group(0).strip(), value=_radius(m.group(1), 10), bbox=box)
             )
     return [lb for lb in labels if isfinite(lb.value) and lb.value > 0 or lb.kind == "station"]
 

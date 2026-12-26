@@ -54,6 +54,22 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
       await page.getByLabel(label).press('Enter');
     }
     await page.getByTestId('pdf-missing').waitFor({ state: 'detached' });
+    // Đổi tỉ lệ sau khi điền trắc dọc: cao độ cuối tuyến đã lấy theo chiều dài cũ nên phải dùng lại.
+    const rescale = async value => {
+      await page.getByLabel('Tỉ lệ 1:').fill(value);
+      await page.getByRole('button', { name: 'Đọc lại' }).first().click();
+      await page.getByTestId('pdf-elements').waitFor();
+    };
+    await rescale('1.900');
+    await page.getByText('tỉ lệ 1:1.900', { exact: false }).waitFor();
+    await page.getByTestId('pdf-missing').getByText('dùng lại trắc dọc', { exact: false }).waitFor();
+    await profile.getByRole('button', { name: 'Dùng trắc dọc này' }).click();
+    await page.getByTestId('pdf-missing').waitFor({ state: 'detached' });
+    assert.equal(await page.getByLabel('Cao độ đỉnh 4').inputValue(), '7,49');
+    await rescale('2.000');
+    await page.getByTestId('pdf-missing').getByText('dùng lại trắc dọc', { exact: false }).waitFor();
+    await profile.getByRole('button', { name: 'Dùng trắc dọc này' }).click();
+    await page.getByTestId('pdf-missing').waitFor({ state: 'detached' });
     await page.getByLabel('Tôi đã đối chiếu', { exact: false }).check();
     const [sent] = await Promise.all([page.waitForResponse(r => r.url().endsWith('/pdf-plan/confirm')), page.getByTestId('drawing-process').click()]);
     assert.equal(sent.status(), 201, await sent.text());

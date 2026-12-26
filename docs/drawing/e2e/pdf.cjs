@@ -188,6 +188,13 @@ trailer<</Root 1 0 R>>
     assert.match(await table.nth(1).innerText(), /Cung trái\s+1[789]\d,\d+\s+30[0-4],\d/);
     assert.match(await table.nth(3).innerText(), /Cung phải\s+2[123]\d,\d+\s+(69|70|71)\d,\d/);
     await shot('6-quet-ti-le');
+    // Chọn lại điểm sau khi tính tỉ lệ: không được giữ tỉ lệ cũ mà nói là tính từ hai điểm mới.
+    await pick('2. Hướng về cuối tuyến', '105.9050, 20.6017');
+    await page.getByTestId('pdf-distance').getByText('vẫn tính từ hai điểm cũ', { exact: false }).waitFor();
+    await page.getByTestId('pdf-missing').getByText('bấm Tính lại tỉ lệ', { exact: false }).waitFor();
+    await shot('6-quet-doi-diem');
+    await pick('2. Hướng về cuối tuyến', '105.9071, 20.6024');
+    await page.getByTestId('pdf-distance').getByText('không có gì để đối chiếu', { exact: false }).waitFor();
     // Mặt cắt đọc từ dãy kích thước: xem trước rồi mới điền.
     const cut = page.getByTestId('section-read');
     await cut.getByTestId('section-upload').setInputFiles(path.resolve(__dirname, '../../../samples/drawing/mat_cat_mau_gia.pdf'));

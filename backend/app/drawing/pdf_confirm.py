@@ -237,6 +237,8 @@ def build_confirmed(
         rotation_deg=placement.rotation_deg,
         rebuild_deviation_m=deviation,
     )
+    if request.scale_from_points and abs(placed.difference_pct) > 0.5:
+        raise ValueError("Hai điểm trên bản đồ đã đổi sau khi tính tỉ lệ. Hãy bấm tính lại tỉ lệ từ hai điểm này.")
     model.source.warnings = _warnings(plan, chosen, placed, request, user, at)
     confirmed = {
         key: value.model_copy(update={"confirmed_by": user, "confirmed_at": at})
@@ -290,6 +292,9 @@ def _warnings(
             f"({placed.difference_pct:+.2f}%). Tuyến giữ đúng chiều dài bản vẽ, không co giãn theo hai điểm."
         )
     )
+    joined = [
+        (one, two) for one, two in pairwise(chosen.elements) if one.type == two.type == "arc" and one.dir == two.dir
+    ]
     return [
         (
             f"{read}, tỉ lệ 1:{plan.scale_denominator:g} ({source}). "
@@ -306,6 +311,16 @@ def _warnings(
             "Mái đào 1:1 và đắp 1:1,5 là giả định minh họa."
         ),
         f"Tuyến dựng lại lệch nét vẽ tối đa {placed.rebuild_deviation_m:.2f} m tại đầu các yếu tố.",
+        *(
+            [
+                (
+                    "Có hai cung cùng chiều nối liền nhau. Nét dò trên hình không tách rõ chỗ đổi bán kính, "
+                    "nên bán kính thật của cung gắt hơn có thể nhỏ hơn nhiều so với số đọc được. Hãy đối chiếu bản vẽ."
+                )
+            ]
+            if joined and request.trace
+            else []
+        ),
         *(
             [f"Có {len(sharp)} điểm gãy góc giữa hai yếu tố, lớn nhất {max(sharp):.1f}°. Kiểm tra lại nét tim tuyến."]
             if sharp

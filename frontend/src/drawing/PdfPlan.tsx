@@ -23,6 +23,8 @@ const blank: Row = { sta: "", elev: "", curve: "" };
 
 /** Chấp nhận dấu phẩy thập phân; ô trống hoặc sai trả NaN. */
 const num = (text: string) => text.trim() ? Number(text.trim().replace(",", ".")) : NaN;
+/** Tỉ lệ hay ghi có dấu phân nhóm: "1.000" là một nghìn, không phải 1. */
+const scaleNum = (text: string) => /^\s*\d{1,3}([., ]\d{3})+\s*$/.test(text) ? Number(text.replace(/\D/g, "")) : num(text);
 const fmt = (value: number, digits = 2) => value.toLocaleString("vi-VN", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 const signed = (value: number, digits = 2) => {
   const rounded = Number(value.toFixed(digits)) || 0;  // tránh hiện "-0,00"
@@ -135,14 +137,15 @@ export function PdfPlan({ id, file, onFile, flat, onFlat, anchors, onAnchors, on
   const [rasterOnly, setRasterOnly] = useState(false);
   const [tilted, setTilted] = useState(false);
   const [shownPage, setShownPage] = useState("");
-  const [guessed, setGuessed] = useState(""); // tỉ lệ suy từ hai điểm trên bản đồ
+  const [guess, setGuess] = useState<{ scale: string; from: XY[] }>(); // tỉ lệ suy từ hai điểm trên bản đồ
+  const [profileFor, setProfileFor] = useState<number | null>(); // chiều dài tuyến lúc điền trắc dọc đọc từ PDF
 
   useEffect(() => {
     if (!file) return;
     const controller = new AbortController();
     setReading(true); setError(""); setPlan(undefined); setCandidate("C1");
     const query = Object.fromEntries(Object.entries(applied).filter(([, v]) => v.trim()).map(([k, v]) =>
-      [k, k === "layer" || k === "color" || k === "trace" ? v.trim() : String(num(v))]));
+      [k, k === "layer" || k === "color" || k === "trace" ? v.trim() : String(k === "scale" ? scaleNum(v) : num(v))]));
     readPdfPlan(id, file, query, controller.signal).then(result => {
       setPlan(result);
       setShownPage(String(result.page ?? ""));
@@ -169,11 +172,15 @@ export function PdfPlan({ id, file, onFile, flat, onFlat, anchors, onAnchors, on
     const [a, b] = [main!.points_pt[0], main!.points_pt[main!.points_pt.length - 1]];
     const [mx, my] = metersPerDegree(anchors[0][1]);
     const ground = Math.hypot((anchors[1][0] - anchors[0][0]) * mx, (anchors[1][1] - anchors[0][1]) * my);
-    const scale = (ground / (Math.hypot(b[0] - a[0], b[1] - a[1]) * 0.0254 / 72)).toFixed(3);
-    setGuessed(scale);
+    const scale = (ground / (Math.hypot(b[0] - a[0], b[1] - a[1]) * 0.0254 / 72)).toFixed(2);
+    setGuess({ scale, from: anchors });
     const next = { ...form, scale }; setForm(next); setApplied(next);
   }
+  const fromPoints = !!guess && applied.scale === guess.scale;
+  // Người dùng chọn lại điểm sau khi tính thì tỉ lệ vẫn theo hai điểm cũ, nên phải tính lại.
+  const movedPoints = fromPoints && anchors.length === 2 && anchors.join() !== guess.from.join();
   const length = main?.length_m ?? null;
+  const oldProfile = profileFor !== undefined && length !== null && (profileFor === null || Math.abs(profileFor - length) > 0.01);
   const placed = useMemo(() => main?.points_local_m && anchors.length === 2 ? place(main.points_local_m, anchors[0], anchors[1]) : null, [main, anchors]);
   const stale = !!plan && (Object.keys(empty) as (keyof Options)[]).some(k =>
     form[k].trim() !== applied[k].trim() && !(k === "page" && form.page === String(plan.page)));
@@ -191,6 +198,8 @@ export function PdfPlan({ id, file, onFile, flat, onFlat, anchors, onAnchors, on
     if (!plan || !main) return items;
     if (stale) items.push("bấm Đọc lại để áp dụng tùy chọn vừa đổi");
     if (length === null) items.push("tỉ lệ bản vẽ");
+    if (movedPoints) items.push("bấm Tính lại tỉ lệ, vì hai điểm trên bản đồ đã đổi");
+    if (oldProfile) items.push("bấm dùng lại trắc dọc đã đọc, hoặc sửa cao độ cuối tuyến, vì chiều dài tuyến đã đổi");
     if (anchors.length < 2) items.push(anchors.length ? "điểm chỉ hướng trên bản đồ" : "hai điểm trên bản đồ");
     else if (placed && placed.picked < 1) items.push("hai điểm trên bản đồ cách xa nhau hơn");
     if (!(Number.isInteger(num(lanes)) && num(lanes) >= 1)) items.push(oneWay ? "tổng số làn" : "số làn mỗi chiều");
@@ -205,32 +214,35 @@ export function PdfPlan({ id, file, onFile, flat, onFlat, anchors, onAnchors, on
     if (length !== null && profile.some((p, i) => i > 0 && !(p.sta > profile[i - 1].sta))) items.push("lý trình trắc dọc tăng dần");
     if (profile.some(p => p.curve_length !== undefined && !(p.curve_length > 0))) items.push("chiều dài cong đứng là số dương");
     return items;
-  }, [plan, main, stale, length, anchors, placed, lanes, laneWidth, extra, right, oneWay, sections, profile]);
+  }, [plan, main, stale, length, movedPoints, oldProfile, anchors, placed, lanes, laneWidth, extra, right, oneWay, sections, profile]);
 
   const draft = useMemo((): PdfDraft | null => {
     if (!file || !plan || !main) return null;
-    const optional = (v: string) => v.trim() ? num(v) : null;
+    const optional = (v: string, read = num) => v.trim() ? read(v) : null;
     return {
       file, line: placed?.line ?? [],
       body: missing.length ? null : {
-        page: plan.page, scale: optional(applied.scale), layer: applied.layer.trim() || null, color: applied.color.trim() || null,
-        width: optional(applied.width), ...(applied.trace ? { trace: taps, scale_from_points: !!guessed && applied.scale === guessed, ...(flat ? { straightened: { paper_mm: flat.paper } } : {}) } : {}), ...(applied.fit_tolerance_pt.trim() ? { fit_tolerance_pt: num(applied.fit_tolerance_pt) } : {}),
+        page: plan.page, scale: optional(applied.scale, scaleNum), layer: applied.layer.trim() || null, color: applied.color.trim() || null,
+        width: optional(applied.width), ...(applied.trace ? { trace: taps, scale_from_points: fromPoints, ...(flat ? { straightened: { paper_mm: flat.paper } } : {}) } : {}), ...(applied.fit_tolerance_pt.trim() ? { fit_tolerance_pt: num(applied.fit_tolerance_pt) } : {}),
         candidate: main.id, start: anchors[0], toward: anchors[1], lanes: num(lanes), lane_width: num(laneWidth),
         shoulder_width: extra.shoulder_width.trim() ? num(extra.shoulder_width) : 0, median_width: !oneWay && extra.median_width.trim() ? num(extra.median_width) : 0,
         crown_pct: extra.crown_pct.trim() ? num(extra.crown_pct) : 0, one_way: oneWay,
         right: oneWay ? null : parseSide(right), section_changes: oneWay ? [] : parseSections(sections), profile,
       },
     };
-  }, [file, flat, plan, main, placed, missing, applied, taps, guessed, anchors, lanes, laneWidth, extra, right, oneWay, sections, profile]);
+  }, [file, flat, plan, main, placed, missing, applied, taps, fromPoints, anchors, lanes, laneWidth, extra, right, oneWay, sections, profile]);
   useEffect(() => { onDraft(draft); }, [draft, onDraft]);
   useEffect(() => () => onDraft(null), [onDraft]);
 
-  const setRow = (i: number, change: Partial<Row>) => setRows(all => all.map((r, k) => k === i ? { ...r, ...change } : r));
+  const setRow = (i: number, change: Partial<Row>) => {
+    if (i === rows.length - 1) setProfileFor(undefined); // người dùng tự nhập cao độ cuối
+    setRows(all => all.map((r, k) => k === i ? { ...r, ...change } : r));
+  };
   const field = (key: keyof Options, label: string, placeholder = "") => <label key={key}>{label}
     <input value={form[key]} placeholder={placeholder} list={key === "layer" ? "pdf-layers" : undefined} onChange={e => setForm({ ...form, [key]: e.target.value })}
       onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); setApplied({ ...form }); } }}/></label>;
   const stations = (plan?.labels ?? []).filter(l => l.kind === "station");
-  const scaleNote = plan?.scale_denominator ? `1:${plan.scale_denominator.toLocaleString("vi-VN")} (${plan.scale_source === "parameter" ? guessed && applied.scale === guessed ? "suy từ hai điểm trên bản đồ" : "bạn nhập" : "đọc từ chữ trên bản vẽ"})` : "chưa có";
+  const scaleNote = plan?.scale_denominator ? `1:${plan.scale_denominator.toLocaleString("vi-VN")} (${plan.scale_source === "parameter" ? fromPoints ? "suy từ hai điểm trên bản đồ" : "bạn nhập" : "đọc từ chữ trên bản vẽ"})` : "chưa có";
 
   return <div className="pdf-plan">
     <label className={file ? "pdf-file" : "drawing-drop"} onDragOver={e => e.preventDefault()}
@@ -278,15 +290,15 @@ export function PdfPlan({ id, file, onFile, flat, onFlat, anchors, onAnchors, on
       <div className="pdf-points">
         <PointInput label="1. Điểm đầu tuyến" value={anchors[0]} onPoint={p => onAnchors([p, ...anchors.slice(1)])}/>
         {anchors.length > 0 && <PointInput label="2. Hướng về cuối tuyến" value={anchors[1]} onPoint={p => onAnchors([anchors[0], p])}/>}</div>
-      {applied.trace && anchors.length === 2 && (length === null || guessed === applied.scale && !!guessed) && <button type="button" className={length === null ? "p" : "s"} disabled={reading} onClick={guessScale}>
+      {applied.trace && anchors.length === 2 && (length === null || fromPoints) && <button type="button" className={length === null || movedPoints ? "p" : "s"} disabled={reading} onClick={guessScale}>
         {length === null ? "Tính tỉ lệ từ hai điểm này" : "Tính lại tỉ lệ từ hai điểm này"}</button>}
-      {placed && guessed !== "" && guessed === applied.scale ? <p className="pdf-check" data-testid="pdf-distance">Tỉ lệ đang tính từ hai điểm trên bản đồ, nên không có gì để đối chiếu. Chọn lệch bao nhiêu thì chiều dài và bán kính sai bấy nhiêu.</p> : placed && <p className="pdf-check" data-testid="pdf-distance">Hai điểm chọn cách nhau <strong>{fmt(placed.picked, 1)} m</strong>, đầu và cuối tuyến theo bản vẽ cách nhau <strong>{fmt(placed.drawn, 1)} m</strong>.
+      {placed && movedPoints ? <p className="msg warning" role="alert" data-testid="pdf-distance">Hai điểm trên bản đồ đã đổi nhưng tỉ lệ vẫn tính từ hai điểm cũ. Hãy bấm Tính lại tỉ lệ.</p> : placed && fromPoints ? <p className="pdf-check" data-testid="pdf-distance">Tỉ lệ đang tính từ hai điểm trên bản đồ, nên không có gì để đối chiếu. Chọn lệch bao nhiêu thì chiều dài và bán kính sai bấy nhiêu.</p> : placed && <p className="pdf-check" data-testid="pdf-distance">Hai điểm chọn cách nhau <strong>{fmt(placed.picked, 1)} m</strong>, đầu và cuối tuyến theo bản vẽ cách nhau <strong>{fmt(placed.drawn, 1)} m</strong>.
         Chênh <strong>{signed(placed.picked - placed.drawn, 1)} m ({signed((placed.picked - placed.drawn) / placed.drawn * 100, 1)}%)</strong>. Tuyến giữ đúng chiều dài bản vẽ. Nếu đã bấm đúng hai đầu tuyến mà vẫn chênh nhiều, hãy xem lại tỉ lệ.</p>}
 
       <h3>Mặt cắt và trắc dọc</h3>
-      <SectionRead id={id} source={isPicture(file) ? undefined : file} memory={readSection} onUse={s => {
+      <SectionRead id={id} source={isPicture(file) ? undefined : file} memory={readSection} oneWay={oneWay} onUse={s => {
         const typed = (v: string) => v.replace(".", ",");
-        setOneWay(false); setLanes(s.lanes); setLaneWidth(typed(s.lane_width)); setRight(s.right);
+        setLanes(s.lanes); setLaneWidth(typed(s.lane_width)); setRight(s.right);
         setExtra(e => ({ ...e, shoulder_width: typed(s.shoulder_width), median_width: typed(s.median_width) }));
       }}/>
       <OneWay on={oneWay} onChange={setOneWay}/>
@@ -300,6 +312,7 @@ export function PdfPlan({ id, file, onFile, flat, onFlat, anchors, onAnchors, on
         length={length} rows={sections} onChange={setSections}/></>}
       <ProfileRead id={id} length={length} source={isPicture(file) ? undefined : file} memory={readProfile} onUse={p => {
         const typed = (v: string) => v.replace(".", ",");
+        setProfileFor(length);
         setRows([{ ...blank, elev: typed(p.zStart) }, ...p.rows.map(r => ({ sta: typed(r.sta), elev: typed(r.elev), curve: typed(r.curve_length) })), { ...blank, elev: typed(p.zEnd) }]);
       }}/>
       <div className="pdf-table"><table className="pdf-profile" data-testid="pdf-profile"><thead><tr><th>Lý trình (m)</th><th>Cao độ (m)</th><th>Cong đứng, dài (m)</th><th/></tr></thead>

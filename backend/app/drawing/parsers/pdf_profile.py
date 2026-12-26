@@ -11,17 +11,32 @@ from typing import Literal
 import numpy as np
 import pymupdf
 from app.drawing.parsers.grade_fit import fit_grade, suspect_stake
-from app.drawing.parsers.pdf import _TOO_HEAVY, BBox, PdfPlanError, _guarded, _number, _plain, _texts
+from app.drawing.parsers.pdf import (
+    _TOO_HEAVY,
+    BBox,
+    PdfPlanError,
+    _guarded,
+    _number,
+    _plain,
+    _radius,
+    _reading_direction,
+    _texts,
+    _turned,
+)
+from app.drawing.viet_fonts import page_text
 from pydantic import BaseModel
 
 MAX_PAGES = 40
 _NUMBER = re.compile(r"[+-]?\d{1,5}(?:[.,]\d{1,4})?")
 _CHAINAGE = re.compile(r"(?:KM\s*)?(\d{1,4})\s*\+\s*(\d{1,3}(?:[.,]\d+)?)")
-_CURVE_RADIUS = re.compile(r"(?<![A-Z0-9])R\s*=\s*(\d{2,6}(?:[.,]\d+)?)")
+_CURVE_RADIUS = re.compile(r"(?<![A-Z0-9])R\s*=\s*(\d{1,6}(?:[.,]\d+)?)")
+_LEAST_RADIUS = 100  # m, cong đứng nhỏ hơn mức này không có trên đường ô tô
+_CROSS_TITLE = re.compile(r"\bTRAC\s+NGANG\b|\bMAT\s+CAT\s+NGANG\b|\bCROSS[\s-]+SECTION")
+_PROFILE_TITLE = re.compile(r"\bTRAC\s+DOC\b|\bMAT\s+CAT\s+DOC\b|\bPROFILE\b")
 type Row = Literal["design", "chainage", "total", "step", "other"]
 #: Tên dòng sau khi bỏ dấu, viết hoa. Thứ tự có nghĩa: dòng cộng dồn cũng chứa chữ "khoảng cách".
 _ROWS: list[tuple[Row, re.Pattern[str]]] = [
-    ("design", re.compile(r"CAO DO (?:THIET KE|TK\b|DUONG DO|TIM DUONG)|DESIGN (?:LEVEL|ELEVATION)|PROPOSED (?:LEVEL|ELEVATION)")),
+    ("design", re.compile(r"CAO DO (?:THIET KE|TK\b|DUONG DO|TIM DUONG(?!\s*(?:CU|HIEN)\b))|DESIGN (?:LEVEL|ELEVATION)|PROPOSED (?:LEVEL|ELEVATION)")),
     ("total", re.compile(r"(?:KHOANG CACH|CU LY|K/?C)[^A-Z]*(?:CONG DON|DON\b|TICH LUY)|CUMULATIVE")),
     ("step", re.compile(r"(?:KHOANG CACH|CU LY|K/?C)[^A-Z]*(?:LE\b|GIUA)|PARTIAL DISTANCE")),
     ("chainage", re.compile(r"LY TRINH|CHAINAGE|\bSTATION\b")),
@@ -65,6 +80,7 @@ class _Sheet:
     source: Literal["chainage", "total", "step"]
     decimals: int
     radii: list[tuple[float, float]]  # (x, R)
+    notes: list[str]
 
 
 def read_pdf_profile(data: bytes, page: int | None = None) -> PdfProfileResult:
@@ -99,7 +115,9 @@ def _row_titles(lines: list[tuple[str, BBox]]) -> list[tuple[Row, BBox]]:
 
 
 def _sheet(pg: pymupdf.Page) -> _Sheet | None:
-    lines = [(text.strip(), box) for text, box, is_block in _texts(pg) if not is_block]
+    dx, dy = _reading_direction(pg, lambda text: "CAO DO" in _plain(text) or "ELEVATION" in _plain(text))
+    # `_texts` đã đổi sang trục y lên.
+    lines = [(text.strip(), _turned(box, (dx, -dy))) for text, box, is_block in _texts(pg) if not is_block]
     titles = _row_titles(lines)
     designs = [box for kind, box in titles if kind == "design"]
     if not designs:
@@ -134,13 +152,31 @@ def _sheet(pg: pymupdf.Page) -> _Sheet | None:
     numbers = [c.x for kind in ("total", "chainage", "step") for c in cells.get(kind, []) if _chainage(c.text, "total") is not None]
     if any(at < x[0] - 0.6 * spacing or at > x[-1] + 0.6 * spacing for at in numbers):
         raise PdfPlanError(f"Trang {pg.number + 1}: dòng cao độ thiết kế thiếu số ở đầu hoặc cuối so với các dòng khác.")
+    notes = _blanks(pg.number + 1, cells.get(source, []), source, x, sta) if source != "step" else []
     decimals = max(len(re.split(r"[.,]", c.text)[1]) if re.search(r"[.,]", c.text) else 0 for c in design)
     radii = [
-        ((b[0] + b[2]) / 2, _number(m[1]))
+        ((b[0] + b[2]) / 2, r)
         for text, b in lines
         if (b[1] + b[3]) / 2 > max(levels) and (m := _CURVE_RADIUS.search(_plain(text)))
+        if (r := _radius(m[1], _LEAST_RADIUS)) >= _LEAST_RADIUS
     ]
-    return _Sheet(pg.number + 1, sta, np.array([_number(c.text) for c in design]), x, source, decimals, radii)
+    return _Sheet(pg.number + 1, sta, np.array([_number(c.text) for c in design]), x, source, decimals, radii, notes)
+
+
+def _blanks(page: int, cells: list[_Cell], kind: str, x: np.ndarray, sta: np.ndarray) -> list[str]:
+    """Cọc có lý trình mà không có cao độ thiết kế. Trống nhiều cọc liền thì không biết đường lên xuống ra sao ở đó."""
+    near = 0.45 * float(np.min(np.diff(x)))
+    blank = [c.x for c in cells if _chainage(c.text, kind) is not None and np.min(np.abs(x - c.x)) > near]
+    notes = []
+    for i in sorted({int(np.searchsorted(x, at)) for at in blank}):
+        count = sum(int(np.searchsorted(x, at)) == i for at in blank)
+        where = f"từ lý trình {sta[i - 1]:.2f} đến {sta[i]:.2f} m"
+        if count > 1:
+            raise PdfPlanError(
+                f"Trang {page}: {count} cọc liền nhau {where} không ghi cao độ thiết kế, nên không biết trắc dọc ở đoạn này. Hãy nhập tay."
+            )
+        notes.append(f"Trang {page}: một cọc {where} không ghi cao độ thiết kế. Hãy kiểm tra trắc dọc ở đoạn này.")
+    return notes
 
 
 def _stations(cells: dict[Row, list[_Cell]], x: np.ndarray) -> tuple[np.ndarray, Literal["chainage", "total", "step"]] | None:
@@ -207,25 +243,43 @@ def _join(sheets: list[_Sheet]) -> tuple[np.ndarray, np.ndarray]:
     return sta, elev
 
 
+def _is_cross_section(pg: pymupdf.Page) -> bool:
+    text = _plain(page_text(pg))
+    return bool(_CROSS_TITLE.search(text)) and not _PROFILE_TITLE.search(text)
+
+
 def read_profile(doc: pymupdf.Document, page: int | None) -> PdfProfileResult:
     """Chạy trong tiến trình con có giới hạn thời gian và bộ nhớ."""
     if page is None and doc.page_count > MAX_PAGES:
         raise PdfPlanError(f"Tệp có {doc.page_count} trang, hãy nhập số trang có trắc dọc.")
     numbers = [page - 1] if page else range(doc.page_count)
-    sheets = [sheet for n in numbers if (sheet := _sheet(doc[n])) is not None]
+    sheets: list[_Sheet] = []
+    skipped: list[str] = []
+    for n in numbers:
+        if page is None and _is_cross_section(doc[n]):
+            continue  # bảng trắc ngang cũng có dòng cao độ thiết kế
+        try:
+            if sheet := _sheet(doc[n]):
+                _check(sheet)
+                sheets.append(sheet)
+        except PdfPlanError as exc:
+            if page:
+                raise
+            skipped.append(str(exc))
     if not sheets:
+        if skipped:
+            raise PdfPlanError(skipped[0])
         if not any(doc[n].get_text().strip() for n in numbers):
             raise PdfPlanError("Trang này không có chữ đọc được, có thể là bản quét. Hãy nhập trắc dọc bằng tay.")
         raise PdfPlanError('Không tìm thấy dòng "Cao độ thiết kế" trong bảng trắc dọc. Hãy chọn trang khác hoặc nhập tay.')
     if len(sheets) > 1 and any(s.source == "step" for s in sheets):
         raise PdfPlanError("Trắc dọc nằm trên nhiều trang mà chỉ ghi khoảng cách lẻ. Hãy chọn một trang để đọc.")
-    for sheet in sheets:
-        _check(sheet)
     sta, elev = _join(sheets)
     start = float(sta[0])
     sta = sta - start
     decimals = max(s.decimals for s in sheets)
-    warnings = []
+    warnings = [f"Đã bỏ qua một trang vì không đọc được. {why}" for why in skipped]
+    warnings += [note for s in sheets for note in s.notes]
     if decimals < 2:
         warnings.append(f"Cao độ trên bản vẽ chỉ ghi {decimals} số lẻ, nên đỉnh đổi dốc và cong đứng chỉ gần đúng.")
     tolerance = max(0.012, 1.2 * 10.0**-decimals)
