@@ -12,12 +12,14 @@ import numpy as np
 import pymupdf
 from app.drawing.parsers.pdf import (
     _TOO_HEAVY,
+    SCANNED_PAGE,
     PdfPlanError,
     _guarded,
     _number,
     _plain,
     _reading_direction,
     _turned,
+    no_text,
 )
 from app.drawing.viet_fonts import page_words
 from pydantic import BaseModel
@@ -83,9 +85,17 @@ class _Word:
 
 def read_pdf_section(data: bytes, page: int | None = None) -> PdfSectionResult:
     """Các mặt cắt có dãy kích thước đọc được ở một trang, hoặc ở mọi trang khi bỏ trống `page`."""
+
+    def read(data: bytes, page: int | None, scanned: bool = False) -> PdfSectionResult:
+        return PdfSectionResult.model_validate_json(_guarded(data, {"section": True, "page": page, "scanned": scanned}))
+
     try:
-        return PdfSectionResult.model_validate_json(_guarded(data, {"section": True, "page": page}))
+        return read(data, page)
     except PdfPlanError as exc:
+        if str(exc) == SCANNED_PAGE:
+            from app.drawing.parsers.scan_text import with_scanned_text  # tránh nhập vòng
+
+            return with_scanned_text(data, page, lambda text, number: read(text, number, scanned=True), upright=False)
         if str(exc) != _TOO_HEAVY:
             raise
         raise PdfPlanError("Tệp quá nặng để tìm mặt cắt một lần. Hãy nhập số trang có mặt cắt ngang.") from None
@@ -279,27 +289,35 @@ def _split(strips: list[Strip]) -> tuple[list[Strip], float, list[Strip]] | None
     return [*strips[:half], side], 0.0, [side, *strips[half + 1 :]]
 
 
-def read_section(doc: pymupdf.Document, page: int | None) -> PdfSectionResult:
+def read_section(doc: pymupdf.Document, page: int | None, scanned: bool = False) -> PdfSectionResult:
     """Chạy trong tiến trình con có giới hạn thời gian và bộ nhớ."""
     if page is None and doc.page_count > MAX_PAGES:
         raise PdfPlanError(f"Tệp có {doc.page_count} trang, hãy nhập số trang có mặt cắt ngang.")
     numbers = [page - 1] if page else range(doc.page_count)
     found: list[ReadSection] = []
     any_text = False
+    totals: dict[int, set[float]] = {}  # mọi số đứng riêng trên trang, đổi ra mét theo từng đơn vị có thể
     for n in numbers:
         words = _phrases(doc[n])
         any_text = any_text or bool(words)
+        totals[n + 1] = {round(w.value * u, 3) for w in words if w.value and not w.count for u in (1, 0.01, 0.001)}
         text = " . ".join(_plain(w.text) for w in words)
         for chain in _chains(words):
             section = _read_chain(n + 1, chain, words, text)
             if section and all(section.strips != other.strips for other in found):
                 found.append(section)
     if not found:
-        if not any_text:
-            raise PdfPlanError("Trang này không có chữ đọc được, có thể là bản quét. Hãy nhập mặt cắt bằng tay.")
+        no_text(doc, page, any_text)
         raise PdfPlanError(
             "Không tìm thấy mặt cắt ngang có dãy kích thước và tên từng dải (làn xe, lề, dải phân cách). "
             "Hãy chọn trang khác hoặc nhập tay."
         )
+    if scanned:
+        for section in found:
+            if section.total_width not in totals[section.page]:
+                section.left = section.right = section.median_width = None
+                why = "Trên bản quét không đọc được số tổng bề rộng khớp với các dải, có thể thiếu dải hoặc đọc sai số"
+                section.warnings = [f"{why}, nên chưa tự điền. Hãy đối chiếu rồi nhập tay."]
+            section.warnings.insert(0, "Số đọc từ bản quét có thể sai. Hãy đối chiếu từng bề rộng với bản vẽ trước khi dùng.")
     found.sort(key=lambda s: (s.left is None, -len(s.strips)))
     return PdfSectionResult(sections=found[:MAX_SECTIONS])

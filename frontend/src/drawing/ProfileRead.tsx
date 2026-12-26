@@ -57,13 +57,13 @@ export function ProfileRead({ id, length, source, memory, onUse }: { id: string;
   return <div className="profile-read" data-testid="profile-read">
     <div className="row tools">
       {source && file !== source && <button type="button" className="s" disabled={busy} onClick={() => { setPage(""); void read(source, ""); }}>Tìm trắc dọc trong tệp này</button>}
-      <label className="pdf-change file-button">{file ? "Chọn bản trắc dọc khác" : source ? "Đọc từ tệp khác" : "Đọc trắc dọc từ PDF"}
-        <input type="file" accept=".pdf,application/pdf" data-testid="profile-upload" disabled={busy}
+      <label className="pdf-change file-button">{file ? "Chọn bản trắc dọc khác" : source ? "Đọc từ tệp khác" : "Đọc trắc dọc từ PDF hoặc ảnh"}
+        <input type="file" accept=".pdf,application/pdf,image/png,image/jpeg" data-testid="profile-upload" disabled={busy}
           onChange={e => { const next = e.target.files?.[0]; e.target.value = ""; if (next) { setPage(""); void read(next, ""); } }} /></label>
       {file && <><label className="page-pick">Trang<input inputMode="numeric" placeholder="tự tìm" value={page} onChange={e => setPage(e.target.value.replace(/\D/g, ""))} /></label>
         <button type="button" className="s" disabled={busy} onClick={() => void read(file, page)}>Đọc lại</button></>}
     </div>
-    {busy && <p role="status">Đang đọc bảng trắc dọc…</p>}
+    {busy && <p role="status">Đang đọc bảng trắc dọc… Bản quét có thể mất nửa phút.</p>}
     {error && <p className="msg bad" role="alert">{error}</p>}
     {found && <>
       <p>Đọc được <b>{found.stakes.length} cọc</b> ở trang {found.pages.join(", ")}, dài <b>{metres(found.length_m, 2)} m</b>

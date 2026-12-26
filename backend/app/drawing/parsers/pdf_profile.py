@@ -6,6 +6,7 @@ dùng để kiểm chéo lý trình đọc được. Kết quả là đề xuấ
 
 import re
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import Literal
 
 import numpy as np
@@ -13,6 +14,7 @@ import pymupdf
 from app.drawing.parsers.grade_fit import fit_grade, suspect_stake
 from app.drawing.parsers.pdf import (
     _TOO_HEAVY,
+    SCANNED_PAGE,
     BBox,
     PdfPlanError,
     _guarded,
@@ -22,6 +24,7 @@ from app.drawing.parsers.pdf import (
     _reading_direction,
     _texts,
     _turned,
+    no_text,
 )
 from app.drawing.viet_fonts import page_text
 from pydantic import BaseModel
@@ -30,6 +33,7 @@ MAX_PAGES = 40
 _NUMBER = re.compile(r"[+-]?\d{1,5}(?:[.,]\d{1,4})?")
 _CHAINAGE = re.compile(r"(?:KM\s*)?(\d{1,4})\s*\+\s*(\d{1,3}(?:[.,]\d+)?)")
 _CURVE_RADIUS = re.compile(r"(?<![A-Z0-9])R\s*=\s*(\d{1,6}(?:[.,]\d+)?)")
+UNREADABLE = "?"  # chỗ có số mà bộ đọc bản quét không đọc rõ
 _LEAST_RADIUS = 100  # m, cong đứng nhỏ hơn mức này không có trên đường ô tô
 _CROSS_TITLE = re.compile(r"\bTRAC\s+NGANG\b|\bMAT\s+CAT\s+NGANG\b|\bCROSS[\s-]+SECTION")
 _PROFILE_TITLE = re.compile(r"\bTRAC\s+DOC\b|\bMAT\s+CAT\s+DOC\b|\bPROFILE\b")
@@ -81,13 +85,22 @@ class _Sheet:
     decimals: int
     radii: list[tuple[float, float]]  # (x, R)
     notes: list[str]
+    checked: bool | None  # hai dòng khoảng cách khớp nhau; None khi không đủ số để so
 
 
 def read_pdf_profile(data: bytes, page: int | None = None) -> PdfProfileResult:
     """Đọc bảng trắc dọc ở một trang, hoặc ghép các trang có bảng khi bỏ trống `page`."""
+
+    def read(data: bytes, page: int | None, scanned: bool = False) -> PdfProfileResult:
+        return PdfProfileResult.model_validate_json(_guarded(data, {"profile": True, "page": page, "scanned": scanned}))
+
     try:
-        return PdfProfileResult.model_validate_json(_guarded(data, {"profile": True, "page": page}))
+        return read(data, page)
     except PdfPlanError as exc:
+        if str(exc) == SCANNED_PAGE:
+            from app.drawing.parsers.scan_text import with_scanned_text  # tránh nhập vòng
+
+            return with_scanned_text(data, page, lambda text, number: read(text, number, scanned=True), upright=True)
         if str(exc) != _TOO_HEAVY:
             raise
         raise PdfPlanError("Trắc dọc quá dài hoặc tệp quá nặng để đọc một lần. Hãy chọn từng trang, hoặc nhập tay.") from None
@@ -138,6 +151,11 @@ def _sheet(pg: pymupdf.Page) -> _Sheet | None:
     design = sorted((c for c in cells.get("design", []) if _NUMBER.fullmatch(c.text)), key=lambda c: c.x)
     if len(design) < 3:
         raise PdfPlanError(f"Trang {pg.number + 1}: dòng cao độ thiết kế chỉ đọc được {len(design)} số.")
+    if unread := [c for c in cells.get("design", []) if c.text == UNREADABLE]:
+        raise PdfPlanError(
+            f"Trang {pg.number + 1}: có {len(unread)} số ở dòng cao độ thiết kế không đọc rõ trên bản quét. "
+            "Hãy quét lại rõ hơn (từ 300 dpi), hoặc nhập trắc dọc bằng tay."
+        )
     x = np.array([c.x for c in design])
     if np.min(np.diff(x)) <= 0.5:
         raise PdfPlanError(f"Trang {pg.number + 1}: các số ở dòng cao độ thiết kế chồng lên nhau, không tách được cột.")
@@ -153,6 +171,10 @@ def _sheet(pg: pymupdf.Page) -> _Sheet | None:
     if any(at < x[0] - 0.6 * spacing or at > x[-1] + 0.6 * spacing for at in numbers):
         raise PdfPlanError(f"Trang {pg.number + 1}: dòng cao độ thiết kế thiếu số ở đầu hoặc cuối so với các dòng khác.")
     notes = _blanks(pg.number + 1, cells.get(source, []), source, x, sta) if source != "step" else []
+    if source == "step":
+        checked = _agrees_with_totals(cells, x, sta)
+    else:
+        checked = _agrees_with_steps(pg.number + 1, cells.get("step", []), x, sta)
     decimals = max(len(re.split(r"[.,]", c.text)[1]) if re.search(r"[.,]", c.text) else 0 for c in design)
     radii = [
         ((b[0] + b[2]) / 2, r)
@@ -160,7 +182,42 @@ def _sheet(pg: pymupdf.Page) -> _Sheet | None:
         if (b[1] + b[3]) / 2 > max(levels) and (m := _CURVE_RADIUS.search(_plain(text)))
         if (r := _radius(m[1], _LEAST_RADIUS)) >= _LEAST_RADIUS
     ]
-    return _Sheet(pg.number + 1, sta, np.array([_number(c.text) for c in design]), x, source, decimals, radii, notes)
+    return _Sheet(pg.number + 1, sta, np.array([_number(c.text) for c in design]), x, source, decimals, radii, notes, checked)
+
+
+def _agrees_with_steps(page: int, cells: list[_Cell], x: np.ndarray, sta: np.ndarray) -> bool | None:
+    """Dòng khoảng cách lẻ phải bằng hiệu hai lý trình. Khác nhau là một trong hai số đã ghi sai hoặc đọc sai."""
+    checked = 0
+    for c in cells:
+        i = int(np.searchsorted(x, c.x))
+        if not _NUMBER.fullmatch(c.text) or not 0 < i < len(x):
+            continue
+        checked += 1
+        gap = float(sta[i] - sta[i - 1])
+        if abs(gap - _number(c.text)) > 0.06:
+            raise PdfPlanError(
+                f"Trang {page}: giữa lý trình {sta[i - 1]:.2f} và {sta[i]:.2f} m, dòng khoảng cách lẻ ghi {c.text} "
+                f"nhưng hai lý trình cách nhau {gap:.2f} m. Hãy kiểm tra bản vẽ, hoặc nhập trắc dọc bằng tay."
+            )
+    return checked >= len(x) - 1 or None
+
+
+def _agrees_with_totals(cells: dict[Row, list[_Cell]], x: np.ndarray, sta: np.ndarray) -> bool | None:
+    """Cộng khoảng cách lẻ rồi so với các số cộng dồn đọc được. Sai một khoảng lẻ thì mọi số sau nó đều lệch."""
+    near = 0.45 * float(np.min(np.diff(x)))
+    for kind in ("total", "chainage"):
+        off = {}
+        for c in cells.get(kind, []):
+            i = int(np.argmin(np.abs(x - c.x)))
+            if (value := _chainage(c.text, kind)) is not None and abs(x[i] - c.x) <= near:
+                off[i] = value - float(sta[i])
+        if len(off) < max(3, 0.7 * len(x)):
+            continue
+        middle = float(np.median(list(off.values())))
+        # Khoảng lẻ làm tròn tới xăng-ti-mét nên cộng dồn được phép lệch dần một chút.
+        good = [i for i, v in off.items() if abs(v - middle) <= 0.06 + 0.003 * len(x)]
+        return len(good) >= 0.9 * len(off) and min(good) <= 1 and max(good) == len(x) - 1
+    return None
 
 
 def _blanks(page: int, cells: list[_Cell], kind: str, x: np.ndarray, sta: np.ndarray) -> list[str]:
@@ -248,7 +305,7 @@ def _is_cross_section(pg: pymupdf.Page) -> bool:
     return bool(_CROSS_TITLE.search(text)) and not _PROFILE_TITLE.search(text)
 
 
-def read_profile(doc: pymupdf.Document, page: int | None) -> PdfProfileResult:
+def read_profile(doc: pymupdf.Document, page: int | None, scanned: bool = False) -> PdfProfileResult:
     """Chạy trong tiến trình con có giới hạn thời gian và bộ nhớ."""
     if page is None and doc.page_count > MAX_PAGES:
         raise PdfPlanError(f"Tệp có {doc.page_count} trang, hãy nhập số trang có trắc dọc.")
@@ -269,8 +326,7 @@ def read_profile(doc: pymupdf.Document, page: int | None) -> PdfProfileResult:
     if not sheets:
         if skipped:
             raise PdfPlanError(skipped[0])
-        if not any(doc[n].get_text().strip() for n in numbers):
-            raise PdfPlanError("Trang này không có chữ đọc được, có thể là bản quét. Hãy nhập trắc dọc bằng tay.")
+        no_text(doc, page, any(doc[n].get_text().strip() for n in numbers))
         raise PdfPlanError('Không tìm thấy dòng "Cao độ thiết kế" trong bảng trắc dọc. Hãy chọn trang khác hoặc nhập tay.')
     if len(sheets) > 1 and any(s.source == "step" for s in sheets):
         raise PdfPlanError("Trắc dọc nằm trên nhiều trang mà chỉ ghi khoảng cách lẻ. Hãy chọn một trang để đọc.")
@@ -278,8 +334,19 @@ def read_profile(doc: pymupdf.Document, page: int | None) -> PdfProfileResult:
     start = float(sta[0])
     sta = sta - start
     decimals = max(s.decimals for s in sheets)
+    if scanned and any(s.checked is False for s in sheets):
+        raise PdfPlanError(
+            "Trên bản quét, dòng khoảng cách lẻ và dòng cộng dồn không khớp nhau, có số bị đọc sai. "
+            "Hãy quét lại rõ hơn (từ 300 dpi), hoặc nhập trắc dọc bằng tay."
+        )
+    if scanned and not all(s.checked for s in sheets):
+        skipped_check = "Số đọc từ bản quét có thể sai, và bảng không có dòng khoảng cách thứ hai để kiểm chéo lý trình. Hãy đối chiếu từng cọc với bản vẽ."
+    else:
+        skipped_check = "Số đọc từ bản quét có thể sai. Hãy đối chiếu với bản vẽ trước khi dùng."
     warnings = [f"Đã bỏ qua một trang vì không đọc được. {why}" for why in skipped]
     warnings += [note for s in sheets for note in s.notes]
+    if scanned:
+        warnings.insert(0, skipped_check)
     if decimals < 2:
         warnings.append(f"Cao độ trên bản vẽ chỉ ghi {decimals} số lẻ, nên đỉnh đổi dốc và cong đứng chỉ gần đúng.")
     tolerance = max(0.012, 1.2 * 10.0**-decimals)
@@ -295,6 +362,8 @@ def read_profile(doc: pymupdf.Document, page: int | None) -> PdfProfileResult:
             f"Đọc được cao độ của {len(sta)} cọc nhưng không khớp thành các dốc và cong đứng. "
             "Có thể một số bị đọc sai hoặc cọc quá thưa, hãy nhập tay."
         )
+    if scanned:
+        _reject_kinks(sta, elev, [v.sta for v in line.vertices])
     points = []
     for k, v in enumerate(line.vertices):
         radius = None
@@ -331,6 +400,18 @@ def read_profile(doc: pymupdf.Document, page: int | None) -> PdfProfileResult:
         source=source,
         warnings=warnings,
     )
+
+
+def _reject_kinks(sta: np.ndarray, elev: np.ndarray, vertices: list[float]) -> None:
+    """Một cao độ đọc sai vài đề-xi-mét tạo ra dốc ngắn chỉ có hai ba cọc. Bản quét thì không tin đoạn dốc như vậy."""
+    for a, b in pairwise(vertices):
+        inside = np.flatnonzero((sta >= a - 0.5) & (sta <= b + 0.5))
+        if len(inside) < 4 and len(vertices) > 2:
+            read = ", ".join(f"{elev[i]:g} m ở {sta[i]:.2f}" for i in inside)
+            raise PdfPlanError(
+                f"Đoạn dốc từ {a:.0f} đến {b:.0f} m chỉ có {len(inside)} cọc ({read}), có thể một cao độ trên bản quét bị "
+                "đọc sai. Hãy quét lại rõ hơn (từ 300 dpi), hoặc nhập trắc dọc bằng tay."
+            )
 
 
 def _label_near(sheets: list[_Sheet], sta: float) -> float | None:

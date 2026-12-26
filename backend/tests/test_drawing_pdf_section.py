@@ -139,7 +139,7 @@ def test_other_drawings_are_refused() -> None:
             read_pdf_section((SAMPLE_DIR / name).read_bytes())
     with pymupdf.open() as doc:
         doc.new_page()
-        with pytest.raises(PdfPlanError, match="bản quét"):
+        with pytest.raises(PdfPlanError, match="không có chữ"):
             read_pdf_section(doc.tobytes())
 
 
@@ -159,4 +159,5 @@ def test_api(client: TestClient) -> None:
     assert sent.status_code == 200 and sent.json()["sections"][0]["left"]["lanes"] == 2
     assert client.post(url, files={"file": ("mc.pdf", data, "application/pdf")}, params={"page": 2}).status_code == 422
     picture = (SAMPLE_DIR / "ban_quet_gia.jpg").read_bytes()
-    assert "ảnh" in client.post(url, files={"file": ("a.jpg", picture, "image/jpeg")}).json()["detail"]
+    refused = client.post(url, files={"file": ("a.jpg", picture, "image/jpeg")})  # bình đồ, không có mặt cắt
+    assert refused.status_code == 422 and "nhập" in refused.json()["detail"]
