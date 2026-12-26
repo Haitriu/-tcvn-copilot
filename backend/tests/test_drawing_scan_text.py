@@ -129,8 +129,12 @@ def test_misread_profile_numbers_are_refused(
     monkeypatch: pytest.MonkeyPatch, drawing: bytes, change: Callable, reason: str
 ) -> None:
     _reader(monkeypatch, drawing, change)
-    with pytest.raises(PdfPlanError, match=reason):
+    with pytest.raises(PdfPlanError, match=reason) as caught:
         read_pdf_profile(_scan(drawing, tilt=0))
+    # Bảng trả lại để sửa có đủ cọc; số không đọc rõ là ô trống chứ không phải số đoán.
+    stakes = caught.value.stakes
+    assert [s for s, _ in stakes] == [pytest.approx(s) for s in CLEAR]
+    assert [i for i, (_, z) in enumerate(stakes) if z is None] == ([20] if "đọc rõ" in reason else [])
 
 
 def test_step_and_running_total_must_agree(monkeypatch: pytest.MonkeyPatch, drawing: bytes) -> None:
@@ -209,3 +213,13 @@ def test_two_readings_that_differ_are_not_trusted(monkeypatch: pytest.MonkeyPatc
 
     assert reread("7.15", 95) == "?" and reread("7.15", 95, "7.15") == "7.15" and reread("7.15", 95, "7.45") == "7.45"
     assert reread("7,45", 95) == "7,45" and reread("7.45", 60) == "7.45"
+
+
+def test_unread_level_with_only_partial_distances_keeps_the_chainages(monkeypatch: pytest.MonkeyPatch) -> None:
+    drawing = _pdf({"stakes": CLEAR, "rows": ("design", "step")})
+    _reader(monkeypatch, drawing, _first(DESIGN, "#"))
+    with pytest.raises(PdfPlanError, match="không đọc rõ") as caught:
+        read_pdf_profile(_scan(drawing, tilt=0))
+    stakes = caught.value.stakes
+    assert [s for s, _ in stakes] == [pytest.approx(s, abs=0.02) for s in CLEAR]
+    assert [i for i, (_, z) in enumerate(stakes) if z is None] == [20]

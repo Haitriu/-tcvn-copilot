@@ -64,7 +64,7 @@ class PdfProfileResult(BaseModel):
     points: list[ProfileVertex]
     stakes: list[tuple[float, float]]  # (lý trình tính từ đầu, cao độ thiết kế) đọc được
     max_deviation_m: float
-    source: Literal["chainage", "total", "step"]
+    source: Literal["chainage", "total", "step", "typed"]  # typed: người dùng đã sửa hoặc tự nhập bảng
     warnings: list[str]
 
 
@@ -104,6 +104,33 @@ def read_pdf_profile(data: bytes, page: int | None = None) -> PdfProfileResult:
         if str(exc) != _TOO_HEAVY:
             raise
         raise PdfPlanError("Trắc dọc quá dài hoặc tệp quá nặng để đọc một lần. Hãy chọn từng trang, hoặc nhập tay.") from None
+
+
+def profile_from_stakes(stakes: list[tuple[float, float]]) -> PdfProfileResult:
+    """Khớp đường đỏ từ bảng cọc (lý trình, cao độ) người dùng đã sửa. Báo lỗi thay vì tự chữa số."""
+    try:
+        return PdfProfileResult.model_validate_json(_guarded(b"", {"stakes": stakes}))
+    except PdfPlanError as exc:
+        if str(exc) != _TOO_HEAVY:
+            raise
+        raise PdfPlanError("Trắc dọc quá dài để tính một lần. Hãy chia thành từng đoạn, hoặc nhập đỉnh đổi dốc bằng tay.") from None
+
+
+def fit_stakes(stakes: list[tuple[float, float]]) -> PdfProfileResult:
+    """Chạy trong tiến trình con có giới hạn thời gian và bộ nhớ."""
+    sta, elev = np.array(stakes, dtype=float).T
+    if np.any(np.diff(sta) <= 0):
+        i = int(np.argmax(np.diff(sta) <= 0))
+        raise PdfPlanError(f"Lý trình không tăng dần ở cọc thứ {i + 2} ({sta[i + 1]:.2f} m).")
+    # Số gửi lên không giữ số 0 ở cuối (5.00 thành 5), nên thử như bản vẽ ghi hai số lẻ trước rồi mới nới.
+    decimals = max(len(f"{z:.3f}".rstrip("0").split(".")[1]) for z in elev)
+    note = "Bảng cọc đã được sửa bằng tay, hệ thống không đối chiếu được với bản vẽ. Hãy tự so lại các số đã sửa."
+    try:
+        return _result([], sta, elev, max(2, decimals), "typed", [note], strict=False)
+    except PdfPlanError:
+        if decimals != 1:
+            raise
+        return _result([], sta, elev, 1, "typed", [note], strict=False)
 
 
 def _row_titles(lines: list[tuple[str, BBox]]) -> list[tuple[Row, BBox]]:
@@ -149,40 +176,72 @@ def _sheet(pg: pymupdf.Page) -> _Sheet | None:
         if abs(level - y) <= 0.75 * pitch and x0 >= right - 1:
             cells.setdefault(kind, []).append(_Cell(x, y, text))
     design = sorted((c for c in cells.get("design", []) if _NUMBER.fullmatch(c.text)), key=lambda c: c.x)
+    try:
+        sheet = _columns(pg.number + 1, lines, cells, design, max(levels))
+        _check(sheet)
+    except PdfPlanError as exc:
+        raise PdfPlanError(str(exc), _table(cells)) from None
+    return sheet
+
+
+def _table(cells: dict[Row, list[_Cell]]) -> list[tuple[float | None, float | None]] | None:
+    """Các cột của bảng như đọc được, kể cả cột thiếu số, để người dùng sửa thay vì nhập lại từ đầu."""
+    levels = [(c.x, _number(c.text) if c.text != UNREADABLE else None) for c in cells.get("design", []) if _NUMBER.fullmatch(c.text) or c.text == UNREADABLE]
+    kind = max(("chainage", "total"), key=lambda k: sum(_chainage(c.text, k) is not None for c in cells.get(k, [])))
+    places = [(c.x, _chainage(c.text, kind)) for c in cells.get(kind, []) if c.text == UNREADABLE or _chainage(c.text, kind) is not None]
+    at = sorted(x for x, _ in levels)
+    if len(at) < 3 or min(b - a for a, b in pairwise(at)) <= 0.5:
+        return None
+    near = 0.45 * min(b - a for a, b in pairwise(at))
+    at = sorted([*at, *(x for x, _ in places if min(abs(x - other) for other in at) > near)])
+
+    def value(read: list[tuple[float, float | None]], x: float) -> float | None:
+        match = [v for other, v in read if abs(other - x) <= near]
+        return match[0] if len(match) == 1 else None
+
+    rows = [(value(places, x), value(levels, x)) for x in at]
+    steps = sorted((c.x, _number(c.text)) for c in cells.get("step", []) if _NUMBER.fullmatch(c.text))
+    if not places and len(steps) == len(at) - 1 and all(a < x < b for (x, _), a, b in zip(steps, at, at[1:], strict=False)):
+        total = [0.0, *np.cumsum([v for _, v in steps]).round(3).tolist()]
+        rows = [(s, z) for s, (_, z) in zip(total, rows, strict=True)]
+    return rows
+
+
+def _columns(page: int, lines: list[tuple[str, BBox]], cells: dict[Row, list[_Cell]], design: list[_Cell], top: float) -> _Sheet:
     if len(design) < 3:
-        raise PdfPlanError(f"Trang {pg.number + 1}: dòng cao độ thiết kế chỉ đọc được {len(design)} số.")
+        raise PdfPlanError(f"Trang {page}: dòng cao độ thiết kế chỉ đọc được {len(design)} số.")
     if unread := [c for c in cells.get("design", []) if c.text == UNREADABLE]:
         raise PdfPlanError(
-            f"Trang {pg.number + 1}: có {len(unread)} số ở dòng cao độ thiết kế không đọc rõ trên bản quét. "
+            f"Trang {page}: có {len(unread)} số ở dòng cao độ thiết kế không đọc rõ trên bản quét. "
             "Hãy quét lại rõ hơn (từ 300 dpi), hoặc nhập trắc dọc bằng tay."
         )
     x = np.array([c.x for c in design])
     if np.min(np.diff(x)) <= 0.5:
-        raise PdfPlanError(f"Trang {pg.number + 1}: các số ở dòng cao độ thiết kế chồng lên nhau, không tách được cột.")
+        raise PdfPlanError(f"Trang {page}: các số ở dòng cao độ thiết kế chồng lên nhau, không tách được cột.")
     picked = _stations(cells, x)
     if picked is None:
         raise PdfPlanError(
-            f"Trang {pg.number + 1}: có cao độ thiết kế nhưng không ghép được lý trình hay khoảng cách cho từng cọc."
+            f"Trang {page}: có cao độ thiết kế nhưng không ghép được lý trình hay khoảng cách cho từng cọc."
         )
     sta, source = picked
     # Dòng khác của bảng có số nằm ngoài các cột đã đọc nghĩa là còn cọc bị sót.
     spacing = float(np.median(np.diff(x)))
     numbers = [c.x for kind in ("total", "chainage", "step") for c in cells.get(kind, []) if _chainage(c.text, "total") is not None]
     if any(at < x[0] - 0.6 * spacing or at > x[-1] + 0.6 * spacing for at in numbers):
-        raise PdfPlanError(f"Trang {pg.number + 1}: dòng cao độ thiết kế thiếu số ở đầu hoặc cuối so với các dòng khác.")
-    notes = _blanks(pg.number + 1, cells.get(source, []), source, x, sta) if source != "step" else []
+        raise PdfPlanError(f"Trang {page}: dòng cao độ thiết kế thiếu số ở đầu hoặc cuối so với các dòng khác.")
+    notes = _blanks(page, cells.get(source, []), source, x, sta) if source != "step" else []
     if source == "step":
         checked = _agrees_with_totals(cells, x, sta)
     else:
-        checked = _agrees_with_steps(pg.number + 1, cells.get("step", []), x, sta)
+        checked = _agrees_with_steps(page, cells.get("step", []), x, sta)
     decimals = max(len(re.split(r"[.,]", c.text)[1]) if re.search(r"[.,]", c.text) else 0 for c in design)
     radii = [
         ((b[0] + b[2]) / 2, r)
         for text, b in lines
-        if (b[1] + b[3]) / 2 > max(levels) and (m := _CURVE_RADIUS.search(_plain(text)))
+        if (b[1] + b[3]) / 2 > top and (m := _CURVE_RADIUS.search(_plain(text)))
         if (r := _radius(m[1], _LEAST_RADIUS)) >= _LEAST_RADIUS
     ]
-    return _Sheet(pg.number + 1, sta, np.array([_number(c.text) for c in design]), x, source, decimals, radii, notes, checked)
+    return _Sheet(page, sta, np.array([_number(c.text) for c in design]), x, source, decimals, radii, notes, checked)
 
 
 def _agrees_with_steps(page: int, cells: list[_Cell], x: np.ndarray, sta: np.ndarray) -> bool | None:
@@ -311,33 +370,31 @@ def read_profile(doc: pymupdf.Document, page: int | None, scanned: bool = False)
         raise PdfPlanError(f"Tệp có {doc.page_count} trang, hãy nhập số trang có trắc dọc.")
     numbers = [page - 1] if page else range(doc.page_count)
     sheets: list[_Sheet] = []
-    skipped: list[str] = []
+    skipped: list[PdfPlanError] = []
     for n in numbers:
         if page is None and _is_cross_section(doc[n]):
             continue  # bảng trắc ngang cũng có dòng cao độ thiết kế
         try:
             if sheet := _sheet(doc[n]):
-                _check(sheet)
                 sheets.append(sheet)
         except PdfPlanError as exc:
             if page:
                 raise
-            skipped.append(str(exc))
+            skipped.append(exc)
     if not sheets:
         if skipped:
-            raise PdfPlanError(skipped[0])
+            raise skipped[0]
         no_text(doc, page, any(doc[n].get_text().strip() for n in numbers))
         raise PdfPlanError('Không tìm thấy dòng "Cao độ thiết kế" trong bảng trắc dọc. Hãy chọn trang khác hoặc nhập tay.')
     if len(sheets) > 1 and any(s.source == "step" for s in sheets):
         raise PdfPlanError("Trắc dọc nằm trên nhiều trang mà chỉ ghi khoảng cách lẻ. Hãy chọn một trang để đọc.")
     sta, elev = _join(sheets)
-    start = float(sta[0])
-    sta = sta - start
     decimals = max(s.decimals for s in sheets)
     if scanned and any(s.checked is False for s in sheets):
         raise PdfPlanError(
             "Trên bản quét, dòng khoảng cách lẻ và dòng cộng dồn không khớp nhau, có số bị đọc sai. "
-            "Hãy quét lại rõ hơn (từ 300 dpi), hoặc nhập trắc dọc bằng tay."
+            "Hãy quét lại rõ hơn (từ 300 dpi), hoặc nhập trắc dọc bằng tay.",
+            list(zip(sta.tolist(), elev.tolist(), strict=True)),
         )
     if scanned and not all(s.checked for s in sheets):
         skipped_check = "Số đọc từ bản quét có thể sai, và bảng không có dòng khoảng cách thứ hai để kiểm chéo lý trình. Hãy đối chiếu từng cọc với bản vẽ."
@@ -347,6 +404,30 @@ def read_profile(doc: pymupdf.Document, page: int | None, scanned: bool = False)
     warnings += [note for s in sheets for note in s.notes]
     if scanned:
         warnings.insert(0, skipped_check)
+    return _result(sheets, sta, elev, decimals, sheets[0].source, warnings, strict=scanned)
+
+
+def _result(
+    sheets: list[_Sheet],
+    sta: np.ndarray,
+    elev: np.ndarray,
+    decimals: int,
+    source: Literal["chainage", "total", "step", "typed"],
+    warnings: list[str],
+    strict: bool,
+) -> PdfProfileResult:
+    """Khớp bảng cọc thành đỉnh đổi dốc. `strict`: số chưa ai xem lại nên từ chối cả đoạn dốc quá ít cọc."""
+    try:
+        return _fitted(sheets, sta, elev, decimals, source, warnings, strict)
+    except PdfPlanError as exc:
+        raise PdfPlanError(str(exc), list(zip(sta.tolist(), elev.tolist(), strict=True))) from None
+
+
+def _fitted(
+    sheets: list[_Sheet], sta: np.ndarray, elev: np.ndarray, decimals: int, source, warnings: list[str], strict: bool
+) -> PdfProfileResult:
+    start = float(sta[0])
+    sta = sta - start
     if decimals < 2:
         warnings.append(f"Cao độ trên bản vẽ chỉ ghi {decimals} số lẻ, nên đỉnh đổi dốc và cong đứng chỉ gần đúng.")
     tolerance = max(0.012, 1.2 * 10.0**-decimals)
@@ -362,8 +443,14 @@ def read_profile(doc: pymupdf.Document, page: int | None, scanned: bool = False)
             f"Đọc được cao độ của {len(sta)} cọc nhưng không khớp thành các dốc và cong đứng. "
             "Có thể một số bị đọc sai hoặc cọc quá thưa, hãy nhập tay."
         )
-    if scanned:
-        _reject_kinks(sta, elev, [v.sta for v in line.vertices])
+    if kink := _kink(sta, elev, [v.sta for v in line.vertices]):
+        if strict:
+            raise PdfPlanError(
+                f"{kink}, có thể một cao độ trên bản quét bị đọc sai. "
+                "Hãy quét lại rõ hơn (từ 300 dpi), hoặc nhập trắc dọc bằng tay."
+            )
+        if source == "typed":
+            warnings.append(f"{kink}. Hãy đối chiếu lại các cao độ này với bản vẽ.")
     points = []
     for k, v in enumerate(line.vertices):
         radius = None
@@ -389,7 +476,6 @@ def read_profile(doc: pymupdf.Document, page: int | None, scanned: bool = False)
             warnings.append(f"{name}: bán kính suy từ cao độ là {radius:.0f} m, bản vẽ ghi R={label:g}. Hãy kiểm tra lại.")
         elif label and not radius and 0 < k < len(line.vertices) - 1:
             warnings.append(f"{name}: bản vẽ ghi R={label:g} nhưng cọc quá thưa để thấy đường cong. Hãy tự nhập chiều dài.")
-    source = sheets[0].source
     return PdfProfileResult(
         pages=sorted(s.page for s in sheets),
         start_chainage=start if source != "step" else None,
@@ -402,16 +488,14 @@ def read_profile(doc: pymupdf.Document, page: int | None, scanned: bool = False)
     )
 
 
-def _reject_kinks(sta: np.ndarray, elev: np.ndarray, vertices: list[float]) -> None:
+def _kink(sta: np.ndarray, elev: np.ndarray, vertices: list[float]) -> str | None:
     """Một cao độ đọc sai vài đề-xi-mét tạo ra dốc ngắn chỉ có hai ba cọc. Bản quét thì không tin đoạn dốc như vậy."""
     for a, b in pairwise(vertices):
         inside = np.flatnonzero((sta >= a - 0.5) & (sta <= b + 0.5))
         if len(inside) < 4 and len(vertices) > 2:
             read = ", ".join(f"{elev[i]:g} m ở {sta[i]:.2f}" for i in inside)
-            raise PdfPlanError(
-                f"Đoạn dốc từ {a:.0f} đến {b:.0f} m chỉ có {len(inside)} cọc ({read}), có thể một cao độ trên bản quét bị "
-                "đọc sai. Hãy quét lại rõ hơn (từ 300 dpi), hoặc nhập trắc dọc bằng tay."
-            )
+            return f"Đoạn dốc từ {a:.0f} đến {b:.0f} m chỉ có {len(inside)} cọc ({read})"
+    return None
 
 
 def _label_near(sheets: list[_Sheet], sta: float) -> float | None:

@@ -156,6 +156,14 @@ main:has(.pdf-plan) { max-width: 1500px; }
 .profile-read button { min-height: 44px; justify-self: start; }
 .profile-read table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
 .profile-read :is(th, td) { padding: 5px 4px; text-align: right; border-bottom: 1px solid var(--line); }
+.stake-table { display: grid; gap: 8px; }
+.stake-table > * { margin: 0; }
+.stake-rows { max-height: 340px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; padding: 0 6px 6px; }
+.stake-row { display: grid; grid-template-columns: 30px minmax(0, 1fr) minmax(0, 1fr) 44px; gap: 6px; align-items: center; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.stake-row.head { position: sticky; top: 0; z-index: 1; margin: 0; padding: 6px 0; background: #fff; font-size: 13px; color: var(--muted); }
+.stake-row input { width: 100%; min-height: 44px; box-sizing: border-box; margin: 0; text-align: right; }
+.stake-row input[aria-invalid=true] { border-color: var(--err); background: #fdf0ee; }
+.stake-row button { padding: 0; justify-self: stretch; }
 .profile-read td small { display: block; color: var(--muted, #667085); }
 .section-read section { display: grid; gap: 8px; }
 .section-read section > * { margin: 0; }
