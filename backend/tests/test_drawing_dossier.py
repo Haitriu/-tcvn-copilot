@@ -1,7 +1,7 @@
 """Danh mục hồ sơ pháp lý: lọc theo khai báo, lưu đánh dấu, không bao giờ kết luận hợp pháp."""
 
 from collections.abc import Iterator
-from datetime import date
+from datetime import date, timedelta
 from io import BytesIO
 
 import pytest
@@ -115,9 +115,9 @@ def test_fire_safety_items_follow_appendix_three(answer: str, expected: str) -> 
     ("tdc", date(2027, 6, 30), "required", "required"),
     ("unknown", date(2027, 6, 30), "check", "check"),
     ("khong", date(2027, 6, 30), "not_applicable", "not_applicable"),
-    # Luật Đất đai 47/2026/QH16 thay luật cũ từ 01/7/2027, kho chưa có bản chính thức nên không khẳng định.
-    ("co", date(2027, 7, 1), "check", "not_applicable"),
-    ("tdc", date(2027, 7, 1), "check", "check"),
+    ("co", date(2027, 7, 1), "required", "not_applicable"),
+    ("tdc", date(2027, 7, 1), "required", "required"),
+    ("unknown", date(2027, 7, 1), "check", "check"),
     ("khong", date(2027, 7, 1), "not_applicable", "not_applicable"),
 ])
 def test_land_recovery_steps_follow_the_answer_and_the_date(answer: str, at: date, land: str, resettle: str) -> None:
@@ -128,14 +128,47 @@ def test_land_recovery_steps_follow_the_answer_and_the_date(answer: str, at: dat
 def test_outdated_notice_periods_are_not_quoted_as_the_rule() -> None:
     # Nghị quyết 254/2025/QH15 đặt thời hạn báo trước khác với khoản 1 Điều 85 Luật Đất đai.
     notice = next(i for i in catalog().items if i.id == "thong-bao-thu-hoi-dat")
-    assert not any("90 ngày" in c.quote or "180 ngày" in c.quote for c in notice.cites)
+    assert not any(f"{days} ngày" in c.quote for c in notice.cites for days in (60, 90, 120, 180))
     assert notice.note is not None and "254/2025/QH15" in notice.note
+
+
+@pytest.mark.parametrize(("ids", "last_day", "old", "new"), [
+    # Khoản 1 Điều 109 Luật Đất đai 47/2026/QH16.
+    (LAND | RESETTLE, date(2027, 6, 30), {"133/VBHN-VPQH", "46/VBHN-BNNMT", "49/2026/NĐ-CP, Phụ lục"}, "47/2026/QH16"),
+    # Khoản 1 Điều 58 Luật Đấu thầu 60/2026/QH16.
+    (BIDDING, date(2027, 2, 28), {"74/VBHN-VPQH"}, "60/2026/QH16"),
+])
+def test_replaced_law_is_quoted_only_until_its_last_day(ids: set[str], last_day: date, old: set[str], new: str) -> None:
+    def docs(at: date) -> dict[str, set[str]]:
+        return {i.id: {c.doc for c in i.cites} for i in build(None, at).items if i.id in ids}
+
+    before, after = docs(last_day), docs(last_day + timedelta(days=1))
+    assert set(before) == set(after) == ids
+    assert all(d and d <= old for d in before.values()), before
+    assert all(d == {new} for d in after.values()), after
+
+
+@pytest.mark.parametrize(("doc", "first_day"), [
+    ("47/2026/QH16", date(2027, 7, 1)), ("60/2026/QH16", date(2027, 3, 1)), ("42/2026/QH16", date(2027, 3, 1))])
+def test_every_quote_of_a_new_law_starts_on_its_first_day(doc: str, first_day: date) -> None:
+    starts = [c.since for i in catalog().items for c in i.cites if c.doc == doc]
+    assert starts and set(starts) == {first_day}
+
+
+def test_fire_acceptance_no_longer_needs_agency_consent_from_march_2027() -> None:
+    def quotes(at: date) -> dict[str, str]:
+        item = next(i for i in build(None, at).items if i.id == "nghiem-thu-phong-chay")
+        return {f"{c.doc} {c.at}": c.quote for c in item.cites}
+
+    before, after = quotes(date(2027, 2, 28)), quotes(date(2027, 3, 1))
+    assert any("chấp thuận kết quả nghiệm thu" in q for q in before.values()) and not any(k.startswith("42/") for k in before)
+    assert not any("chấp thuận" in q for q in after.values()) and sum(k.startswith("42/") for k in after) == 2
 
 
 @pytest.mark.parametrize(("invest", "at", "bidding", "ppp", "policy"), [
     ("cong", AT, "required", "not_applicable", "not_applicable"),
     ("cong", date(2027, 2, 28), "required", "not_applicable", "not_applicable"),
-    ("cong", date(2027, 3, 1), "check", "not_applicable", "not_applicable"),  # Luật 60/2026/QH16, chưa có bản chính thức
+    ("cong", date(2027, 3, 1), "required", "not_applicable", "not_applicable"),
     ("ppp", AT, "not_applicable", "required", "check"),  # khoản 3 đến khoản 5 Điều 11 miễn chủ trương cho một số dự án
     ("kinh_doanh", AT, "not_applicable", "not_applicable", "not_applicable"),
     ("unknown", AT, "check", "check", "check"),
