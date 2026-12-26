@@ -16,6 +16,8 @@ về cùng gốc này.
 Mặt cắt điển hình ghi vào bộ thuộc tính riêng `TCVN_MatCatNgang` trên `IfcAlignment` (JSON, mét), để
 `app.drawing.parsers.ifc` đọc lại được. Phần mềm khác chỉ thấy đó là chữ.
 
+Siêu cao ghi bằng `IfcReferent` loại SUPERELEVATIONEVENT với `Pset_Superelevation`, mỗi lý trình một mốc cho mỗi bên.
+
 Nguyên tắc: không tự đặt kích thước. Mái taluy khi thiếu DEM dùng bề rộng cố định của bộ dựng thân
 đường, nên không xuất. Kết quả là mô hình sơ bộ, cần kỹ sư kiểm tra.
 """
@@ -34,7 +36,7 @@ from app.drawing.corridor import _NO_DEM, _NO_HIT, DEM_WARNING, corridor_meshes
 from app.drawing.geo import to_wgs84
 from app.drawing.geometry import _curvature, _state, elev_at, point_at
 from app.drawing.models import Arc, Line, RoadModel, Spiral, VerticalPoint
-from app.drawing.parsers.ifc import SECTION_PSET
+from app.drawing.parsers.ifc import SECTION_PSET, SUPER_PSET
 from app.infra.bridge import BridgeBuildError, BridgePiece, Ground, bridge_meshes
 from app.infra.models import Bridge, InfraModel
 
@@ -329,9 +331,9 @@ class _Builder:
         else:  # quan hệ không gian: phần tử trước, cấu trúc sau
             self.w.add(name, self.gid(key), None, None, None, related, relating)
 
-    def pset(self, key: str, objects: list[Ref], name: str, props: Iterable[tuple[str, Typed | None]]) -> None:
+    def pset(self, key: str, objects: list[Ref], name: str, props: Iterable[tuple[str, Typed | list[Typed] | None]]) -> None:
         values = [
-            self.w.add("IFCPROPERTYSINGLEVALUE", label, None, value, None)
+            self.w.add("IFCPROPERTYENUMERATEDVALUE" if isinstance(value, list) else "IFCPROPERTYSINGLEVALUE", label, None, value, None)
             for label, value in props
             if value is not None
         ]
@@ -484,27 +486,43 @@ class _Builder:
             self.warnings.append(f"Tuyến {key} thiếu trắc dọc, chưa xuất IfcAlignmentVertical.")
         self.rel("IFCRELNESTS", f"{base}/layouts", ref, layouts)
 
-        # Quy tắc HasPlacement của IfcPositioningElement: mốc lý trình phải có vị trí, đặt đúng đầu tuyến.
-        # Tuyến thiếu trắc dọc (đã cảnh báo ở trên) chỉ có vị trí mặt bằng, nên để ở cao độ gốc chung.
-        if vertical:
-            shift = self._shift(road)
-        else:
-            shift = np.array((*point_at(road, start_station), self.origin[2])) - self.origin
-        axes = self.identity
-        if shift is not None:
-            axes = w.add("IFCAXIS2PLACEMENT3D", w.add("IFCCARTESIANPOINT", tuple(map(float, shift))), None, None)
-        referent = w.add(
-            "IFCREFERENT", self.gid(f"{base}/referent/start"), None, "Lý trình đầu tuyến", None, None,
-            w.add("IFCLOCALPLACEMENT", None, axes), None, Enum("STATION"),
-        )
-        self.rel("IFCRELNESTS", f"{base}/referents", ref, [referent])
-        self.pset(f"{base}/referent/start", [referent], "Pset_Stationing",
-                  [("Station", Typed("IFCLENGTHMEASURE", float(start_station)))])
+        referents = [self._referent(f"{base}/referent/start", "Lý trình đầu tuyến", road, start_station, "STATION")]
+        # Theo tài liệu IFC 4.3, siêu cao dương ở đường cong rẽ phải và cùng dấu cho hai bên, còn `right_pct`
+        # dương khi cao dần ra mép phải, nên bên phải đổi dấu.
+        for i, row in enumerate(road.alignment.superelevation):
+            for side, name, value in (("LEFT", "trái", row.left_pct), ("RIGHT", "phải", -row.right_pct)):
+                key_ = f"{base}/referent/super/{i}/{side}"
+                referents.append(self._referent(key_, f"Siêu cao {name} {i + 1}", road, row.sta, "SUPERELEVATIONEVENT"))
+                self.pset(key_, referents[-1:], "Pset_Superelevation", [
+                    ("Side", [Typed("IFCLABEL", side)]),
+                    ("Superelevation", Typed("IFCRATIOMEASURE", value / 100 + 0.0)),
+                    ("TransitionSuperelevation", [Typed("IFCLABEL", "LINEAR")]),
+                ])
+        self.rel("IFCRELNESTS", f"{base}/referents", ref, referents)
+        if road.alignment.superelevation:
+            self.pset(base, [ref], SUPER_PSET, [
+                ("Quy ước dấu", Typed("IFCTEXT", "Dương ở đường cong rẽ phải, cùng dấu cho hai bên, theo tài liệu IFC 4.3"))
+            ])
         # Mặt cắt điển hình không có trong tham số tuyến của IFC, ghi kèm để đọc lại được bằng bộ đọc của dự án.
         self.pset(base, [ref], SECTION_PSET, [
             (f"Mặt cắt {i}", Typed("IFCTEXT", section.model_dump_json()))
             for i, section in enumerate(road.typical_sections, start=1)
         ])
+        return ref
+
+    def _referent(self, key: str, name: str, road: RoadModel, sta: float, kind: str) -> Ref:
+        """Mốc trên tuyến. Quy tắc HasPlacement của IfcPositioningElement: mốc phải có vị trí."""
+        # Tuyến thiếu trắc dọc (đã cảnh báo) chỉ có vị trí mặt bằng, nên để ở cao độ gốc chung.
+        z = elev_at(road, sta) if road.alignment.vertical else self.origin[2]
+        shift = np.array((*point_at(road, sta), z)) - self.origin
+        axes = self.identity
+        if shift.any():
+            axes = self.w.add("IFCAXIS2PLACEMENT3D", self.w.add("IFCCARTESIANPOINT", tuple(map(float, shift))), None, None)
+        ref = self.w.add(
+            "IFCREFERENT", self.gid(key), None, name, None, None,
+            self.w.add("IFCLOCALPLACEMENT", None, axes), None, Enum(kind),
+        )
+        self.pset(key, [ref], "Pset_Stationing", [("Station", Typed("IFCLENGTHMEASURE", float(sta)))])
         return ref
 
     def _horizontal(self, key: str, name: str, seg: HorizontalSegment) -> Ref:
