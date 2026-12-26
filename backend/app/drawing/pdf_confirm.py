@@ -59,6 +59,12 @@ class ProfilePoint(BaseModel):
     curve_length: FiniteFloat | None = Field(None, gt=0)
 
 
+class Straightened(BaseModel):
+    """Khổ giấy người dùng chọn khi nắn ảnh, theo mm. Bỏ trống là chỉ biết tỉ lệ cạnh khổ A."""
+
+    paper_mm: tuple[Annotated[FiniteFloat, Field(ge=50, le=5000)], Annotated[FiniteFloat, Field(ge=50, le=5000)]] | None = None
+
+
 class PdfConfirmation(BaseModel):
     """Lựa chọn đọc PDF, điểm đặt và thông số thiết kế do người dùng nhập. Không có trị số mặc định cho thiết kế."""
 
@@ -71,6 +77,7 @@ class PdfConfirmation(BaseModel):
     width: FiniteFloat | None = Field(None, ge=0, le=100)
     fit_tolerance_pt: FiniteFloat = Field(0.5, gt=0, le=20)
     trace: list[tuple[FiniteFloat, FiniteFloat]] | None = Field(None, min_length=2, max_length=20)  # điểm chạm trên hình
+    straightened: Straightened | None = None  # ảnh chụp nghiêng đã được trình duyệt nắn phẳng trước khi gửi
     scale_from_points: bool = False  # tỉ lệ suy từ hai điểm trên bản đồ, không ghi trên bản vẽ
     candidate: str = Field("C1", pattern=r"^C\d{1,2}$")
     start: LonLat  # điểm đầu tuyến, kinh và vĩ độ WGS84
@@ -238,6 +245,16 @@ def build_confirmed(
     return model, placed, plan, confirmed
 
 
+def _straightened_text(flat: Straightened) -> str:
+    size = (
+        f"khổ {flat.paper_mm[0]:g} × {flat.paper_mm[1]:g} mm" if flat.paper_mm else "tỉ lệ cạnh khổ A, không rõ cỡ giấy"
+    )
+    return (
+        f"Tệp hình lưu lại là ảnh chụp nghiêng đã nắn phẳng theo bốn góc và {size} do người dùng chọn, không phải ảnh "
+        "gốc. Chọn sai góc hoặc khổ giấy, giấy cong hay ống kính méo thì chiều dài và bán kính sai theo."
+    )
+
+
 def _section(request: PdfConfirmation) -> SectionInput:
     return SectionInput(**request.model_dump(include=set(SectionInput.model_fields)))
 
@@ -279,6 +296,7 @@ def _warnings(
             f"{user} xác nhận lúc {at.astimezone(_VIETNAM_TIME):%H:%M %d/%m/%Y} (giờ Việt Nam). Cần kỹ sư đối chiếu với hồ sơ gốc."
         ),
         compared,
+        *([_straightened_text(request.straightened)] if request.straightened else []),
         (
             "Chưa có đường cong chuyển tiếp và siêu cao: PDF không cho biết, đoạn chuyển tiếp nếu có đã bị khớp "
             "thành đoạn thẳng hoặc cung tròn. Lý trình tính từ 0 tại đầu nét, không theo nhãn Km."

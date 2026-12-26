@@ -25,7 +25,7 @@ import { SupplementPanel } from "./SupplementPanel";
 import { ViolationPanel } from "./ViolationPanel";
 import { SightPanel } from "./SightPanel";
 import {SiteMap} from "./SiteMap";
-import {PdfPlan,submitPdf,type PdfDraft} from "./PdfPlan";
+import {PdfPlan,submitPdf,type Flat,type PdfDraft} from "./PdfPlan";
 import {Library} from "./Library";
 import { buildSample, samples, type Sample } from "./samples";
 import {SectionRead} from "./SectionRead";
@@ -94,6 +94,7 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
   const [selection, setSelection] = useState<{ id?: string; at?: Pair }>({});
   const [mode,setMode]=useState<"file"|"map"|"pdf">("file");
   const [pdfFile,setPdfFile]=useState<File>();
+  const [flat,setFlat]=useState<Flat>();
   const [dxf,setDxf]=useState<{file:File;plan:DxfPlan;chosen:DxfCandidate|null}>();
   const [pdf,setPdf]=useState<PdfDraft|null>(null);
   const onPdf=useCallback((next:PdfDraft|null)=>{setPdf(next);setConfirmed(false);},[]);
@@ -128,7 +129,7 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
     else setAnchors(a=>mode==="pdf"&&a.length>=2?[point]:[...a,point]);
   }
   function switchMode(next:typeof mode){
-    if(mode!==next)setFilename("");if(next!=="pdf")setPdfFile(undefined);if(next!=="file")setDxf(undefined);
+    if(mode!==next)setFilename("");if(next!=="pdf")setPdfFile(undefined);setFlat(undefined);if(next!=="file")setDxf(undefined);
     setMode(next);setAnchors([]);setProfile([]);setSections([]);setCurves([]);setConfirmed(false);setTool(next==="file"?"pan":"route");setError("");
   }
   const controller = useRef<AbortController>();
@@ -367,6 +368,7 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
           onUse={()=>void run("Đang tải bản vẽ lên…",()=>send(dxf.file,dxf.chosen!))}/>}
         </>:mode==="pdf"?<>
         <PdfPlan key={pdfFile?pdfFile.name+pdfFile.size+pdfFile.lastModified:""} id={id} file={pdfFile} onFile={file=>void upload(file)}
+          flat={flat} onFlat={(file,next)=>{setPdfFile(file);setFlat(next);setAnchors([]);setConfirmed(false);}}
           anchors={anchors} onAnchors={setAnchors} onDraft={onPdf}/>
         {pdf&&<label><input type="checkbox" checked={confirmed} disabled={!pdf.body} onChange={e=>setConfirmed(e.target.checked)}/> Tôi đã đối chiếu nét tuyến, tỉ lệ, vị trí và thông số với bản vẽ.</label>}
         </>:<>
