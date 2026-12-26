@@ -20,20 +20,19 @@ from tests.test_drawing_legal import PROJECT, ROOT
 
 AT = date(2026, 12, 23)
 PUBLIC = {"invest": "cong", "report": "nckt", "major": "co", "permit": "e", "live_road": "co", "minor_road": "khong",
-          "env_impact": "khong", "fire": "khong", "land": "khong"}
+          "env_impact": "khong", "waste": "nho", "fire": "khong", "land": "khong"}
 SMALL = {"invest": "kinh_doanh", "report": "ktkt", "major": "khong", "permit": "khong", "live_road": "khong", "minor_road": "co",
-         "env_impact": "khong", "fire": "khong", "land": "khong"}
+         "env_impact": "khong", "waste": "nho", "fire": "khong", "land": "khong"}
 ALWAYS = {"khao-sat", "quy-hoach", "tham-dinh-du-an", "quyet-dinh", "chung-chi", "mat-bang", "ban-ve-thi-cong",
           "hop-dong", "nghiem-thu", "hoan-cong", "ban-giao", "thong-bao", "chi-dan-ky-thuat", "ho-so-hoan-thanh"}
-#: Kho chưa có tiêu chí nên luôn để người dùng tự xác định.
-OPEN = {"moi-truong"}
+ENVIRONMENT = {"giay-phep-moi-truong", "dang-ky-moi-truong"}
 LAND = {"ke-hoach-thu-hoi-dat", "thong-bao-thu-hoi-dat", "phuong-an-boi-thuong", "quyet-dinh-thu-hoi-dat"}
 RESETTLE = {"bo-tri-tai-dinh-cu"}
 BIDDING = {"ke-hoach-nha-thau", "ket-qua-nha-thau"}
 PPP = {"ket-qua-nha-dau-tu", "hop-dong-ppp", "quy-dinh-nha-thau-ppp"}
 PPP_POLICY = {"chu-truong-ppp"}
 PUBLIC_POLICY = {"chu-truong-cong", "ke-hoach-von-cong"}
-NOT_DECLARED = {"danh-gia-moi-truong", "phong-chay", "nghiem-thu-phong-chay"} | LAND | RESETTLE
+NOT_DECLARED = ENVIRONMENT | {"danh-gia-moi-truong", "phong-chay", "nghiem-thu-phong-chay"} | LAND | RESETTLE
 
 
 @pytest.fixture
@@ -57,14 +56,14 @@ def test_public_project_with_appraised_feasibility_study() -> None:
         "bcnckt", "tham-tra-thiet-ke", "an-toan-giao-thong", "tham-dinh-chuyen-mon", "thiet-ke-sau",
         "ho-so-kem-thong-bao", "kiem-tra-nghiem-thu", "ho-so-trinh-tham-dinh", "giay-to-dat", "ban-ve-giay-phep"}
     # Điều 32 khoản 3 miễn giấy phép thi công cho nhiều dự án, nên không khẳng định là bắt buộc.
-    assert needs["check"] == OPEN | PUBLIC_POLICY | {"giay-phep-thi-cong", "bim"}
+    assert needs["check"] == PUBLIC_POLICY | {"giay-phep-thi-cong", "bim"}
     assert needs["not_applicable"] == NOT_DECLARED | PPP | PPP_POLICY | {"bcktkt", "giay-phep"}
 
 
 def test_small_private_project_needs_a_permit_but_no_agency_appraisal() -> None:
     needs = _needs(SMALL)
     assert needs["required"] == ALWAYS | {"bcktkt", "giay-phep", "giay-to-dat", "ban-ve-giay-phep"}
-    assert needs["check"] == OPEN
+    assert needs["check"] == set()
     assert needs["not_applicable"] >= NOT_DECLARED | BIDDING | PPP | PPP_POLICY | PUBLIC_POLICY
 
 
@@ -101,6 +100,30 @@ def test_environmental_impact_assessment_follows_the_date(answer: str, now: str,
     old, new = ({c.doc for c in item(at).cites} for at in (date(2027, 2, 28), date(2027, 3, 1)))
     assert "72/2020/QH14" in old and "181/2026/VBHN-LQ-VPQH" not in old
     assert "181/2026/VBHN-LQ-VPQH" in new and "72/2020/QH14" not in new
+
+
+@pytest.mark.parametrize(("waste", "impact", "at", "permit", "registration"), [
+    ("lon", "khong", date(2027, 2, 28), "required", "not_applicable"),
+    ("lon", "dat50", date(2027, 3, 1), "required", "not_applicable"),
+    ("vua", "khong", date(2027, 2, 28), "not_applicable", "required"),
+    ("vua", "khong", date(2027, 3, 1), "not_applicable", "required"),
+    # Luật 46/2026/QH16: dự án phải đánh giá tác động môi trường không còn phải đăng ký từ 01/3/2027.
+    ("vua", "dat50", date(2027, 2, 28), "not_applicable", "required"),
+    ("vua", "dat50", date(2027, 3, 1), "not_applicable", "not_applicable"),
+    ("vua", "tai_dinh_cu", date(2027, 3, 1), "not_applicable", "check"),
+    ("nho", "dat50", AT, "not_applicable", "not_applicable"),
+    ("unknown", "khong", AT, "check", "check"),
+    ("unknown", "nhay_cam", date(2027, 3, 1), "check", "not_applicable"),
+])
+def test_environmental_permit_and_registration(waste: str, impact: str, at: date, permit: str, registration: str) -> None:
+    saved = Saved(version="1", answers=PUBLIC | {"waste": waste, "env_impact": impact}, marks={}, updated_at=utcnow(), updated_by="a")
+    items = {i.id: i for i in build(saved, at).items}
+    assert [items[k].need for k in ("giay-phep-moi-truong", "dang-ky-moi-truong")] == [permit, registration]
+    for key in ENVIRONMENT:
+        docs = {c.doc for c in items[key].cites}
+        assert ("181/2026/VBHN-LQ-VPQH" in docs) == (at >= date(2027, 3, 1))
+        assert ("72/2020/QH14" in docs) == (at < date(2027, 3, 1))
+        assert "49/VBHN-BNNMT" in docs  # ngưỡng nước thải, khí thải nằm ở nghị định
 
 
 @pytest.mark.parametrize(("answer", "expected"), [
