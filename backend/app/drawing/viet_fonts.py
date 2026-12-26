@@ -5,7 +5,7 @@ Chỉ đổi khi tên phông cho biết bảng mã. Không đoán theo nội dun
 
 import re
 from itertools import groupby
-from typing import Literal
+from typing import Any, Literal
 
 import pymupdf
 
@@ -54,12 +54,15 @@ def encoding_of(font: str) -> Encoding | None:
     return None
 
 
-def decode(text: str, encoding: Encoding | None) -> str:
+def decode(text: str, encoding: Encoding | None, *, lost_u: bool = True) -> str:
+    """`lost_u=False` khi nguồn giữ đúng byte AD (Word), để dấu gạch nối thật không bị đổi thành chữ ư."""
     if encoding is None or _UNICODE.search(text):
         return text  # đã là Unicode
     if encoding == "vni":
         return _VNI.sub(lambda m: _VNI_TWO.get(m[0]) or _VNI_ONE[m[0]], text)
-    text = _LOST_U.sub(_restore_u, text).translate(_TCVN3)
+    if lost_u:
+        text = _LOST_U.sub(_restore_u, text)
+    text = text.translate(_TCVN3)
     return text.upper() if encoding == "tcvn3_caps" else text
 
 
@@ -103,3 +106,51 @@ def page_words(page: pymupdf.Page) -> list[tuple]:
                 x0, y0 = min(q[0] for q in boxes), min(q[1] for q in boxes)
                 out.append((x0, y0, max(q[2] for q in boxes), max(q[3] for q in boxes), text, b, n, len(out)))
     return out
+
+
+def fix_chars(chars: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Đổi phông cũ trong danh sách ký tự của pdfplumber, giữ vị trí từng ký tự. Dấu VNI rời được ghép vào chữ đứng trước."""
+    fonts = {c["fontname"] for c in chars}
+    encodings = {f: e for f in fonts if (e := encoding_of(f))}
+    if not encodings:
+        return chars
+    already = {c["fontname"] for c in chars if c["fontname"] in encodings and _UNICODE.search(c["text"])}
+    out: list[dict[str, Any]] = []
+    piece: list[dict[str, Any]] = []
+
+    def flush() -> None:
+        if piece:
+            out.extend(_fix_piece(piece, encodings[piece[0]["fontname"]]))
+            piece.clear()
+
+    for char in chars:
+        old = char["fontname"] in encodings and char["fontname"] not in already and len(char["text"]) == 1
+        if piece and not (old and _follows(piece[-1], char)):
+            flush()
+        (piece if old else out).append(char)
+    flush()
+    return out
+
+
+def _follows(last: dict[str, Any], char: dict[str, Any]) -> bool:
+    """Cùng phông, cùng dòng và không cách quãng, tức cùng một từ hoặc nối bằng khoảng trắng có thật."""
+    size = max(char["size"], 1.0)
+    return (
+        last["fontname"] == char["fontname"]
+        and abs(last["top"] - char["top"]) < 0.5 * size
+        and -0.5 * size < char["x0"] - last["x1"] < 0.25 * size
+    )
+
+
+def _fix_piece(piece: list[dict[str, Any]], encoding: Encoding) -> list[dict[str, Any]]:
+    text = "".join(c["text"] for c in piece)
+    if encoding != "vni":
+        return [{**c, "text": new} for c, new in zip(piece, decode(text, encoding), strict=True)]
+    out = [dict(c) for c in piece]
+    marks = set()
+    for m in _VNI.finditer(text):
+        out[m.start()]["text"] = _VNI_TWO.get(m[0]) or _VNI_ONE[m[0]]
+        if len(m[0]) == 2:
+            out[m.start()]["x1"] = max(out[m.start()]["x1"], out[m.start() + 1]["x1"])
+            marks.add(m.start() + 1)
+    return [c for i, c in enumerate(out) if i not in marks]
