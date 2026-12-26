@@ -230,7 +230,7 @@ def _kinked(skew: float, turn: int = 1, scale: float = 1, swap: bool = False) ->
         (end[0] + 80 * cos(a), end[1] + turn * 80 * sin(a), 0),
     ]
     drawn = [(100 + r * 200 * a, (x + 200 * sin(r * a), y + turn * 200 * (1 - cos(r * a)))) for r in (0, 0.5, 1)]
-    points = [(v * scale, u * scale, b) if swap else (u * scale, v * scale, b) for u, v, b in points]
+    points = [(v * scale, u * scale, -b) if swap else (u * scale, v * scale, b) for u, v, b in points]
     return _dxf(lambda m: m.add_lwpolyline(points, format="xyb", dxfattribs={"layer": "TIM_TUYEN"})), drawn
 
 
@@ -306,10 +306,8 @@ def test_coordinates_outside_project_zone_are_reported() -> None:
         return plan
 
     assert found() == []
-    (warning,) = found(swap=True)
-    assert "đổi chỗ X và Y" in warning and project.crs in warning
     (warning,) = found(scale=0.001)
-    assert "kiểm tra đơn vị" in warning
+    assert "kiểm tra đơn vị" in warning and project.crs in warning
 
 
 @pytest.mark.parametrize("kind", ["dup", "cloud", "layers"])
@@ -413,3 +411,27 @@ def test_millimetre_drawing_through_api(settings: Settings, db: Session) -> None
         assert client.get(f"/jobs/{job.json()['job_id']}").json()["status"] == "succeeded"
         found = [v for v in client.get(url + "/violations").json() if v["rule_id"] == "H-RMIN"]
         assert found and found[0]["measured"]["value"] == pytest.approx(200)
+
+
+@pytest.mark.parametrize("turn", [1, -1])
+@pytest.mark.parametrize("scale", [1, 1000])
+def test_north_first_drawing_is_read_in_its_true_place_and_turn(turn: int, scale: float) -> None:
+    project = build_model().project
+    data, drawn = _kinked(0, turn, scale=scale, swap=True)
+    model = parse_dxf(data, project)
+    for sta, point in drawn:
+        assert dist(point_at(model, sta), point) < 0.01
+    (arc,) = (e for e in model.alignment.horizontal if isinstance(e, Arc))
+    assert (arc.dir, arc.radius) == ("left" if turn > 0 else "right", pytest.approx(200))
+    plan = read_dxf_plan(data, project)
+    straight = read_dxf_plan(_kinked(0, turn)[0], project)
+    assert plan.candidates[0].line == [pytest.approx(p, abs=1e-8) for p in straight.candidates[0].line]
+    for warnings in (plan.warnings, model.source.warnings):
+        assert any("đã đổi chỗ hai trục" in w for w in warnings)
+        assert any("Bản vẽ dùng milimét" in w for w in warnings) == (scale == 1000)
+        assert not any("vùng hợp lý" in w for w in warnings)
+
+
+def test_usual_axis_order_is_never_swapped() -> None:
+    model = parse_dxf(_kinked(0)[0], build_model().project)
+    assert not any("hai trục" in w for w in model.source.warnings)
