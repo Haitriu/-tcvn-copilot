@@ -47,15 +47,15 @@ Sau khi đã mở hệ thống ít nhất một lần, mở thêm một cửa s�
 bash nap-phap-ly.sh
 ```
 
-Lệnh tải Luật Đường bộ (bản gốc và bản hợp nhất), Luật Xây dựng 135/2025/QH15, Nghị định 217/2026/NĐ-CP và 207/2026/NĐ-CP, Thông tư 34/2026/TT-BXD, ba phần của QCVN 07:2023/BXD (07-2 thoát nước, 07-4 giao thông đô thị, 07-7 chiếu sáng) Thông tư 57/2024/TT-BGTVT kèm QCVN 117:2024/BGTVT, và bản hợp nhất của Luật Đất đai, Luật Đấu thầu, Luật PPP, Luật Đầu tư công từ kho văn bản Chính phủ, mất vài phút. Khi được hỏi, gõ `c` để dùng. Sau đó thử mục **Hỏi đáp** và **Hiệu lực**.
+Lệnh tải Luật Đường bộ (bản gốc và bản hợp nhất), Luật Xây dựng 135/2025/QH15, Nghị định 217/2026/NĐ-CP và 207/2026/NĐ-CP, Thông tư 34/2026/TT-BXD, ba phần của QCVN 07:2023/BXD (07-2 thoát nước, 07-4 giao thông đô thị, 07-7 chiếu sáng) Thông tư 57/2024/TT-BGTVT kèm QCVN 117:2024/BGTVT, và bản hợp nhất của Luật Đất đai, Luật Đấu thầu, Luật PPP, Luật Đầu tư công, cùng Luật Đất đai và Luật Đấu thầu mới năm 2026 từ kho văn bản Chính phủ, mất vài phút. Khi được hỏi, gõ `c` để dùng. Sau đó thử mục **Hỏi đáp** và **Hiệu lực**.
 
-Luật Xây dựng, Luật Đầu tư công, Nghị định 207 và QCVN 07 là bản quét nên cần Tesseract để đọc chữ. Chưa cài thì lệnh bỏ qua các văn bản này. Trên Ubuntu hoặc WSL2:
+Luật Xây dựng, Luật Đầu tư công, hai luật mới năm 2026, Nghị định 207 và QCVN 07 là bản quét nên cần Tesseract để đọc chữ. Chưa cài thì lệnh bỏ qua các văn bản này. Trên Ubuntu hoặc WSL2:
 
 ```bash
 sudo apt-get install -y tesseract-ocr-vie
 ```
 
-Trên 164 câu hỏi mẫu, 137 câu có điều khoản đúng trong 5 kết quả đầu. Hãy luôn đọc điều khoản gốc. Chữ đọc từ bản quét có thể sai dấu, sai số nên kết quả luôn kèm lời nhắc và số trang. QCVN 07:2023/BXD mới tra được ba phần 07-2, 07-4 và 07-7; bảy phần còn lại chỉ tra được hiệu lực.
+Trên 178 câu hỏi mẫu, 163 câu có điều khoản đúng trong 5 kết quả đầu. Hãy luôn đọc điều khoản gốc. Chữ đọc từ bản quét có thể sai dấu, sai số nên kết quả luôn kèm lời nhắc và số trang. QCVN 07:2023/BXD mới tra được ba phần 07-2, 07-4 và 07-7; bảy phần còn lại chỉ tra được hiệu lực. Luật Đất đai 2026 áp dụng từ 01/07/2027 và Luật Đấu thầu 2026 từ 01/03/2027; muốn tra trước thì chọn **Áp dụng tại ngày** từ các ngày đó.
 
 ## 5. Dùng gói Claude hoặc ChatGPT của bạn (tùy chọn)
 

@@ -11,6 +11,7 @@ from app.retrieval.hybrid import Retriever
 from app.retrieval.index import active_index, build_index, load_index, promote_index
 from app.retrieval.rerank import OverlapReranker
 from app.validity.models import LegalDoc, Relation
+from app.validity.service import upcoming
 from sqlalchemy.orm import Session
 
 from .conftest import corpus_version_id
@@ -230,6 +231,33 @@ def test_clause_in_original_and_consolidated_law_takes_one_place(db: Session, co
     assert new[0] in found(date(2026, 12, 1)) and old[0] not in found(date(2026, 12, 1))
     assert old[0] in found(date(2026, 1, 1)) and new[0] not in found(date(2026, 1, 1))
     assert found(date(2026, 12, 1), k=2) == [new[0], old[1]]
+
+
+def test_new_law_waits_for_its_date_while_the_old_one_is_in_the_corpus(db: Session, corpus, tmp_path) -> None:
+    old = _law(db, "133/VBHN-VPQH", [("Điều 85", "Khoản 1", "Thông báo thu hồi đất được gửi tới người sử dụng đất")])
+    new = _law(db, "47/2026/QH16", [("Điều 38", "Khoản 4", "Thông báo thu hồi đất được gửi tới người sử dụng đất và có hiệu lực một năm")])
+    alone = _law(db, "74/2026/TT-BXD", [("Điều 1", "Khoản 1", "Thông báo thu hồi đất làm bãi đỗ xe")])
+    start = date(2027, 7, 1)
+    docs = {k: LegalDoc(key=k, doc_type="law", status="unknown", effective_date=d) for k, d in (
+        ("133/VBHN-VPQH", date(2026, 1, 1)), ("47/2026/QH16", start), ("74/2026/TT-BXD", start), ("01/2016/TT-BXD", date(2016, 5, 1)))}
+    db.add_all(docs.values())
+    db.flush()
+    for a, b in (("47/2026/QH16", "133/VBHN-VPQH"), ("74/2026/TT-BXD", "01/2016/TT-BXD")):
+        db.add(Relation(from_doc_id=docs[a].id, relation="replaces", to_doc_id=docs[b].id, effective_date=start))
+    # Sửa đổi sắp tới không phải thay thế, nên không được nhắc như một văn bản mới.
+    db.add(Relation(from_doc_id=docs["74/2026/TT-BXD"].id, relation="amends", to_doc_id=docs["133/VBHN-VPQH"].id, effective_date=date(2027, 6, 30)))
+    db.commit()
+    search = make_retriever(db, tmp_path).search
+
+    def found(at: date) -> set[int]:
+        return {h.chunk_id for h in search("thông báo thu hồi đất", at_date=at)} & {*old, *new, *alone}
+
+    # Kho không có văn bản cũ của bãi đỗ xe, nên văn bản mới vẫn hiện (kèm cảnh báo chưa có hiệu lực).
+    assert found(date(2027, 6, 30)) == {*old, *alone}
+    assert found(start) == {*new, *alone}
+    assert upcoming(db, "133/VBHN-VPQH", date(2027, 6, 29)) == (
+        "Từ ngày 01/07/2027, 133/VBHN-VPQH được thay bằng 47/2026/QH16. Chọn ngày áp dụng từ ngày đó để tra văn bản mới.")
+    assert upcoming(db, "133/VBHN-VPQH", start) is None and upcoming(db, "47/2026/QH16", start) is None
 
 
 def test_same_clause_number_with_different_words_is_not_a_copy(db: Session, corpus, tmp_path) -> None:

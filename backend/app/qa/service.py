@@ -14,7 +14,7 @@ from app.qa.verifier import Passage
 from app.retrieval.embed import embedder_of_index
 from app.retrieval.hybrid import Retriever
 from app.retrieval.index import active_index
-from app.validity.service import resolve
+from app.validity.service import resolve, upcoming
 
 NO_MODEL = "Chưa nối mô hình ngôn ngữ nên hệ thống không tự viết câu trả lời. Các điều khoản gần nhất với câu hỏi ở bên dưới."
 
@@ -50,6 +50,7 @@ def ask(db: Session, settings: Settings, question: str, at_date: date | None = N
     scanned = {d.id for d in documents if d.needs_ocr}
     # Văn bản đã bị sửa đổi hoặc chưa rõ hiệu lực vẫn được trích, nhưng người đọc phải thấy điều đó.
     checks = {i: resolve(db, n, at_date or date.today()) for i, n in numbers.items() if n}
+    coming = {i: upcoming(db, n, at_date or date.today()) for i, n in numbers.items() if n}
     sources = []
     for p in passages:
         document = chunks[p.chunk_id].source_document_id
@@ -57,6 +58,7 @@ def ask(db: Session, settings: Settings, question: str, at_date: date | None = N
         sources.append({"chunk_id": p.chunk_id, "label": p.label, "text": p.text, "doc_number": numbers.get(document),
                         "note": " ".join(filter(None, (
                             check.message if check and check.severity != "ok" else None,
+                            coming.get(document),
                             f"{SCAN_NOTE} Trang {chunks[p.chunk_id].page_from}." if document in scanned else None))) or None})
     if no_model and sources and not answer.grounded:
         answer.answer = OFF_TOPIC if retriever.coverage(question, hits) < MIN_COVERAGE else NO_MODEL

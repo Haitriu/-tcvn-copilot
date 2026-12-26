@@ -162,3 +162,17 @@
 {"question": "Dự án đầu tư công có phần xây dựng khác dự án không có phần xây dựng ở chỗ nào?", "expected": [{"doc_number": "03/VBHN-VPQH", "label": "Điều 6 Khoản 1"}], "at_date": "2026-12-26"}
 {"question": "Ai phân bổ phần vốn đầu tư công trung ương còn lại chưa phân bổ?", "expected": [{"doc_number": "03/VBHN-VPQH", "label": "Điều 83 Khoản 9"}], "at_date": "2026-12-26"}
 {"question": "Báo cáo kế hoạch đầu tư công trung hạn phải nêu gì về khả năng huy động vốn?", "expected": [{"doc_number": "03/VBHN-VPQH", "label": "Điều 52 Khoản 3"}], "at_date": "2026-12-26"}
+{"question": "Chủ đầu tư phải trả lại bảo đảm dự thầu cho nhà thầu trượt trong bao lâu?", "expected": [{"doc_number": "60/2026/QH16", "label": "Điều 13 Khoản 3"}], "at_date": "2027-04-01"}
+{"question": "Khi nào gói thầu được đấu thầu trước, trước cả khi dự án được duyệt?", "expected": [{"doc_number": "60/2026/QH16", "label": "Điều 30 Khoản 1"}], "at_date": "2027-04-01"}
+{"question": "Chỉ định thầu áp dụng cho những gói thầu nào?", "expected": [{"doc_number": "60/2026/QH16", "label": "Điều 19 Khoản 6"}], "at_date": "2027-04-01"}
+{"question": "Nhà thầu nào không phải nộp bảo đảm thực hiện hợp đồng?", "expected": [{"doc_number": "60/2026/QH16", "label": "Điều 40 Khoản 3"}], "at_date": "2027-04-01"}
+{"question": "Chủ đầu tư được sửa hợp đồng khi giá vượt giá gói thầu đã duyệt không?", "expected": [{"doc_number": "60/2026/QH16", "label": "Điều 41 Khoản 2"}], "at_date": "2027-04-01"}
+{"question": "Chào giá trực tuyến là gì?", "expected": [{"doc_number": "60/2026/QH16", "label": "Điều 19 Khoản 4"}], "at_date": "2027-04-01"}
+{"question": "Thông báo thu hồi đất có hiệu lực trong bao lâu?", "expected": [{"doc_number": "47/2026/QH16", "label": "Điều 38 Khoản 4"}], "at_date": "2027-08-01"}
+{"question": "Có được thu hồi đất để làm đường bộ, cầu và hầm giao thông không?", "expected": [{"doc_number": "47/2026/QH16", "label": "Điều 34 Khoản 2"}], "at_date": "2027-08-01"}
+{"question": "Khi nào được cưỡng chế thu hồi đất nếu người dân phải tái định cư?", "expected": [{"doc_number": "47/2026/QH16", "label": "Điều 41 Khoản 4"}], "at_date": "2027-08-01"}
+{"question": "Dự án đường có khai thác đất vùng phụ cận thì phải xác định vùng phụ cận ở đâu?", "expected": [{"doc_number": "47/2026/QH16", "label": "Điều 38 Khoản 6"}], "at_date": "2027-08-01"}
+{"question": "Người được bố trí tái định cư có được nợ tiền sử dụng đất không?", "expected": [{"doc_number": "47/2026/QH16", "label": "Điều 48 Khoản 3"}], "at_date": "2027-08-01"}
+{"question": "Ai có quyền quyết định trưng dụng đất?", "expected": [{"doc_number": "47/2026/QH16", "label": "Điều 39 Khoản 2"}], "at_date": "2027-08-01"}
+{"question": "Đang sử dụng đất trong hành lang bảo vệ an toàn công trình thì có được dùng tiếp không?", "expected": [{"doc_number": "47/2026/QH16", "label": "Điều 93 Khoản 3"}], "at_date": "2027-08-01"}
+{"question": "Giá đất tính tiền bồi thường được xác định vào thời điểm nào?", "expected": [{"doc_number": "47/2026/QH16", "label": "Điều 38 Khoản 3"}], "at_date": "2027-08-01"}

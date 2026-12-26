@@ -124,6 +124,24 @@ def resolve(db: Session, ref: str, at_date: date, *, ambiguous: bool = False) ->
     return res
 
 
+def replaces(db: Session, doc: LegalDoc) -> set[str]:
+    """Các văn bản mà `doc` thay thế, kể cả khi việc thay thế chưa tới ngày."""
+    return set(db.scalars(select(LegalDoc.key).join(Relation, Relation.to_doc_id == LegalDoc.id)
+                          .where(Relation.from_doc_id == doc.id, Relation.relation == "replaces")))
+
+
+def upcoming(db: Session, ref: str, at_date: date) -> str | None:
+    """Lời nhắc khi văn bản đang dùng sẽ bị thay thế; văn bản mới đã ban hành nhưng chưa tới ngày áp dụng."""
+    doc = _find(db, normalize_ref(ref))
+    if doc is None or _replacement_chain(db, doc, at_date):
+        return None
+    row = db.execute(select(Relation.effective_date, LegalDoc.key).join(LegalDoc, LegalDoc.id == Relation.from_doc_id)
+                     .where(Relation.to_doc_id == doc.id, Relation.relation == "replaces", Relation.effective_date > at_date)
+                     .order_by(Relation.effective_date, Relation.id)).first()
+    return row and (f"Từ ngày {row.effective_date:%d/%m/%Y}, {doc.key} được thay bằng {row.key}. "
+                    "Chọn ngày áp dụng từ ngày đó để tra văn bản mới.")
+
+
 def check_text(db: Session, text: str, at_date: date) -> list[Resolution]:
     seen: dict[str, Resolution] = {}
     for mention in extract_refs(text):
