@@ -172,6 +172,17 @@
             }
           ],
           "default": null
+        },
+        "street": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Street"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -303,6 +314,19 @@
       ],
       "title": "Spiral",
       "type": "object"
+    },
+    "Street": {
+      "enum": [
+        "cao_toc_do_thi",
+        "truc_chinh",
+        "chinh_do_thi",
+        "lien_khu_vuc",
+        "chinh_khu_vuc",
+        "khu_vuc",
+        "phan_khu_vuc",
+        "nhom_nha_o"
+      ],
+      "type": "string"
     },
     "Superelevation": {
       "properties": {

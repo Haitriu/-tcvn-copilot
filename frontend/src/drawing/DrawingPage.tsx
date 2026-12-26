@@ -1,5 +1,5 @@
 import { useMemo, lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { createProject, surfaces, type Surface, processProject, uploadFile, readPlan, sendArea, sendSketch, saveDrawing, openReport, loadProject, type DxfCandidate, type DxfPlan, type Position, type RecentProject, type RuleMode } from "./api";
+import { createProject, streets, surfaces, type Street, type Surface, processProject, uploadFile, readPlan, sendArea, sendSketch, saveDrawing, openReport, loadProject, type DxfCandidate, type DxfPlan, type Position, type RecentProject, type RuleMode } from "./api";
 import { RuleCoverage, RuleModeSelect } from "./RuleCoverage";
 import { RecentProjects } from "./RecentProjects";
 import { MapViewer } from "./MapViewer";
@@ -62,6 +62,7 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
   const [roadClass, setRoadClass] = useState<keyof typeof roadClasses>("cao_toc");
   const [terrain, setTerrain] = useState("dong_bang");
   const [surface, setSurface] = useState<Surface>("");
+  const [street, setStreet] = useState<Street>("");
   const [id, setId] = useState("");
   const [filename, setFilename] = useState("");
   const [ruleMode,setRuleMode] = useState<RuleMode>("demo");
@@ -139,7 +140,7 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
 
   function create() {
     return run("Đang tạo dự án…", async () => {
-      const project = await createProject(name.trim(), provinces[province], speed, terrain, roadClass, roadClass === "do_thi" ? surface : "");
+      const project = await createProject(name.trim(), provinces[province], speed, terrain, roadClass, roadClass === "do_thi" ? surface : "", roadClass === "do_thi" ? street : "");
       setId(project.id);
       setWarnings([project.warning]);
     });
@@ -287,7 +288,7 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
       </li>)}</ul>
     </section>}
     {!id && !drafting && <RecentProjects key={userId} userId={userId} disabled={!!busy} onOpen={openSaved} />}
-    {drafting ? null : !id ? <form className="card" onSubmit={e => { e.preventDefault(); void create(); }}>
+    {drafting ? null : !id ? <form className="card new-project" onSubmit={e => { e.preventDefault(); void create(); }}>
       <h2>1. Dự án mới</h2>
       <fieldset className="row" disabled={!!busy}>
         <label className="grow">Tên dự án
@@ -301,13 +302,16 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
         <label>Loại đường
           <select data-testid="road-class" value={roadClass} onChange={e => {
             const next = e.target.value as keyof typeof roadClasses;
-            setRoadClass(next); setSpeed(roadClasses[next].speeds[0]);
+            setRoadClass(next); setSpeed(roadClasses[next].speeds[0]); setStreet("");
           }}>
             {Object.entries(roadClasses).map(([key, c]) => <option key={key} value={key}>{c.label}</option>)}
           </select>
         </label>
         <label>Tốc độ thiết kế
-          <select value={speed} onChange={e => setSpeed(Number(e.target.value))}>
+          <select value={speed} onChange={e => {
+            const next = Number(e.target.value);
+            setSpeed(next); if (street && !streets[street].speeds.includes(next)) setStreet("");
+          }}>
             {roadClasses[roadClass].speeds.map(n => <option key={n} value={n}>{n} km/h</option>)}
           </select>
         </label>
@@ -316,6 +320,12 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
             <option value="dong_bang">Đồng bằng</option><option value="doi">Đồi</option><option value="nui">Núi</option>
           </select>
         </label>
+        {roadClass === "do_thi" && <label>Cấp đường
+          <select data-testid="street" value={street} onChange={e => setStreet(e.target.value as Street)}>
+            <option value="">Chưa rõ</option>
+            {Object.entries(streets).filter(([, s]) => s.speeds.includes(speed)).map(([key, s]) => <option key={key} value={key}>{s.label}</option>)}
+          </select>
+        </label>}
         {roadClass === "do_thi" && <label>Loại mặt đường
           <select data-testid="surface" value={surface} onChange={e => setSurface(e.target.value as Surface)}>
             <option value="">Chưa rõ</option>
@@ -324,7 +334,8 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
         </label>}
         <button className="p" data-testid="drawing-new-project" disabled={!!busy || !name.trim()}>Tạo dự án</button>
         {roadClass !== "cao_toc" && <p className="msg info">Đường đô thị được kiểm theo QCVN 07-4:2023/BXD. Các ngưỡng này chưa có kỹ sư duyệt.
-          Hệ thống chưa kiểm nút giao, số làn, dải phân cách và hè phố.
+          Hệ thống chưa kiểm nút giao và hè phố.
+          {!street && " Chưa chọn cấp đường thì không kiểm được số làn và dải phân cách. Nếu chỉ vẽ riêng cầu vượt, hãy để “Chưa rõ” vì cầu có thể ít làn hơn đường."}
           {!surface && " Chưa chọn loại mặt đường thì không kiểm được dốc ngang."}</p>}
       </fieldset>
     </form> : <>

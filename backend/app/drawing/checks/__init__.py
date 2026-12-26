@@ -11,6 +11,7 @@ from app.drawing.checks.geographic import GeoContext, geo_findings
 from app.drawing.geo import to_wgs84
 from app.drawing.geometry import elev_at, grade_at, point_at
 from app.drawing.models import (
+    STREETS,
     SURFACES,
     Arc,
     Citation,
@@ -23,6 +24,7 @@ from app.drawing.models import (
     RuleMode,
     RuleOutcome,
     Spiral,
+    TypicalSection,
     VerticalPoint,
     Violation,
 )
@@ -214,6 +216,28 @@ def _cross_slope(model: RoadModel, limits: dict) -> Iterator[_Finding]:
                 yield _Finding(s.sta_from, s.sta_to, value, allowed["max"], "<=")
 
 
+def _lanes_total(model: RoadModel, limits: dict[str, float]) -> Iterator[_Finding]:
+    limit = limits[model.project.street]
+    for s in model.typical_sections:
+        total = s.lanes()
+        if total is not None and total < limit:
+            yield _Finding(s.sta_from, s.sta_to, total, limit, detail="Đếm cả hai chiều xe.")
+
+
+def _wide(section: TypicalSection, spec: dict[str, float]) -> bool:
+    """Mặt cắt đủ số làn để phải có dải phân cách giữa."""
+    total = section.lanes()
+    return total is not None and total >= spec["from_lanes"]
+
+
+def _median_of_wide(model: RoadModel, limits: dict) -> Iterator[_Finding]:
+    spec = limits[model.project.street]
+    for s in model.typical_sections:
+        for e in s.elements:
+            if e.name == "dai_phan_cach" and _wide(s, spec) and e.narrowest() < spec["min"]:
+                yield _Finding(s.sta_from, s.sta_to, e.narrowest(), spec["min"], detail=f"Đường có {s.lanes()} làn xe.")
+
+
 def _median(model: RoadModel, limit: float) -> Iterator[_Finding]:
     return _section(model, limit, "dai_phan_cach")
 
@@ -236,6 +260,8 @@ _CHECKS = {
     "shoulder_width_min": _shoulder,
     "median_width_min": _median,
     "cross_slope_range": _cross_slope,
+    "lanes_total_min": _lanes_total,
+    "median_of_wide_road": _median_of_wide,
 }
 
 
@@ -308,6 +334,36 @@ _SECTION_ELEMENTS = {
 }
 
 
+_STREET_CHECKS = {"lanes_total_min", "median_of_wide_road"}
+
+
+def _not_required(model: RoadModel, rule: Rule) -> str | None:
+    """Đủ dữ liệu để biết quy định không áp dụng cho đường này."""
+    street = model.project.street
+    if rule.check != "median_of_wide_road" or street in (None, "cao_toc_do_thi"):
+        return None
+    spec = rule.thresholds[str(model.project.design_speed_kmh)].get(street)
+    if spec is None:
+        return f"Quy chuẩn chỉ nêu dải phân cách này cho đường cấp đô thị, không gồm {STREETS[street]}."
+    totals = [s.lanes() for s in model.typical_sections]
+    if totals and None not in totals and max(totals) < spec["from_lanes"]:
+        return f"Đường có {max(totals)} làn xe, quy định này áp dụng từ {spec['from_lanes']:g} làn."
+    return None
+
+
+def _missing_street(model: RoadModel, rule: Rule) -> str | None:
+    street, speed = model.project.street, str(model.project.design_speed_kmh)
+    if street is None:
+        return "Chưa khai cấp đường đô thị (trục chính, khu vực…), nên chưa biết quy chuẩn đòi hỏi gì."
+    if any(s.one_way() for s in model.typical_sections):
+        return "Quy chuẩn nêu số làn và dải phân cách cho đường hai chiều, luật này chưa xét đường một chiều."
+    if street not in rule.thresholds[speed]:
+        if rule.check == "median_of_wide_road":
+            return "Quy chuẩn có mục riêng cho đường cao tốc đô thị và không ghi bề rộng dải phân cách ở đó."
+        return f"Bảng 3 không ghi tốc độ {speed} km/h cho {STREETS[street]}. Hãy xem lại tốc độ thiết kế hoặc cấp đường."
+    return None
+
+
 def _missing_input(model: RoadModel, rule: Rule) -> str | None:
     if rule.id.startswith("V-") and len(model.alignment.vertical) < 2:
         return "Thiếu trắc dọc."
@@ -324,6 +380,8 @@ def _missing_input(model: RoadModel, rule: Rule) -> str | None:
     curved = any(isinstance(e, (Arc, Spiral)) for e in model.alignment.horizontal)
     if rule.check in _CURVE_CHECKS and not curved and any(_turns(a, b) for a, b in pairwise(lines)):
         return "Tuyến gãy góc mà chưa có đường cong, nên chưa có bán kính để kiểm."
+    if rule.check in _STREET_CHECKS:
+        return _missing_street(model, rule)
     if rule.check == "cross_slope_range":
         if model.project.surface is None:
             return "Chưa khai loại mặt đường, nên chưa biết dốc ngang được phép bao nhiêu."
@@ -341,6 +399,16 @@ def _undeclared_stretch(model: RoadModel, rule: Rule) -> str | None:
             lanes = [e for e in s.elements if e.name == "lan_xe"]
             if not lanes or any(e.slope_pct is None for e in lanes):
                 return f"Mặt cắt từ {s.sta_from:.0f} đến {s.sta_to:.0f} m chưa khai dốc ngang phần xe chạy."
+        return None
+    if rule.check in _STREET_CHECKS:
+        for s in model.typical_sections:
+            where = f"Mặt cắt từ {s.sta_from:.0f} đến {s.sta_to:.0f} m"
+            if s.lanes() is None:
+                return f"{where} chưa khai số làn xe."
+            if rule.check == "median_of_wide_road" and not any(e.name == "dai_phan_cach" for e in s.elements):
+                spec = rule.thresholds[str(model.project.design_speed_kmh)][model.project.street]
+                if _wide(s, spec):
+                    return f"{where} có {s.lanes()} làn xe mà chưa khai dải phân cách. Quy chuẩn yêu cầu có, rộng ít nhất {spec['min']:g} m."
         return None
     if rule.check not in _SECTION_ELEMENTS:
         return None
@@ -407,6 +475,9 @@ def evaluate(
                 raise RuleError(f"Chưa hỗ trợ phép kiểm tra {rule.check}")
             if rule.thresholds[speed] is None:
                 reason = f"Quy chuẩn không yêu cầu ở {speed} km/h."
+                outcomes.append(RuleOutcome(rule_id=rule.id, status="not_applicable", reason=reason))
+                continue
+            if reason := _not_required(model, rule):
                 outcomes.append(RuleOutcome(rule_id=rule.id, status="not_applicable", reason=reason))
                 continue
             if reason := _missing_input(model, rule):

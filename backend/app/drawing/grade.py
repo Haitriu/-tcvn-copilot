@@ -133,13 +133,8 @@ def assess(name: str, values: dict[str, float | None], notes: list[str], *, floo
 
 def _lanes(sections: list[TypicalSection]) -> int | None:
     """Tổng số làn hai chiều ở mặt cắt rộng nhất; None khi có mặt cắt không khai số làn."""
-    totals = []
-    for section in sections:
-        lanes = [e for e in section.elements if e.name == "lan_xe"]
-        if not lanes or any(e.count is None for e in lanes):
-            return None
-        totals.append(sum((e.count or 0) * (2 if e.side == "both" else 1) for e in lanes))
-    return max(totals, default=None)
+    totals = [section.lanes() for section in sections]
+    return None if None in totals else max(totals, default=None)
 
 
 def road_grade(road: RoadModel) -> StructureGrade | None:

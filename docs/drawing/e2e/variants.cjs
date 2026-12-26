@@ -277,8 +277,23 @@ const out = process.env.E2E_OUT;
     // Bản mẫu dốc ngang 2 %: chưa đủ cho mặt đá dăm (từ 2,5 %), nên loại mặt đường đã chọn phải tới được phần kiểm.
     await page.getByText('Chưa chọn loại mặt đường').waitFor();
     await page.getByTestId('surface').selectOption('da_dam');
+    // Cấp đường chỉ hiện loại có ghi tốc độ đang chọn; đổi sang tốc độ không hợp thì phải chọn lại.
+    const street = page.getByTestId('street'), speed = page.getByLabel('Tốc độ thiết kế');
+    await street.selectOption('truc_chinh');
+    await speed.selectOption('40');
+    assert.equal(await street.inputValue(), '');
+    assert.deepEqual(await street.locator('option').allInnerTexts(), ['Chưa rõ', 'Đường khu vực', 'Đường phân khu vực']);
+    await speed.selectOption('60');
+    await street.selectOption('truc_chinh');
+    await page.setViewportSize({width:390, height:844});
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390, 'Biểu mẫu không tràn ngang');
+    for (const field of [street, page.getByTestId('surface')]) assert.ok((await field.boundingBox()).height >= 44, 'Ô chọn đủ lớn để chạm');
+    if (out) { await street.scrollIntoViewIfNeeded(); await page.screenshot({path:path.join(out, 'cap-duong-390.png')}); }
+    await page.setViewportSize({width:1280, height:800});
+    const creating = page.waitForRequest(q => q.method() === 'POST' && q.url().endsWith('/drawing/projects'));
     await page.getByText('Chưa chọn loại mặt đường').waitFor({state:'detached'});
     await page.getByTestId('drawing-new-project').click();
+    assert.equal((await creating).postDataJSON().street, 'truc_chinh');
     await page.getByTestId('drawing-upload').setInputFiles(path.join(root, 'samples/drawing/tuyen_mau.xml'));
     await page.getByText('Đã tải lên').waitFor();
     await page.getByTestId('drawing-process').click();
@@ -286,6 +301,10 @@ const out = process.env.E2E_OUT;
     const urban = await page.getByTestId('violation-row').allInnerTexts();
     assert.ok(urban.some(t => t.includes('V-GMAX-DT')) && !urban.some(t => /\bH-RMIN\b(?!-DT)/.test(t)), urban.join('\n'));
     assert.ok(urban.some(t => t.includes('X-FALL-DT')), urban.join('\n'));
+    // Bản mẫu có đoạn chỉ 2 làn cả hai chiều, đường trục chính cần 4; dải phân cách 5 m thì đủ rộng.
+    assert.ok(urban.some(t => t.includes('X-COUNT-DT')), urban.join('\n'));
+    const median = page.getByRole('row').filter({has:page.getByRole('rowheader', {name:'X-MEDIAN-DT', exact:true})});
+    assert.match(await median.textContent(), /Không thấy vi phạm/);
     assert.equal(await page.locator('.drawing-panel .msg.good').count(), 0);
     if (out) await page.screenshot({path:path.join(out, 'do-thi.png')});
     console.log(`PASS G5: ${from} → ${to} vi phạm, áp dụng, chạy lại khớp, quay lại bản cũ.`);

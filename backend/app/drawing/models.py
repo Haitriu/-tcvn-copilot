@@ -9,6 +9,16 @@ SURFACES: dict[str, str] = {
     "nhua_khac": "nhựa loại khác", "lat_da": "lát đá tốt, phẳng", "da_dam": "đá dăm, cấp phối",
 }
 
+# Loại đường đô thị ở Bảng 3, QCVN 07-4:2023/BXD, trừ đường xe đạp và đường đi bộ.
+type Street = Literal[
+    "cao_toc_do_thi", "truc_chinh", "chinh_do_thi", "lien_khu_vuc", "chinh_khu_vuc", "khu_vuc", "phan_khu_vuc", "nhom_nha_o"
+]
+STREETS: dict[str, str] = {
+    "cao_toc_do_thi": "đường cao tốc đô thị", "truc_chinh": "đường trục chính đô thị", "chinh_do_thi": "đường chính đô thị",
+    "lien_khu_vuc": "đường liên khu vực", "chinh_khu_vuc": "đường chính khu vực", "khu_vuc": "đường khu vực",
+    "phan_khu_vuc": "đường phân khu vực", "nhom_nha_o": "đường nhóm nhà ở, đường cụt",
+}
+
 
 class Project(BaseModel):
     name: str
@@ -18,6 +28,7 @@ class Project(BaseModel):
     terrain: str
     # Người dùng khai; None là chưa biết, không được tự đoán.
     surface: Surface | None = None
+    street: Street | None = None
 
 
 class HorizontalElement(BaseModel):
@@ -96,6 +107,13 @@ class TypicalSection(BaseModel):
         """Mọi làn đi một chiều, chia đều hai bên tim đường."""
         lanes = [e for e in self.elements if e.name == "lan_xe"]
         return bool(lanes) and all(e.side == "center" for e in lanes)
+
+    def lanes(self) -> int | None:
+        """Tổng số làn cả hai chiều; None khi chưa khai làn xe hoặc số làn."""
+        lanes = [e for e in self.elements if e.name == "lan_xe"]
+        if not lanes or any(e.count is None for e in lanes):
+            return None
+        return sum((e.count or 0) * (2 if e.side == "both" else 1) for e in lanes)
 
     def tapered(self) -> bool:
         return any(e.width_end is not None for e in self.elements)
