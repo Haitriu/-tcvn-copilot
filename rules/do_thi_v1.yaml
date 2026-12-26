@@ -3,7 +3,8 @@
 #   SHA-256 của tệp: 9ed405d6…; số trang bên dưới là số in trên quy chuẩn (trang PDF lớn hơn 1).
 # Sửa đổi 1:2025 (Thông tư 42/2025/TT-BXD) chỉ sửa QCVN 07-1 và 07-9, không đổi phần 07-4.
 # CHƯA có kỹ sư duyệt: verified_by = null. Khóa ngưỡng là tốc độ thiết kế km/h; null là quy chuẩn không yêu cầu.
-# Không đưa vào đây: mục cần biết cấp đường, loại mặt đường, nút giao hoặc xe thô sơ. Xem docs/ke-hoach/QUYET_DINH_2026-12-23.md.
+# V-GCURVE-DT và X-FALL-DT thêm ngày 26/12/2026 (CCR-025), cùng nguồn.
+# Không đưa vào đây: mục cần biết cấp đường, nút giao hoặc xe thô sơ. Xem docs/ke-hoach/QUYET_DINH_2026-12-23.md.
 - id: H-RMIN-DT
   title: Bán kính đường cong nằm nhỏ hơn tối thiểu giới hạn
   applies_to: {road_class: do_thi}
@@ -58,6 +59,25 @@
     doc: QCVN 07-4:2023/BXD
     clause: Mục 2.2.2.3
     table: Bảng 1 dòng 4, trang 48 (địa hình khó khăn được tăng thêm; đường lên cầu vượt có xe thô sơ tối đa 4 %)
+  verified_by: null
+- id: V-GCURVE-DT
+  title: Độ dốc dọc chưa giảm ở đường cong bán kính nhỏ
+  applies_to: {road_class: do_thi}
+  check: grade_max_on_curve
+  thresholds:
+    '100': {max: 4, reduce: &giam {'15': 3.0, '20': 2.5, '25': 2.0, '30': 1.5, '45': 1.0}}
+    '80': {max: 5, reduce: *giam}
+    '60': {max: 6, reduce: *giam}
+    '50': {max: 6, reduce: *giam}
+    '40': {max: 7, reduce: *giam}
+    '30': {max: 8, reduce: *giam}
+    '20': {max: 9, reduce: *giam}
+  unit: '%'
+  severity: high
+  citation:
+    doc: QCVN 07-4:2023/BXD
+    clause: Mục 2.2.2.4
+    table: Bảng 2, trang 51; dốc lớn nhất ở Bảng 1 dòng 4, trang 48
   verified_by: null
 - id: V-GLEN-DT
   title: Chiều dài đoạn dốc giữa hai điểm đổi dốc quá ngắn
@@ -137,6 +157,30 @@
     doc: QCVN 07-4:2023/BXD
     clause: Mục 2.2.3.2.6
     table: Bảng 3, trang 52 (đường cải tạo được phép giảm)
+  verified_by: null
+- id: X-FALL-DT
+  title: Dốc ngang phần xe chạy ngoài khoảng cho phép
+  applies_to: {road_class: do_thi}
+  check: cross_slope_range
+  thresholds:
+    '100': &doc_ngang
+      be_tong: {min: 1.5, max: 2.5}
+      be_tong_lap_ghep: {min: 2.0, max: 3.0}
+      nhua_khac: {min: 2.0, max: 3.0}
+      lat_da: {min: 2.0, max: 3.0}
+      da_dam: {min: 2.5, max: 3.5}
+    '80': *doc_ngang
+    '60': *doc_ngang
+    '50': *doc_ngang
+    '40': *doc_ngang
+    '30': *doc_ngang
+    '20': *doc_ngang
+  unit: '%'
+  severity: medium
+  citation:
+    doc: QCVN 07-4:2023/BXD
+    clause: Mục 2.2.3.2.6
+    table: Bảng 5 cột đường đô thị, trang 54 (không xét đoạn có siêu cao)
   verified_by: null
 - id: G-CRS
   title: Tim tuyến nằm ngoài tỉnh đã khai báo

@@ -274,6 +274,10 @@ const out = process.env.E2E_OUT;
     await page.getByPlaceholder('Tên tuyến đường').fill('Đường đô thị');
     await page.getByTestId('road-class').selectOption('do_thi');
     await page.getByText('Đường đô thị được kiểm theo QCVN 07-4:2023/BXD').waitFor();
+    // Bản mẫu dốc ngang 2 %: chưa đủ cho mặt đá dăm (từ 2,5 %), nên loại mặt đường đã chọn phải tới được phần kiểm.
+    await page.getByText('Chưa chọn loại mặt đường').waitFor();
+    await page.getByTestId('surface').selectOption('da_dam');
+    await page.getByText('Chưa chọn loại mặt đường').waitFor({state:'detached'});
     await page.getByTestId('drawing-new-project').click();
     await page.getByTestId('drawing-upload').setInputFiles(path.join(root, 'samples/drawing/tuyen_mau.xml'));
     await page.getByText('Đã tải lên').waitFor();
@@ -281,6 +285,7 @@ const out = process.env.E2E_OUT;
     await page.getByTestId('violation-row').first().waitFor({timeout:60000});
     const urban = await page.getByTestId('violation-row').allInnerTexts();
     assert.ok(urban.some(t => t.includes('V-GMAX-DT')) && !urban.some(t => /\bH-RMIN\b(?!-DT)/.test(t)), urban.join('\n'));
+    assert.ok(urban.some(t => t.includes('X-FALL-DT')), urban.join('\n'));
     assert.equal(await page.locator('.drawing-panel .msg.good').count(), 0);
     if (out) await page.screenshot({path:path.join(out, 'do-thi.png')});
     console.log(`PASS G5: ${from} → ${to} vi phạm, áp dụng, chạy lại khớp, quay lại bản cũ.`);

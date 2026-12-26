@@ -75,6 +75,8 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
 
     await page.getByTestId('brief-clearance').getByRole('button', { name: /đường cấp đô thị/ }).click();
     assert.equal(await brief.getByLabel('Khu vực').inputValue(), 'Hà Nội');
+    assert.equal(await brief.getByTestId('brief-surface').inputValue(), '');  // không tự đoán loại mặt đường
+    await brief.getByTestId('brief-surface').selectOption('be_tong');
     const length = page.getByTestId('brief-length'), build = page.getByTestId('brief-build'), confirm = page.getByLabel('Tôi đã xem lại số liệu và vị trí.');
     await length.getByText('Tuyến cần dài ít nhất').waitFor();
     const canvas = page.locator('.site-map canvas');
@@ -150,7 +152,9 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     await fits();
     await confirm.check();
     await shot('2-vi-tri');
+    const creating = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/drawing/projects'));
     await build.click();
+    assert.equal((await creating).postDataJSON().surface, 'be_tong');
 
     await page.getByTestId('review-summary').waitFor({ timeout: 90000 });
     await page.getByText('Đã hiển thị cầu 3D.', { exact: true }).waitFor({ timeout: 60000 });

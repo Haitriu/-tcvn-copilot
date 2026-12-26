@@ -35,7 +35,7 @@ export const bridge: BridgeDeclaration = {
 };
 
 export async function buildSample(sample: Sample, signal: AbortSignal, onStatus: (text: string) => void) {
-  const { id } = await createProject(sample.name, sample.crs, sample.speed, "dong_bang", sample.roadClass);
+  const { id } = await createProject(sample.name, sample.crs, sample.speed, "dong_bang", sample.roadClass, sample.roadClass === "do_thi" ? "be_tong" : "");
   if (sample.key === "highway") {
     const file = await request<Blob>("/drawing/samples/tuyen_mau.xml", { signal });
     await uploadFile(id, new File([file], "tuyen_mau.xml", { type: "application/xml" }));
