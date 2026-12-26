@@ -81,8 +81,6 @@ def read_pdf_profile_upload(
 ) -> PdfProfileResult:
     """Đề xuất đỉnh trắc dọc từ bảng số của bản vẽ trắc dọc PDF. Không lưu gì, người dùng xem lại rồi mới dùng."""
     _, _, data = _read_upload(settings, id, file)
-    if is_image(data):
-        raise HTTPException(422, "Chưa đọc được bảng trắc dọc trên ảnh. Hãy chọn PDF xuất từ phần mềm, hoặc nhập tay.")
     try:
         return read_pdf_profile(data, page)
     except PdfBusyError as exc:
@@ -97,8 +95,6 @@ def read_pdf_section_upload(
 ) -> PdfSectionResult:
     """Đề xuất mặt cắt ngang từ dãy kích thước trong PDF. Không lưu gì, người dùng xem lại rồi mới dùng."""
     _, _, data = _read_upload(settings, id, file)
-    if is_image(data):
-        raise HTTPException(422, "Chưa đọc được mặt cắt trên ảnh. Hãy chọn PDF xuất từ phần mềm, hoặc nhập tay.")
     try:
         return read_pdf_section(data, page)
     except PdfBusyError as exc:

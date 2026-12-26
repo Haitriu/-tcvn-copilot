@@ -207,6 +207,16 @@ trailer<</Root 1 0 R>>
     for (const [label, value] of [['Số làn mỗi chiều', '2'], ['Bề rộng làn (m)', '3,75'], ['Lề mỗi bên (m)', '3'], ['Dải phân cách (m)', '1,5']])
       assert.equal(await page.getByLabel(label, { exact: true }).inputValue(), value, label);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Trang bị tràn ngang');
+    // Ảnh mặt cắt: máy có bộ đọc chữ thì ra cùng kết quả kèm lời nhắc, không có thì phải nói rõ.
+    await cut.getByTestId('section-upload').setInputFiles(path.resolve(__dirname, '../../../samples/drawing/mat_cat_quet_gia.jpg'));
+    const seen = cut.getByText('Số đọc từ bản quét có thể sai', { exact: false }), noReader = cut.getByText('chưa cài bộ đọc chữ', { exact: false });
+    await seen.or(noReader).waitFor({ timeout: 60000 });
+    if (await seen.count()) {
+      await cut.getByText('rộng 24 m', { exact: false }).waitFor();
+      assert.equal(await cut.getByRole('button', { name: 'Dùng mặt cắt này' }).count(), 1);
+    } else console.log('Máy chưa cài Tesseract: chỉ kiểm lời báo');
+    await cut.scrollIntoViewIfNeeded();
+    await shot('6-mat-cat-quet');
     // Trắc dọc đọc từ bảng số trong PDF: xem trước rồi mới điền. Bản vẽ mẫu dài 803,17 m, tuyến ảnh dài hơn chút.
     const read = page.getByTestId('profile-read');
     await read.getByTestId('profile-upload').setInputFiles(path.resolve(__dirname, '../../../samples/drawing/binh_do_mau_gia.pdf'));

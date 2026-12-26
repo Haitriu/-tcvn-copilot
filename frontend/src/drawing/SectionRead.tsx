@@ -43,13 +43,13 @@ export function SectionRead({ id, source, memory, oneWay, onUse }: { id: string;
   return <div className="profile-read section-read" data-testid="section-read">
     <div className="row tools">
       {source && file !== source && <button type="button" className="s" disabled={busy} onClick={() => { setPage(""); void read(source, ""); }}>Tìm mặt cắt trong tệp này</button>}
-      <label className="pdf-change file-button">{file ? "Chọn bản mặt cắt khác" : source ? "Đọc từ tệp khác" : "Đọc mặt cắt từ PDF"}
-        <input type="file" accept=".pdf,application/pdf" data-testid="section-upload" disabled={busy}
+      <label className="pdf-change file-button">{file ? "Chọn bản mặt cắt khác" : source ? "Đọc từ tệp khác" : "Đọc mặt cắt từ PDF hoặc ảnh"}
+        <input type="file" accept=".pdf,application/pdf,image/png,image/jpeg" data-testid="section-upload" disabled={busy}
           onChange={e => { const next = e.target.files?.[0]; e.target.value = ""; if (next) { setPage(""); void read(next, ""); } }} /></label>
       {file && <><label className="page-pick">Trang<input inputMode="numeric" placeholder="tự tìm" value={page} onChange={e => setPage(e.target.value.replace(/\D/g, ""))} /></label>
         <button type="button" className="s" disabled={busy} onClick={() => void read(file, page)}>Đọc lại</button></>}
     </div>
-    {busy && <p role="status">Đang tìm mặt cắt ngang…</p>}
+    {busy && <p role="status">Đang tìm mặt cắt ngang… Bản quét có thể mất nửa phút.</p>}
     {error && <p className="msg bad" role="alert">{error}</p>}
     {found?.map((s, i) => <section key={i} data-testid="read-section" aria-label={`Mặt cắt ${i + 1}`}>
       <p><b>Mặt cắt {found.length > 1 ? i + 1 : ""} ở trang {s.page}</b>, rộng {metres(s.total_width, 2)} m</p>

@@ -203,7 +203,7 @@ def test_files_without_a_profile_table() -> None:
         read_pdf_profile((SAMPLE_DIR / "binh_do_mau_gia.pdf").read_bytes())
     with pymupdf.open() as doc:
         doc.new_page()
-        with pytest.raises(PdfPlanError, match="bản quét"):
+        with pytest.raises(PdfPlanError, match="không có chữ"):
             read_pdf_profile(doc.tobytes())
 
 
@@ -244,5 +244,6 @@ def test_api_proposes_without_saving(client: TestClient) -> None:
     sent = client.post(url, files={"file": ("td.pdf", data, "application/pdf")})
     assert sent.status_code == 200 and len(sent.json()["points"]) == 4
     picture = (SAMPLE_DIR / "ban_quet_gia.jpg").read_bytes()
-    assert "ảnh" in client.post(url, files={"file": ("a.jpg", picture, "image/jpeg")}).json()["detail"]
+    refused = client.post(url, files={"file": ("a.jpg", picture, "image/jpeg")})  # bình đồ, không có bảng trắc dọc
+    assert refused.status_code == 422 and "nhập" in refused.json()["detail"]
     assert client.post(url, files={"file": ("td.pdf", data, "application/pdf")}, params={"page": 3}).status_code == 422

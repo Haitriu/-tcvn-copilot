@@ -1,5 +1,9 @@
+import os
 from collections.abc import Iterator
 from pathlib import Path
+
+# Đặt trước khi nạp numpy, giống tiến trình đọc PDF: nhiều luồng BLAS giành nhau CPU làm bài đo thời gian sai.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
 import pytest
 from app.core.config import Settings, get_settings

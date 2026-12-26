@@ -58,6 +58,10 @@ _TOO_HEAVY = (
     "Hãy chọn đúng trang bình đồ, hoặc xuất riêng lớp tim tuyến ra PDF rồi tải lại."
 )
 
+#: Bộ đọc bảng số gặp trang chỉ có hình thì báo câu này, nơi gọi sẽ thử đọc chữ trong ảnh.
+SCANNED_PAGE = "Trang này là bản quét, không có chữ để đọc."
+SCANNED_PAGES = "Tệp là bản quét nhiều trang. Hãy chọn đúng trang cần đọc."
+
 LOCAL_FRAME_WARNING = (
     "PDF không có gốc tọa độ dự án và hướng Bắc: tọa độ mét chỉ là cục bộ theo trang "
     "(gốc tại đầu ứng viên, trục y theo mép trên trang). Cần đặt bằng điểm neo trước khi dùng."
@@ -536,6 +540,20 @@ def _radius(raw: str, least: float) -> float:
     return value * 1000 if value < least and re.fullmatch(r"\d{1,3}\.\d{3}", raw) else value
 
 
+def no_text(doc: pymupdf.Document, page: int | None, any_text: bool) -> None:
+    """Báo trang quét khi không tìm được gì và trang chỉ là hình, để nơi gọi thử đọc chữ trong ảnh."""
+    from app.drawing.parsers.scan_text import is_scanned  # tránh nhập vòng
+
+    pages = [doc[page - 1]] if page else list(doc)
+    if any_text and not (len(pages) == 1 and is_scanned(pages[0])):
+        return
+    if len(pages) > 1:
+        raise PdfPlanError(SCANNED_PAGES)
+    if is_scanned(pages[0]):
+        raise PdfPlanError(SCANNED_PAGE)
+    raise PdfPlanError("Trang này không có chữ đọc được. Hãy chọn trang khác, hoặc nhập bằng tay.")
+
+
 def _reading_direction(page: pymupdf.Page, wanted: Callable[[str], int]) -> tuple[int, int]:
     """Hướng đọc (trục y xuống) của những dòng chữ `wanted` cho điểm cao nhất.
 
@@ -803,16 +821,21 @@ def _child_main() -> None:
     try:
         if "render" in options:
             reply = _open(data, options["render"], lambda doc: _render(doc[options["render"] - 1], 2000).tobytes("jpeg"))
+        elif "scan" in options:
+            from app.drawing.parsers.scan_text import clean_image  # tránh nhập vòng
+
+            page = options["page"]
+            reply = _open(data, page, lambda doc: clean_image(doc[(page or 1) - 1]))
         elif "profile" in options:
             from app.drawing.parsers.pdf_profile import read_profile  # tránh nhập vòng
 
             page = options["page"]
-            reply = _open(data, page, lambda doc: read_profile(doc, page)).model_dump_json().encode()
+            reply = _open(data, page, lambda doc: read_profile(doc, page, options["scanned"])).model_dump_json().encode()
         elif "section" in options:
             from app.drawing.parsers.pdf_section import read_section  # tránh nhập vòng
 
             page = options["page"]
-            reply = _open(data, page, lambda doc: read_section(doc, page)).model_dump_json().encode()
+            reply = _open(data, page, lambda doc: read_section(doc, page, options["scanned"])).model_dump_json().encode()
         else:
             o = _Options(**options)
             sha = hashlib.sha256(data).hexdigest()
