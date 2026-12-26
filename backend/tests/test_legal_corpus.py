@@ -31,6 +31,7 @@ from app.qa.service import NO_MODEL, OFF_TOPIC, ask
 from app.retrieval.embed import FakeEmbedder
 from app.retrieval.index import build_index, promote_index
 from app.validity.importer import import_docs_csv, import_relations_csv
+from app.validity.models import LegalDoc, Relation
 from app.validity.refs import extract_refs, normalize_ref
 from app.validity.service import resolve
 from sqlalchemy import func, select
@@ -159,7 +160,7 @@ def test_shipped_files_agree(db: Session) -> None:
             assert load(db, stream).errors == []
     sources = json.loads((official.DATA / "nguon.json").read_text(encoding="utf-8"))
     cases = load_golden((official.DATA / "cau-hoi.jsonl").read_text(encoding="utf-8"))
-    assert len(cases) == 164 and {d for c in cases for d, _ in c.expected} == {s["doc_number"] for s in sources}
+    assert len(cases) == 178 and {d for c in cases for d, _ in c.expected} == {s["doc_number"] for s in sources}
     assert all(resolve(db, s["doc_number"], date(2026, 12, 22)).found for s in sources)
 
     def status(ref: str, at: date) -> str:
@@ -236,6 +237,14 @@ def test_load_once_then_answers_warn_about_amended_law(db: Session, shop, tmp_pa
     assert sources[0]["doc_number"] == "35/2024/QH15" and "118/2025/QH15" in sources[0]["note"]
     _, sources = ask(db, get_settings(), "lane width class 120", date(2026, 2, 28))
     assert sources[0]["note"] is None
+    # Luật mới đã ban hành nhưng chưa tới ngày: vẫn trả lời theo luật cũ, kèm lời nhắc.
+    old = db.scalar(select(LegalDoc).where(LegalDoc.key == "35/2024/QH15"))
+    db.add(new := LegalDoc(key="99/2027/QH16", doc_type="LUAT", status="unknown", effective_date=date(2027, 3, 1)))
+    db.flush()
+    db.add(Relation(from_doc_id=new.id, relation="replaces", to_doc_id=old.id, effective_date=date(2027, 3, 1)))
+    db.commit()
+    _, sources = ask(db, get_settings(), "lane width class 120", date(2026, 2, 28))
+    assert sources[0]["note"].startswith("Từ ngày 01/03/2027, 35/2024/QH15 được thay bằng 99/2027/QH16.")
 
 
 def test_changed_file_or_foreign_host_is_refused(db: Session, shop) -> None:
@@ -469,18 +478,50 @@ def test_loader_splits_notes_only_for_sources_that_ask(db: Session, shop, tmp_pa
     item = json.loads((folder / "nguon.json").read_text())[0] | {"scan": True, "sha256": hashlib.sha256(body[0]).hexdigest()}
     monkeypatch.setattr(ocr, "available", lambda: True)
     asked = []
-    monkeypatch.setattr(ocr, "read_pages", lambda _, pages, notes=False: asked.append(notes) or {
+    monkeypatch.setattr(ocr, "read_pages", lambda _, pages, notes=False, whole=(): asked.append((notes, whole)) or {
         p: ["Điều 9. Tiêu chí phân loại", "1. Dự án từ 4.600 tỷ đồng trở lên.", ocr.NOTES, "Điều 86. Của luật khác"] for p in pages})
-    for number, extra in (("1/VBHN-VPQH", {"footnotes": True}), ("2/VBHN-VPQH", {"misreads": []})):
+    for number, extra in (("1/VBHN-VPQH", {"footnotes": True}), ("2/VBHN-VPQH", {"misreads": []}), ("3/VBHN-VPQH", {"whole_pages": [1]})):
         (folder / "nguon.json").write_text(json.dumps([item | extra | {"doc_number": number}]))
         official.load(db, client, user, folder)
-    assert asked == [True, False]
+    assert asked == [(True, ()), (False, ()), (False, [1])]
     assert not db.scalars(select(Chunk.label).where(Chunk.label.startswith("Điều 86"))).all()
 
 
 def test_misread_digits_in_references() -> None:
     assert ocr.keep(["khoản ] Điều này, khoản I Điều 9 và khoản § Điều § của Luật", "Trước ngày 3] tháng 12", "xem [3] và khoản Is"]) == [
         "khoản 1 Điều này, khoản 1 Điều 9 và khoản 8 Điều 8 của Luật", "Trước ngày 31 tháng 12", "xem [3] và khoản Is"]
+
+
+def test_misread_point_letters_and_smudged_articles() -> None:
+    assert ocr.keep(["ø) Có tên trong danh sách", "__ đ) Không hoàn trả", "©) Theo yêu cầu", "¡) Tổ chức", "§. Sử dụng nhà thầu phụ",
+                     ": Điều 66. Cấp Giấy", "không quá l4 ngày"]) == [
+        "g) Có tên trong danh sách", "đ) Không hoàn trả", "c) Theo yêu cầu", "i) Tổ chức", "8. Sử dụng nhà thầu phụ",
+        "Điều 66. Cấp Giấy", "không quá 14 ngày"]
+    # Điều của luật khác được trích trong ngoặc kép không phải điều của luật này; mục "8)" trong ghi chú bảng giữ nguyên.
+    # "I1" có khi là số 1, có khi là số 11, nên phải soi ảnh.
+    kept = ["Mục I1", "“Điều 3. Giao dịch phải công chứng", "8) Đối với đường có xe đạp", "Điều 13 của Luật này", "- Điều 8 và Điều 9 của Luật này"]
+    assert ocr.keep(kept) == kept
+
+
+def test_point_letters_follow_their_neighbours_or_stay() -> None:
+    def fixed(*letters: str) -> str:
+        pages = {n: [f"{c}) Nội dung" if c.isalpha() else f"{c}. Khoản mới"] for n, c in enumerate(letters)}
+        ocr.points_in_order(pages)
+        return "".join(line[0] for lines in pages.values() for line in lines)
+
+    assert fixed("a", "b", "c", "đ", "đ", "e") == "abcdđe"
+    assert fixed("a", "b", "e", "đ", "đ", "c", "g") == "abcdđeg"
+    # Điểm d có thể đã mất cả dòng, nên điểm đ cuối cùng hoặc trước điểm e không bị đổi.
+    assert fixed("a", "b", "c", "đ") == "abcđ" and fixed("a", "b", "c", "đ", "e") == "abcđe"
+    assert fixed("a", "b", "2", "e", "d") == "ab2ed"
+
+
+def test_skewed_pages_are_read_as_one_block(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path, layouts = _scan(tmp_path / "nghieng.pdf", 2), []
+    monkeypatch.setattr(ocr, "_read", lambda _, layout="4": layouts.append(layout) or ["Điều 1. Phạm vi"])
+    monkeypatch.setattr(ocr.os, "cpu_count", lambda: 1)
+    assert list(ocr.read_pages(tmp_path / "nghieng.pdf", [1, 2], whole=[2])) == [1, 2] and path
+    assert layouts == ["4", "6"]
 
 
 def test_inserted_clauses_have_their_own_label() -> None:

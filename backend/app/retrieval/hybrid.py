@@ -21,7 +21,8 @@ from app.retrieval.embed import Embedder, joined, tokens
 from app.retrieval.index import load_index, public_corpus_chunks
 from app.retrieval.models import IndexVersion
 from app.retrieval.rerank import NoopReranker, Reranker
-from app.validity.service import resolve
+from app.validity.refs import normalize_ref
+from app.validity.service import replaces, resolve
 
 RRF_K = 60
 # Đo ngày 26/12/2026 với e5-small-uint8 trên 164 câu mẫu, hit@5: không vector 137, trọng số 1 được 145, 1,5 đến 2 được 146 đến 148.
@@ -81,6 +82,7 @@ class Retriever:
         self._labels = [rows[i].label for i in self.ids]
         self._doc_of = {r.id: r.source_document_id for r in rows.values()}
         self._docs = {d.id: d for d in db.scalars(select(SourceDocument).where(SourceDocument.id.in_(set(self._doc_of.values()))))}
+        self._numbers = {normalize_ref(d.doc_number) for d in self._docs.values() if d.doc_number}
         # Người hỏi hay gọi tên văn bản ("Luật Xây dựng", "quy chuẩn chiếu sáng") mà từng khoản không nhắc lại.
         titled = [f"{getattr(self._docs.get(self._doc_of[i]), 'title', None) or ''}\n{t}" for i, t in zip(self.ids, self.texts, strict=True)]
         # Tách từ là bước chậm nhất và nhiều dòng lặp lại ở mọi khoản, nên mỗi dòng chỉ tách một lần.
@@ -114,7 +116,11 @@ class Retriever:
         doc_id = self._doc_of[self.ids[i]]
         if doc_id not in cache:
             doc = self._docs.get(doc_id)
-            cache[doc_id] = resolve(self.db, doc.doc_number, at).severity if doc and doc.doc_number else "ok"
+            found = resolve(self.db, doc.doc_number, at) if doc and doc.doc_number else None
+            cache[doc_id] = found.severity if found else "ok"
+            # Luật mới chưa tới ngày áp dụng không được chen vào chỗ của luật cũ còn hiệu lực trong kho.
+            if found and found.doc and found.status_at_date == "not_yet_effective" and replaces(self.db, found.doc) & self._numbers:
+                cache[doc_id] = "error"
         return cache[doc_id]
 
     def _same_clause(self, i: int, j: int) -> bool:
