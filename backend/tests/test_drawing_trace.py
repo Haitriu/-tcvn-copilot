@@ -1,6 +1,7 @@
 """Dò tim tuyến trên bản quét theo điểm người dùng chạm. Hình tự sinh có đáp án tính tay, không gọi mạng."""
 
 import json
+import time
 from collections.abc import Iterator
 from itertools import pairwise
 from math import cos, dist, pi, sin
@@ -15,7 +16,7 @@ from app.drawing.geo import SAMPLE_DIR
 from app.drawing.models import Project
 from app.drawing.parsers.pdf import PdfPlanError, read_pdf_plan, render_page
 from app.drawing.parsers.raster import RasterTraceError, trace_ink
-from app.drawing.parsers.tangent_fit import fit_tangent
+from app.drawing.parsers.tangent_fit import _at, _errors, _slopes, fit_tangent
 from app.drawing.pdf_confirm import PdfConfirmation, build_confirmed
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
@@ -146,6 +147,61 @@ def test_tangent_fit_recovers_lines_and_arcs(pieces: list[tuple[float, float]]) 
         turned += got.length * got.curvature
         chord = np.arctan2(following.end[1] - following.start[1], following.end[0] - following.start[0])
         assert (chord - following.length * following.curvature / 2) == pytest.approx(turned, abs=0.02)
+
+
+@pytest.mark.parametrize(
+    "radii",
+    [(200, 100), (150, 300), (200, 160), (400, 150), (300, 100, 300)],
+)
+@pytest.mark.parametrize("shake", [0.03, 0.1])
+def test_touching_arcs_keep_their_own_radii(radii: tuple[float, ...], shake: float) -> None:
+    """Dung sai rộng hơn độ run nhiều, nên một cung chung cho cả hai từng được coi là đủ khớp."""
+    turns = (0.35, 0.9, 0.35) if len(radii) == 3 else (0.6, 0.7)
+    pieces = [(130, 0), *((r * turn, 1 / r) for r, turn in zip(radii, turns, strict=True)), (110, 0)]
+    points = _path(pieces, (0, 0), 0.2)[::6]
+    points = points + np.random.default_rng(2).normal(0, shake, points.shape)
+    found = fit_tangent(points, 0.72)
+    assert found is not None
+    assert [round(p.curvature and 1 / p.curvature) for p in found] == [
+        0, *(pytest.approx(r, rel=0.06) for r in radii), 0
+    ]  # fmt: skip
+
+
+def test_a_shaky_single_arc_is_not_cut_up() -> None:
+    """Nét run tay có sai số nối nhau; không được coi đó là nhiều bán kính."""
+    rng = np.random.default_rng(4)
+    path = _path([(120, 0), (160, 1 / 200), (120, 0)], (0, 0), 0.4)
+    for _ in range(6):
+        sway = np.array([np.convolve(rng.normal(size=len(path) + 80), np.hanning(80), "valid")[: len(path)] for _ in range(2)]).T
+        found = fit_tangent((path + 0.15 * sway / sway.std())[::6], 0.72)
+        assert found is not None and [p.curvature != 0 for p in found] == [False, True, False]
+        assert 1 / found[1].curvature == pytest.approx(200, rel=0.05)
+
+
+def test_slopes_match_small_steps() -> None:
+    params = np.array([3, 5, 0.3, 50, 40, 30, 60, 45, 0.7, 1e-5])
+    share = np.linspace(0, 1, 60)
+    points, heading, _ = _at(params, share * params[3:8].sum())
+    points = points + np.column_stack([-np.sin(heading), np.cos(heading)]) * 0.001
+    steps = np.eye(len(params)) * 1e-5
+    rough = [
+        (np.concatenate(_errors(params + e, points, share)) - np.concatenate(_errors(params - e, points, share))) / 2e-5
+        for e in steps
+    ]
+    assert _slopes(params, points, share) == pytest.approx(np.column_stack(rough), abs=0.02)
+
+
+def test_long_route_with_many_curves_stays_quick() -> None:
+    pieces: list[tuple[float, float]] = [(60, 0)]
+    for i in range(12):
+        side = 1 if i % 2 else -1
+        pieces += [(42, side / 120), (26, side / 60), (50, 0)] if i % 3 else [(63, side / 90), (50, 0)]
+    points = _path(pieces, (0, 0), 0.4)[::8]
+    began = time.process_time()
+    found = fit_tangent(points, 0.72)
+    assert time.process_time() - began < 30  # máy CI chậm và đo cả lần nạp đầu; trên máy thường khoảng 5 giây
+    radii = [abs(1 / p.curvature) for p in found if p.curvature]
+    assert radii == pytest.approx([abs(1 / k) for _, k in pieces if k], rel=0.1)
 
 
 def test_tangent_fit_gives_up_on_shapes_it_cannot_describe() -> None:
