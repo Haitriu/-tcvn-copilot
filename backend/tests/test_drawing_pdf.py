@@ -522,3 +522,37 @@ def test_scale_with_grouped_digits(text: str, value: float) -> None:
     from app.drawing.parsers.pdf import _labels
 
     assert [lb.value for lb in _labels([(text, (0, 0, 1, 1), False)])] == [value]
+
+
+def _with_labels(labels: list[tuple[float, float]], *, mirrored: bool = False) -> pdf.PdfPlanResult:
+    """Tuyến thẳng 1000 m ở tỉ lệ 1:2000, nhãn (vị trí thật trên tuyến, lý trình ghi)."""
+    k = 2000 * 0.0254 / 72
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=1700, height=400)
+        shape = page.new_shape()
+        shape.draw_line((100, 200), (100 + 1000 / k, 200))
+        shape.finish(color=(1, 0, 0), width=1, oc=doc.add_ocg("TIM_TUYEN", on=True))
+        shape.commit()
+        for at, value in labels:
+            x = 100 + (1000 - at if mirrored else at) / k
+            page.insert_text((x, 190), f"Km{int(value // 1000)}+{value % 1000:06.2f}", fontsize=6)
+        page.insert_text((1200, 350), "TL 1:2000", fontsize=10)
+        return read_pdf_plan(doc.tobytes())
+
+
+@pytest.mark.parametrize("mirrored", [False, True])
+def test_start_chainage_comes_from_the_labels(mirrored: bool) -> None:
+    result = _with_labels([(0, 12_300), (400, 12_700), (1000, 13_300)], mirrored=mirrored)
+    assert result.start and result.start.chainage_m == pytest.approx(12_300, abs=result.start.tolerance_m)
+    assert 20 < result.start.tolerance_m < 50
+    # Một nhãn lạc (của đường khác) không kéo lệch kết quả.
+    odd = _with_labels([(700, 3_000), (0, 12_300), (400, 12_700), (1000, 13_300)], mirrored=mirrored)
+    assert odd.start and odd.start.chainage_m == pytest.approx(result.start.chainage_m, abs=5)
+
+
+@pytest.mark.parametrize(
+    "labels",
+    [[], [(0, 12_300)], [(300, 12_600), (330, 12_630)], [(0, 12_300), (1000, 12_800)], [(0, 100), (300, 400), (600, 5000), (900, 7000)]],
+)
+def test_start_chainage_is_not_guessed(labels: list) -> None:
+    assert _with_labels(labels).start is None

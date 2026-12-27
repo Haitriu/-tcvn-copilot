@@ -133,6 +133,13 @@ class PdfCandidate(BaseModel):
     elements: list[PdfElement]
 
 
+class PdfStart(BaseModel):
+    """Lý trình ở đầu ứng viên chính, suy từ các nhãn Km ghi cạnh tuyến."""
+
+    chainage_m: float
+    tolerance_m: float  # chữ thường đặt lệch khỏi cọc, nên chỉ biết gần đúng
+
+
 class PdfPlanResult(BaseModel):
     status: Literal["ok", "needs_ocr", "no_vector", "no_candidate"]
     file_sha256: str
@@ -145,6 +152,7 @@ class PdfPlanResult(BaseModel):
     labels: list[PdfLabel]
     warnings: list[str]
     page_size_pt: XY | None = None
+    start: PdfStart | None = None  # None khi không đủ nhãn, hoặc các nhãn không khớp nhau
     fit_tolerance_pt: float | None = None  # dung sai đã dùng; dò trên hình không mịn hơn điểm ảnh
     confirmed: Literal[False] = False
 
@@ -167,6 +175,7 @@ class _Path:
     items: list[_Item]
 
 
+_LABEL_SHIFT_PT = 40  # nhãn Km đặt lệch dọc tuyến tới cỡ này (khoảng 14 mm trên giấy) vẫn coi là khớp
 _PLAN_TITLE = re.compile(r"\bBINH\s+DO\b|\bMAT\s+BANG\b|\b(?:SITE|LAYOUT|ALIGNMENT)\s+PLAN\b|\bPLAN\s+VIEW\b")
 _OTHER_TITLE = re.compile(
     r"\bTRAC\s+(?:DOC|NGANG)\b|\bMAT\s+CAT\b|\bMUC\s+LUC\b|\bDANH\s+MUC\b|\bPROFILE\b|\bCROSS[\s-]+SECTION|\bCAO\s+DO\s+THIET\s+KE\b"
@@ -711,7 +720,10 @@ def _orient(chain: list[_Item], stations: list[PdfLabel], max_dist: float) -> bo
     along, value = np.array(near).T
     if np.ptp(along) == 0 or np.ptp(value) == 0:
         return False
-    return float(np.corrcoef(along, value)[0, 1]) < 0
+    from scipy.stats import kendalltau  # nạp mất nửa giây, chỉ nạp khi cần
+
+    # So theo thứ tự từng cặp, để một nhãn lạc của đường khác không đảo chiều cả tuyến.
+    return float(kendalltau(along, value).statistic) < 0
 
 
 def _bbox(points: np.ndarray) -> BBox:
@@ -1122,6 +1134,19 @@ def _attach_labels(
             )
 
 
+def _start(labels: list[PdfLabel], k: float | None, length: float | None) -> PdfStart | None:
+    """Cần ít nhất hai nhãn cách xa nhau cùng chỉ một lý trình đầu; một nhãn không cho biết chiều tuyến."""
+    read = [(lb.along_m, lb.value - lb.along_m) for lb in labels if lb.kind == "station" and lb.along_m is not None]
+    if k is None or length is None or len(read) < 2:
+        return None
+    along, start = np.array(read).T
+    tolerance = _LABEL_SHIFT_PT * k + 0.01 * length
+    agree = max((np.abs(start - s) <= tolerance for s in start), key=np.count_nonzero)
+    if 2 * np.count_nonzero(agree) <= len(read) or np.ptp(along[agree]) <= 2 * tolerance:
+        return None
+    return PdfStart(chainage_m=float(np.median(start[agree])), tolerance_m=tolerance)
+
+
 def _read(doc: pymupdf.Document, sha: str, o: _Options) -> PdfPlanResult:
     warnings: list[str] = []
     numbers = [o.page] if o.page is not None else list(range(1, doc.page_count + 1))
@@ -1214,7 +1239,8 @@ def _read(doc: pymupdf.Document, sha: str, o: _Options) -> PdfPlanResult:
     ]
     _attach_labels(built[0][0], built[0][1], labels, k, o, warnings)
     warnings.append(UNCONFIRMED_WARNING)
-    return result("ok", chosen, **scale_fields, candidates=[c for c, _ in built])
+    start = _start(labels, k, built[0][0].length_m)
+    return result("ok", chosen, **scale_fields, candidates=[c for c, _ in built], start=start)
 
 
 def _read_trace(
@@ -1234,7 +1260,7 @@ def _read_trace(
     warnings += [LOCAL_FRAME_WARNING, UNCONFIRMED_WARNING]
     return result(
         scale_denominator=denominator, scale_source=source, meters_per_pt=k, labels=labels,
-        candidates=[candidate], fit_tolerance_pt=tolerance,
+        candidates=[candidate], fit_tolerance_pt=tolerance, start=_start(labels, k, candidate.length_m),
     )
 
 
