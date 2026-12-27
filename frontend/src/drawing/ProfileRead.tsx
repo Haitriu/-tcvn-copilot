@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { ApiError } from "../api";
 import { fitStakes, readPdfProfile, type PdfPlanResult, type PdfProfile, type Stake, type StakeHint } from "./api";
 import { metres, ProfileChart, profileAt } from "./ProfileChart";
+import { innerVertices } from "./profileEnd";
 import { stakeRows, StakeTable, type StakeRow } from "./StakeTable";
 
 export type ReadProfile = { zStart: string; zEnd: string; rows: { sta: string; elev: string; curve_length: string }[] };
@@ -59,7 +60,7 @@ export function ProfileRead({ id, length, planStart, source, memory, onUse }: { 
   const gap = found && known ? found.length_m - length : 0;
   // Trắc dọc dài hơn tuyến thì cắt ở cuối tuyến; ngắn hơn hẳn thì thiếu số liệu, không kéo dài hộ.
   const short = known && gap < -Math.max(1, 0.003 * length);
-  const inner = found?.points.slice(1, -1).filter(p => !known || p.sta + (p.curve_length ?? 0) / 2 < length) ?? [];
+  const inner = found ? innerVertices(found.points, known ? length : null) : [];
   // Chỉ so khi trắc dọc ghi lý trình thật; dòng cộng dồn thường tính lại từ 0 trên từng bản vẽ.
   const shift = found?.source === "chainage" && found.start_chainage !== null && planStart ? found.start_chainage - planStart.chainage_m : null;
   const apart = shift !== null && Math.abs(shift) > planStart!.tolerance_m;
@@ -105,6 +106,7 @@ export function ProfileRead({ id, length, planStart, source, memory, onUse }: { 
         : <p className="muted">Lý trình đầu khớp với nhãn trên bình đồ.</p>)}
       {known && Math.abs(gap) > Math.max(1, 0.003 * length) && <p className="msg warning" role="alert">Trắc dọc dài {metres(found.length_m, 1)} m nhưng tuyến dài {metres(length, 1)} m.
         {short ? " Trắc dọc không phủ hết tuyến, hãy kiểm tra lại tỉ lệ, chọn đúng bản vẽ hoặc nhập tay." : ` Phần dư ở cuối sẽ bị bỏ${cut ? ", kể cả đỉnh nằm ở đó" : ""}. Hãy kiểm tra hai bản vẽ có cùng đoạn tuyến không.`}</p>}
+      {cut && gap <= Math.max(1, 0.003 * length!) && <p className="msg warning" role="alert">Đỉnh trắc dọc sát cuối tuyến có cong đứng vượt quá cuối tuyến nên không được đưa vào. Hãy tự xem lại cao độ đoạn cuối.</p>}
       {usedFor !== undefined && !used && <p className="msg warning" role="alert">Chiều dài tuyến đã đổi sau khi điền trắc dọc, nên cao độ cuối tuyến không còn đúng. Hãy bấm dùng lại.</p>}
       <button type="button" className={used ? "s" : "p"} disabled={short} onClick={use}>{used ? "Đã điền vào bảng dưới" : "Dùng trắc dọc này"}</button>
       <button type="button" className="s" onClick={() => setTable(stakeRows(found.stakes.map(([sta, elev]) => [sta + (found.start_chainage ?? 0), elev])))}>Sửa bảng cọc</button>

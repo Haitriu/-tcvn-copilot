@@ -27,7 +27,7 @@ from pydantic import BaseModel
 MAX_PAGES = 40
 MAX_SECTIONS = 6
 type Kind = Literal["lane", "shoulder", "soil", "median", "safety", "sidewalk", "other"]
-_WIDTH = re.compile(r"(?:(\d{1,2})[X×*])?(\d{1,5}(?:[.,]\d{1,3})?)(?:M)?(?:=\d+(?:[.,]\d+)?M?)?")
+_WIDTH = re.compile(r"\(?(?:B=)?(?:(\d{1,2})[X×*])?(\d{1,5}(?:[.,]\d{1,3})?)(?:\(?M\)?)?(?:=\d+(?:[.,]\d+)?M?)?\)?")
 #: Thứ tự có nghĩa: "làn dừng khẩn cấp" và "lề đất" phải xét trước "làn xe" và "lề".
 _KINDS: list[tuple[Kind, re.Pattern[str]]] = [
     ("shoulder", re.compile(r"DUNG (?:XE )?KHAN CAP|LE GIA CO|EMERGENCY|HARD SHOULDER")),
@@ -156,30 +156,88 @@ def _to_scale(chain: list[_Word]) -> bool:
     return bool(scale > 0 and len(set(width)) > 1 and np.max(off) <= max(2.5, 0.012 * scale * width.sum()))
 
 
-def _named(chain: list[_Word], words: list[_Word]) -> list[tuple[Kind, str | None] | None]:
-    """Tên của từng dải: chữ gần hàng số nhất nằm trong bề ngang của dải."""
+def _edges(chain: list[_Word]) -> np.ndarray:
+    """Hoành độ các mép dải trên giấy."""
     width = np.array([w.value for w in chain], dtype=float)
     edge = np.concatenate([[0], np.cumsum(width)])
-    x = np.array([w.x for w in chain])
-    scale, start = np.polyfit(edge[:-1] + width / 2, x, 1)
-    edges = start + scale * edge
-    reach = max(120.0, 0.5 * (edges[-1] - edges[0]))
+    scale, start = np.polyfit(edge[:-1] + width / 2, np.array([w.x for w in chain]), 1)
+    return start + scale * edge
+
+
+def _reach(edges: np.ndarray) -> float:
+    return max(120.0, 0.5 * float(edges[-1] - edges[0]))
+
+
+def _kind(word: _Word) -> Kind | None:
+    if word.value is not None or len(word.text) > 50:
+        return None
+    plain = _plain(word.text)
+    return next((k for k, pattern in _KINDS if pattern.search(plain)), None)
+
+
+def _named(
+    chain: list[_Word], words: list[_Word], chains: list[list[_Word]]
+) -> list[tuple[Kind, str | None] | None]:
+    """Tên của từng dải: chữ gần hàng số nhất nằm trong bề ngang của dải.
+
+    Tên của một mặt cắt nằm cùng phía trên hoặc dưới hàng số; phía kia có thể là tên của mặt cắt bên cạnh.
+    """
+    edges, level = _edges(chain), chain[0].y
+    width = [w.value for w in chain]
+    reach = _reach(edges)
+    # Hàng số của các mặt cắt khác nằm trên hoặc dưới mặt cắt này.
+    levels = [c[0].y for c in chains if c is not chain and _edges(c)[0] < edges[-1] and _edges(c)[-1] > edges[0]]
+    sides: dict[bool, list[tuple[float, Kind, str] | None]] = {}
+    for above in (True, False):
+        limit = min((abs(y - level) for y in levels if (y > level) == above and abs(y - level) > 1), default=reach)
+        near = [(abs(w.y - level), kind, w) for w in words if (w.y > level) == above and abs(w.y - level) <= min(reach, limit) and (kind := _kind(w))]
+        sides[above] = [
+            min(((gap, kind, w.text.strip()) for gap, kind, w in near if a <= w.x <= b), default=None) for a, b in pairwise(edges)
+        ]
+
+    def rank(above: bool) -> tuple[int, bool, float]:
+        gaps = [n[0] for n in sides[above] if n]
+        # Phía có mặt cắt khác thì tên có thể là của mặt cắt đó, dù nằm gần hàng số này hơn.
+        return -len(gaps), any((y > level) == above and abs(y - level) <= reach for y in levels), sum(gaps)
+
+    first = min((True, False), key=rank)
     names: list[tuple[Kind, str | None] | None] = []
-    for a, b in pairwise(edges):
-        near = []
-        for word in words:
-            gap = abs(word.y - chain[0].y)
-            if word.value is None and a <= word.x <= b and gap <= reach and len(word.text) <= 50:
-                plain = _plain(word.text)
-                kind = next((k for k, pattern in _KINDS if pattern.search(plain)), None)
-                if kind:
-                    near.append((gap, kind, word.text.strip()))
-        names.append(min(near)[1:] if near else None)
+    for own, other in zip(sides[first], sides[not first], strict=True):
+        # Tên ở phía kia chỉ dùng khi không gần hàng số của mặt cắt khác hơn.
+        if other and any((y > level) != first and abs(y - level) < 2 * other[0] for y in levels):
+            other = None
+        found = own or other
+        names.append(found and (found[1], found[2]))
     # Bản vẽ thường chỉ ghi tên một bên; bên kia đối xứng cùng bề rộng thì cùng loại.
     n = len(chain)
     if all(abs(width[i] - width[n - 1 - i]) < 1e-6 for i in range(n)):
         names = [name or ((other[0], None) if (other := names[n - 1 - i]) else None) for i, name in enumerate(names)]
     return names
+
+
+def _cut_short(chain: list[_Word], names: list, words: list[_Word], chains: list[list[_Word]]) -> str | None:
+    """Dấu hiệu còn dải nằm ngoài dãy số đọc được: số cùng hàng, số tổng lớn hơn, hoặc tên dải ở ngoài mép."""
+    edges, level = _edges(chain), chain[0].y
+    span = float(edges[-1] - edges[0])
+    taken = {id(w) for c in chains for w in c}
+    others = [(e[0], e[-1]) for c in chains if c is not chain for e in [_edges(c)]]
+    total = sum(w.value for w in chain)
+    for word in words:
+        gap = abs(word.y - level)
+        if id(word) in taken or gap > _reach(edges):
+            continue
+        past = max(edges[0] - word.x, word.x - edges[-1])
+        beside = 0 < past <= max(30.0, 0.25 * span) and not any(a <= word.x <= b for a, b in others)
+        if beside and gap <= 0.5 * max(word.size, 6) and re.search(r"\d", word.text):
+            return f'số "{word.text.strip()}" cùng hàng nằm ngoài các dải đã đọc'
+        middle = abs(word.x - (edges[0] + edges[-1]) / 2) <= 0.12 * span
+        if word.value and not word.count and middle and total * 1.002 < word.value <= 2 * total:
+            return f"bản vẽ ghi tổng {word.value:g} nhưng các dải đọc được cộng lại chỉ {total:g}"
+        if beside and (kind := _kind(word)) and kind != "other":
+            last = names[0] if word.x < edges[0] else names[-1]
+            if last is None or last[0] != kind:
+                return f'tên dải "{word.text.strip()}" nằm ngoài các dải đã đọc'
+    return None
 
 
 def _unit(total: float, lanes: list[float], text: str) -> float | None:
@@ -214,8 +272,10 @@ def _half(strips: list[Strip]) -> tuple[HalfSection | None, str]:
     return HalfSection(lanes=len(each), lane_width=each[0], shoulder_width=shoulder), ""
 
 
-def _read_chain(page: int, chain: list[_Word], words: list[_Word], text: str) -> ReadSection | None:
-    names = _named(chain, words)
+def _read_chain(
+    page: int, chain: list[_Word], words: list[_Word], text: str, chains: list[list[_Word]]
+) -> ReadSection | None:
+    names = _named(chain, words, chains)
     if not any(names):
         return None  # dãy số khớp tỉ lệ nhưng không có tên dải: có thể là kích thước khác
     lanes = [w.value / (w.count or 1) for w, name in zip(chain, names, strict=True) if name and name[0] == "lane"]
@@ -234,6 +294,9 @@ def _read_chain(page: int, chain: list[_Word], words: list[_Word], text: str) ->
     if unknown:
         widths = ", ".join(f"{s.width:g}" for s in unknown)
         section.warnings.append(f"Bản vẽ không ghi tên các dải rộng {widths} m, nên chưa tự điền. Hãy đối chiếu rồi nhập tay.")
+        return section
+    if why := _cut_short(chain, names, words, chains):
+        section.warnings.append(f"Có thể còn thiếu dải ở mép ({why}), nên chưa tự điền. Hãy đối chiếu rồi nhập tay.")
         return section
     halves = _split(strips)
     if halves is None:
@@ -302,8 +365,9 @@ def read_section(doc: pymupdf.Document, page: int | None, scanned: bool = False)
         any_text = any_text or bool(words)
         totals[n + 1] = {round(w.value * u, 3) for w in words if w.value and not w.count for u in (1, 0.01, 0.001)}
         text = " . ".join(_plain(w.text) for w in words)
-        for chain in _chains(words):
-            section = _read_chain(n + 1, chain, words, text)
+        chains = _chains(words)
+        for chain in chains:
+            section = _read_chain(n + 1, chain, words, text, chains)
             if section and all(section.strips != other.strips for other in found):
                 found.append(section)
     if not found:

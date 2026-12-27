@@ -161,3 +161,68 @@ def test_api(client: TestClient) -> None:
     picture = (SAMPLE_DIR / "ban_quet_gia.jpg").read_bytes()
     refused = client.post(url, files={"file": ("a.jpg", picture, "image/jpeg")})  # bình đồ, không có mặt cắt
     assert refused.status_code == 422 and "nhập" in refused.json()["detail"]
+
+
+ROAD = [
+    ("0.50", 0.5, "LE GIA CO"), ("2x3.50", 7, "LAN XE"), ("2.00", 2, "PHAN CACH"), ("2x3.50", 7, "LAN XE"), ("0.50", 0.5, "LE GIA CO"),
+]  # fmt: skip
+
+
+def _row(page: pymupdf.Page, parts: list, y: float = 396, scale: float = 14.17, shift: tuple[float, float] = (0, 0), total: bool = True) -> None:
+    """Hàng số ở `y`, tên dải cao hơn 40 điểm. `shift`: đẩy số ở hai dải ngoài cùng ra ngoài."""
+    x = left = 300.0
+    for i, (size, width, name) in enumerate(parts):
+        middle = x + width * scale / 2 + (-shift[0] if i == 0 else shift[1] if i == len(parts) - 1 else 0)
+        page.insert_text((middle - pymupdf.get_text_length(size, fontsize=6) / 2, y), size, fontsize=6)
+        page.insert_text((x + width * scale / 2 - pymupdf.get_text_length(name, fontsize=5) / 2, y - 40 - 8 * (i % 2)), name, fontsize=5)
+        x += width * scale
+    if total:
+        page.insert_text(((left + x) / 2 - 8, y + 16), f"{sum(p[1] for p in parts):.2f}", fontsize=6)
+
+
+def _sections(*rows: dict):
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=1190, height=842)
+        for row in rows:
+            _row(page, **row)
+        return read_pdf_section(doc.tobytes()).sections
+
+
+@pytest.mark.parametrize("total", [True, False])
+@pytest.mark.parametrize("shift", [(10, 10), (0, 10), (16, 16)])
+def test_outer_strip_pushed_aside_is_never_read_as_no_shoulder(shift: tuple[float, float], total: bool) -> None:
+    (section,) = _sections({"parts": ROAD, "shift": shift, "total": total})
+    assert section.left is None and "thiếu dải ở mép" in section.warnings[0]
+
+
+def test_total_width_larger_than_the_strips_is_noticed() -> None:
+    parts = [("?", 2.5, ""), ("3.50", 3.5, "LAN XE"), ("2.00", 2, "PHAN CACH"), ("3.50", 3.5, "LAN XE"), ("?", 2.5, "")]
+    (section,) = _sections({"parts": parts, "scale": 20})
+    assert section.left is None and "ghi tổng 14" in section.warnings[0]
+
+
+@pytest.mark.parametrize("label", ["(2.50)", "B=2.50", "2.50(m)"])
+def test_ways_of_writing_a_width(label: str) -> None:
+    (section,) = _sections({"parts": [(label, 2.5, "LE GIA CO"), *ROAD[1:4], (label, 2.5, "LE GIA CO")]})
+    assert _half(section.left) == (2, 3.5, 2.5)
+
+
+@pytest.mark.parametrize("label", ["250 cm", "min 2.50", "2.50-3.00"])
+def test_width_that_cannot_be_read_stops_the_filling(label: str) -> None:
+    (section,) = _sections({"parts": [(label, 2.5, "LE GIA CO"), *ROAD[1:4], (label, 2.5, "LE GIA CO")]})
+    assert section.left is None
+
+
+@pytest.mark.parametrize("apart", [70, 85, 150])
+def test_names_are_not_taken_from_the_section_below(apart: float) -> None:
+    lanes = [("3.50", 3.5, "LAN XE"), ("3.50", 3.5, "LAN XE")]
+    upper = [("2.50", 2.5, "LE GIA CO"), *lanes, ("2.00", 2, "PHAN CACH"), *lanes, ("2.50", 2.5, "LE GIA CO")]
+    lower = [("3.00", 3, "LE DAT"), *lanes, ("1.00", 1, "PHAN CACH"), *lanes, ("3.00", 3, "LE DAT")]
+    first, second = sorted(_sections({"parts": upper, "scale": 28}, {"parts": lower, "scale": 28, "y": 396 + apart}), key=lambda s: -s.median_width)
+    assert _half(first.left) == (2, 3.5, 2.5) and _half(second.left) == (2, 3.5, 0)
+
+
+@pytest.mark.parametrize("outer", [("2.50 - 3.00", 2.5, ""), ("", 2.5, "LE GIA CO")])
+def test_either_a_number_or_a_name_beside_the_row_is_enough(outer: tuple) -> None:
+    (section,) = _sections({"parts": [outer, *ROAD[1:4], outer], "total": False})
+    assert section.left is None and "thiếu dải ở mép" in section.warnings[0]
