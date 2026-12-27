@@ -15,14 +15,14 @@ Giản lược đã biết (ghi trong báo cáo):
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import pairwise
 from math import cos, radians, sin
 
 import numpy as np
 import trimesh
 
-from app.drawing.corridor import XYZ, corridor_origin, mesh_origin
+from app.drawing.corridor import SEAM, XYZ, corridor_origin, mesh_origin, section_steps, typical_at
 from app.drawing.corridor import half_section as _half
 from app.drawing.geo import to_wgs84
 from app.drawing.geometry import elev_at, point_at, tangent_at
@@ -83,9 +83,8 @@ class BridgeMeshes:
 
 
 def _section_at(road: RoadModel, sta: float) -> TypicalSection:
-    for section in road.typical_sections:
-        if section.sta_from <= sta <= section.sta_to:
-            return section.at(sta)
+    if section := typical_at(road, sta):
+        return section
     raise BridgeBuildError(f"Thiếu mặt cắt điển hình tại lý trình {sta:g}, không biết bề rộng mặt cầu.")
 
 
@@ -199,11 +198,24 @@ def support_solids(road: RoadModel, ground: Ground, bridge: Bridge, kind: str, i
         raise BridgeBuildError(f"Đất nền cao hơn đáy dầm tại lý trình {support.sta:g}.")
     try:
         if isinstance(support, Pier):
-            return pier_solids(support, base, soffit)
-        return foundation_solids(support.foundation, base) if support.foundation else []
+            solids = pier_solids(support, base, soffit)
+        else:
+            solids = foundation_solids(support.foundation, base) if support.foundation else []
     except ShapeError as exc:
         name = "Trụ" if kind == "pier" else "Mố"
         raise BridgeBuildError(f"{name} {index + 1}: {exc}") from exc
+    # Dầm nằm giữa mặt cầu. Hai bên rộng khác nhau thì giữa mặt cầu lệch khỏi tim tuyến, trụ và móng phải lệch theo.
+    left, right = support_widths(road, bridge, support.sta)
+    middle = (right - left) / 2
+    return [replace(s, outline=tuple((a, w + middle) for a, w in s.outline)) for s in solids] if middle else solids
+
+
+def support_widths(road: RoadModel, bridge: Bridge, sta: float) -> tuple[float, float]:
+    """Bề rộng trái, phải của mặt cầu trên một trụ hoặc mố. Mố đứng đúng chỗ đổi mặt cắt thì lấy mặt cắt phía cầu."""
+    if abs(sta - bridge.sta_to) <= _TOLERANCE:
+        sta -= SEAM
+    section = _section_at(road, sta)
+    return _half(road, section, sta, "left")[0], _half(road, section, sta, "right")[0]
 
 
 def _solid_mesh(road: RoadModel, sta: float, solid: Solid) -> trimesh.Trimesh:
@@ -260,10 +272,17 @@ def _stations(road: RoadModel, start: float, end: float, step: float) -> list[fl
     """Chia đều giữa các điểm gãy (đỉnh bình đồ, đỉnh trắc dọc, hai đầu vuốt nối) để mặt cầu không cắt góc qua đỉnh."""
     breaks = {e.sta_start for e in road.alignment.horizontal}
     breaks.update(b for s in road.typical_sections if s.tapered() for b in (s.sta_from, s.sta_to))
+    breaks.update(section_steps(road))
     for point in road.alignment.vertical:
         half = (point.curve_length or 0) / 2
         breaks.update((point.sta - half, point.sta + half))
     knots = [start, *sorted(b for b in breaks if start + _TOLERANCE < b < end - _TOLERANCE), end]
+    steps = section_steps(road)
+    # Chỗ mặt cắt nhảy bậc: thêm điểm ngay trước đó. Ở cuối đoạn thì dừng ngay trước, vì từ đó đã là mặt cắt khác.
+    before = [s - SEAM for s in steps if start + _TOLERANCE < s < end - _TOLERANCE]
+    if any(abs(s - end) < SEAM for s in steps):
+        knots[-1] = end - SEAM
+    knots = sorted({*knots, *before})
     result = [start]
     for a, b in pairwise(knots):
         count = max(1, int(np.ceil((b - a) / step - 1e-9)))
@@ -325,9 +344,7 @@ def bridge_meshes(infra: InfraModel, bridge_id: str, *, ground: Ground = None, s
             if abutment.length is None:
                 warnings.append(f"Mố tại lý trình {abutment.sta:g} thiếu length, bỏ qua.")
                 continue
-            section = _section_at(road, abutment.sta)
-            left = _half(road, section, abutment.sta, "left")[0]
-            right = _half(road, section, abutment.sta, "right")[0]
+            left, right = support_widths(road, bridge, abutment.sta)
             mesh = _column(road, ground, abutment.sta, abutment.length, depth_at(bridge, abutment.sta), left, right)
             pieces.append(BridgePiece("abutment", i, mesh))
             pieces += _support(road, ground, bridge, "abutment", i)

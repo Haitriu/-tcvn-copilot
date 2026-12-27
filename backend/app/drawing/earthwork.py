@@ -6,6 +6,7 @@ hình bề mặt khoảng 30 m nên con số chỉ dùng để so các phương 
 """
 
 from collections.abc import Sequence
+from functools import cache
 from itertools import pairwise
 from math import cos, radians, sin
 
@@ -90,11 +91,17 @@ def earthwork(
         return None
     stations = sample_stations(model, step)
     end = stations[-1]
-    ends = {s for pair in skip for s in pair if stations[0] <= s <= end}
+    vertical = model.alignment.vertical
+    ends = {s for pair in skip for s in pair}
+    ends.update(s for section in model.typical_sections for s in (section.sta_from, section.sta_to))
+    ends.update((vertical[0].sta, vertical[-1].sta))
+    ends = {s for s in ends if stations[0] <= s <= end}
     stations = sorted(ends.union(stations))
     crs = model.project.crs
 
     def section_area(sta: float, section: TypicalSection) -> tuple[float, float] | None:
+        if not vertical[0].sta <= sta <= vertical[-1].sta:
+            return None
         x, y = point_at(model, sta)
         z = elev_at(model, sta)
         bearing = radians(tangent_at(model, sta))
@@ -113,28 +120,23 @@ def earthwork(
             total[1] += area[1]
         return total[0], total[1]
 
+    @cache
+    def area_at(sta: float, index: int) -> tuple[float, float] | None:
+        return section_area(sta, model.typical_sections[index].at(sta))
+
     cut = fill = covered = 0.0
-    previous: tuple[float, tuple[float, float]] | None = None
-    last = stations[0]
-    for sta in stations:
-        if any(a < sta <= b for a, b in skip):
-            covered += sta - last
-            # Mố nằm ở đầu đoạn sau: nền đất bắt đầu lại từ mặt cắt ngay tại đó.
-            previous = None
-            if any(a < sta < b for a, b in skip):
-                last = sta
-                continue
-        section = next(
-            (s for s in model.typical_sections if s.sta_from <= sta < s.sta_to or sta == end == s.sta_to), None
-        )
-        area = section_area(sta, section.at(sta)) if section else None
-        if area and previous:
-            dx = sta - previous[0]
-            cut += (area[0] + previous[1][0]) / 2 * dx
-            fill += (area[1] + previous[1][1]) / 2 * dx
-            covered += dx
-        previous = (sta, area) if area else None
-        last = sta
+    for a, b in pairwise(stations):
+        middle = (a + b) / 2
+        if any(low < middle < high for low, high in skip):
+            covered += b - a
+            continue
+        # Lấy mặt cắt theo giữa khoảng, nên chỗ đổi mặt cắt được tính hai lần: theo mặt cắt trước rồi mặt cắt sau.
+        index = next((i for i, s in enumerate(model.typical_sections) if s.sta_from <= middle < s.sta_to), None)
+        first, last = (None, None) if index is None else (area_at(a, index), area_at(b, index))
+        if first and last:
+            cut += (first[0] + last[0]) / 2 * (b - a)
+            fill += (first[1] + last[1]) / 2 * (b - a)
+            covered += b - a
     if not covered:
         return None
     return Earthwork(cut_m3=cut, fill_m3=fill, covered_m=covered, length_m=end - stations[0])

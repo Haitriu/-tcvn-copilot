@@ -22,7 +22,6 @@ from app.infra.bridge import (
     BridgeBuildError,
     Ground,
     Point,
-    _half,
     _section_at,
     approach_ring,
     barrier_range,
@@ -32,6 +31,7 @@ from app.infra.bridge import (
     depth_at,
     solid_corners,
     support_solids,
+    support_widths,
 )
 from app.infra.models import Bridge
 from app.infra.shape import ShapeError
@@ -178,8 +178,7 @@ def _bridge(road, sta, bridge: Bridge, ground: Ground, add, flat, cut, warnings:
         if abutment.length is None:
             warnings.append(f"Mố {i + 1} thiếu chiều dài, không vẽ.")
         else:
-            section = _section_at(road, abutment.sta)
-            left, right = (_half(road, section, abutment.sta, side)[0] for side in ("left", "right"))
+            left, right = support_widths(road, bridge, abutment.sta)
             supports.append(("abutment", i, f"Mố {i + 1}", abutment.sta))
             columns.append(("abutment", f"Mố {i + 1} · {abutment.type}", abutment.sta, abutment.length, left, right))
     # Chỉ xét trụ, mố ở gần: tuyến vòng lại có thể làm mặt phẳng kéo dài chạm một trụ ở xa.

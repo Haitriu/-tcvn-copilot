@@ -1,6 +1,7 @@
 """Quét mặt cắt trong hệ trục Đông, Bắc, cao độ (m) của dự án, với gốc tại đầu tuyến."""
 
 from dataclasses import dataclass, field
+from itertools import pairwise
 from math import cos, isfinite, radians, sin
 from typing import TypedDict
 
@@ -35,6 +36,9 @@ class CutFill(TypedDict):
     delta: float | None
     left_toe: XY | None
     right_toe: XY | None
+
+
+SEAM = 1e-3  # m, khoảng hở nhỏ thay cho hai mặt cắt trùng lý trình
 
 
 def _start(model: RoadModel) -> float:
@@ -161,9 +165,30 @@ def half_section(road: RoadModel, section: TypicalSection, sta: float, side: str
     return width, drop
 
 
+def typical_at(road: RoadModel, sta: float) -> TypicalSection | None:
+    """Mặt cắt với bề rộng tại `sta`. Đúng chỗ hai mặt cắt gặp nhau thì lấy mặt cắt phía sau, như thân đường 3D."""
+    here = [s for s in road.typical_sections if s.sta_from <= sta <= s.sta_to]
+    found = next((s for s in here if sta < s.sta_to), here[-1] if here else None)
+    return found and found.at(sta)
+
+
+def section_steps(road: RoadModel) -> list[float]:
+    """Các lý trình mà bề rộng hoặc độ dốc nhảy bậc giữa hai mặt cắt nối nhau, không phải vuốt nối."""
+    found = set()
+    for before, after in pairwise(sorted(road.typical_sections, key=lambda s: s.sta_from)):
+        sta = after.sta_from
+        if before.sta_to != sta:
+            continue
+        for side in ("left", "right"):
+            pairs = zip(half_section(road, before.at(sta), sta, side), half_section(road, after.at(sta), sta, side), strict=True)
+            if any(abs(a - b) > 1e-6 for a, b in pairs):
+                found.add(sta)
+    return sorted(found)
+
+
 def edges_at(road: RoadModel, sta: float) -> list[tuple[float, float]] | None:
     """Bề rộng và độ chênh cao của mép trái, mép phải; None khi không có mặt cắt ở đó."""
-    section = next((s.at(sta) for s in road.typical_sections if s.sta_from <= sta <= s.sta_to), None)
+    section = typical_at(road, sta)
     return section and [half_section(road, section, sta, side) for side in ("left", "right")]
 
 
@@ -200,6 +225,8 @@ def corridor_meshes(
     stations.update(p.sta for p in model.alignment.superelevation if start < p.sta < end)
     for section in model.typical_sections:
         stations.update(s for s in (section.sta_from, section.sta_to) if start < s < end)
+    # Thêm điểm ngay trước chỗ đổi mặt cắt để bề rộng nhảy bậc đúng chỗ, không vát chéo qua cả bước lưới.
+    stations.update(s - SEAM for s in section_steps(model) if start < s - SEAM < end)
     if no_taluy:
         # Thêm điểm giữa để mái đất hai đầu đoạn không bị nối liền qua cầu.
         stations.update(s for s in (*no_taluy, sum(no_taluy) / 2) if start < s < end)
