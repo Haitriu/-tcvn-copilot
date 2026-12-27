@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { ApiError } from "../api";
-import { fitStakes, readPdfProfile, type PdfProfile, type Stake } from "./api";
+import { fitStakes, readPdfProfile, type PdfProfile, type Stake, type StakeHint } from "./api";
 import { metres, ProfileChart, profileAt } from "./ProfileChart";
 import { stakeRows, StakeTable, type StakeRow } from "./StakeTable";
 
@@ -41,8 +41,10 @@ export function ProfileRead({ id, length, source, memory, onUse }: { id: string;
     catch (e) {
       if (mine.signal.aborted) return;
       setError(e instanceof Error && !(e instanceof TypeError) ? e.message : "Không kết nối được máy chủ. Hãy thử lại.");
-      const stakes = e instanceof ApiError ? (e.body as { stakes?: Stake[] | null } | undefined)?.stakes : null;
-      if (stakes) setTable(stakeRows(stakes));
+      const body = e instanceof ApiError ? e.body as { stakes?: Stake[] | null; hints?: StakeHint[] } | undefined : undefined;
+      if (body?.stakes) setTable(stakeRows(body.stakes, body.hints));
+      // Tính lại vẫn chưa được: giữ bảng đang sửa, chỉ cập nhật chỗ đáng ngờ. Gợi ý thiếu cọc chưa xem thì giữ lại.
+      else if (body?.hints) setTable(rows => rows?.map((r, i) => ({ ...r, hints: [...r.hints?.filter(h => h.kind !== "row") ?? [], ...body.hints!.filter(h => h.row === i)] })));
     }
     finally { if (!mine.signal.aborted) setBusy(false); }
   }

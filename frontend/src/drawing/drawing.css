@@ -163,6 +163,8 @@ main:has(.pdf-plan) { max-width: 1500px; }
 .stake-row.head { position: sticky; top: 0; z-index: 1; margin: 0; padding: 6px 0; background: #fff; font-size: 13px; color: var(--muted); }
 .stake-row input { width: 100%; min-height: 44px; box-sizing: border-box; margin: 0; text-align: right; }
 .stake-row input[aria-invalid=true] { border-color: var(--err); background: #fdf0ee; }
+.stake-hint { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; margin-top: 6px; padding: 4px 4px 4px 10px; border-left: 3px solid #b45309; background: #fff7e8; font-size: 14px; }
+.stake-hint button { min-height: 44px; }
 .stake-row button { padding: 0; justify-self: stretch; }
 .profile-read td small { display: block; color: var(--muted, #667085); }
 .section-read section { display: grid; gap: 8px; }

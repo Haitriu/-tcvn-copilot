@@ -227,8 +227,27 @@ trailer<</Root 1 0 R>>
     const stakes = read.getByTestId('stake-table'), wrong = stakes.getByLabel('Cao độ cọc 34', { exact: true });
     const fit = stakes.getByRole('button', { name: 'Tính lại trắc dọc' });
     assert.equal(await wrong.inputValue(), '14,55');
+    const doubt = stakes.locator('.stake-hint');
+    assert.equal(await doubt.count(), 1);
+    assert.match(await doubt.innerText(), /Cọc 34: Cao độ này lệch hẳn/);
+    // Chưa sửa mà tính lại: bảng giữ nguyên và vẫn chỉ đúng chỗ đó.
+    await Promise.all([page.waitForResponse(r => r.url().endsWith('/profile-stakes') && r.status() === 422), fit.click()]);
+    await read.getByRole('alert').waitFor();
+    assert.equal(await doubt.count(), 1);
+    assert.equal(await wrong.inputValue(), '14,55');
+    const full = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await stakes.getByRole('button', { name: 'Tới chỗ đáng ngờ' }).click();
+    const noted = stakes.getByRole('button', { name: 'Đã xem gợi ý ở cọc 34' });
+    assert.equal(await noted.evaluate(e => e === document.activeElement), true);
+    assert.ok((await noted.boundingBox()).height >= 43.5);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Gợi ý làm tràn ngang');
+    await stakes.evaluate(e => e.scrollIntoView({ block: 'start' }));
+    await shot('6-goi-y-coc');
+    await page.setViewportSize(full);
     await wrong.fill('');
     assert.equal(await fit.isDisabled(), true);
+    assert.equal(await doubt.count(), 0, 'Sửa số rồi thì gợi ý về số đó phải hết');
     const size = page.viewportSize();
     await page.setViewportSize({ width: 390, height: 844 });
     await stakes.getByRole('button', { name: 'Tới ô cần điền' }).click();
