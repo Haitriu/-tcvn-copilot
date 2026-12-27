@@ -31,13 +31,14 @@ from app.drawing.models import (
     TypicalSection,
     VerticalPoint,
 )
-from app.drawing.parsers.dxf import DxfPlan, road_candidate
+from app.drawing.parsers.dxf import DxfPlacement, DxfPlan, place_road, road_candidate, settle_routes
 from app.drawing.parsers.step import Enum, Ref, StepError, StepFile, Typed, Value
 
 #: Phần mở rộng của dự án trên IfcAlignment: mỗi thuộc tính là một `TypicalSection` dạng JSON, đơn vị mét.
 SECTION_PSET = "TCVN_MatCatNgang"
 #: Đánh dấu tệp do dự án xuất, ghi dấu siêu cao đúng theo tài liệu IFC 4.3.
 SUPER_PSET = "TCVN_SieuCao"
+_NO_MAP = "IFC không có IfcMapConversion: coi tọa độ trong tệp đã theo hệ tọa độ của dự án. Hãy kiểm tra vị trí."
 _MAX_CROSSFALL = 0.15  # tỉ số; lớn hơn thường là ghi nhầm phần trăm
 _POSITION_TOL = 0.01  # m, như bộ đọc LandXML
 _ANGLE_TOL = 1e-4  # radian
@@ -252,9 +253,7 @@ class _Ifc:
             for args in (self.get(Ref(n), name, count=5) for n in self.of(name))
         }
         if not found:
-            warnings.append(
-                "IFC không có IfcMapConversion: coi tọa độ trong tệp đã theo hệ tọa độ của dự án. Hãy kiểm tra vị trí."
-            )
+            warnings.append(_NO_MAP)
             return _Frame(), ""
         if len(found) > 1:
             raise IfcError("IFC có nhiều phép đổi tọa độ khác nhau, không rõ dùng phép nào.")
@@ -711,7 +710,7 @@ def read_ifc_plan(data: bytes, project: Project) -> DxfPlan:
             plan.warnings.append(f"Không dùng được tuyến {layout.name}: {exc}")
             continue
         plan.candidates.append(road_candidate(model, layout.name, part))
-    return plan
+    return settle_routes(plan, project)
 
 
 def parse_ifc(
@@ -721,6 +720,7 @@ def parse_ifc(
     crs: str | None = None,
     design_speed_kmh: int = 100,
     part: int | None = None,
+    place: DxfPlacement | None = None,
 ) -> RoadModel:
     """Đọc bytes hoặc đường dẫn. `part`: thứ tự tuyến theo `read_ifc_plan`, bắt buộc khi tệp có nhiều tuyến."""
     path = None if isinstance(source, bytes) else Path(source)
@@ -735,4 +735,7 @@ def parse_ifc(
         model = _road(ifc, layout, project, crs, design_speed_kmh, path.name if path else "tuyen.ifc")
         if len(layouts) > 1:
             model.source.warnings.append(f"Tệp có {len(layouts)} tuyến, người dùng chọn {layout.name} (tuyến số {part}).")
-        return model
+    if place:
+        model.source.warnings = [w for w in model.source.warnings if w != _NO_MAP]
+        return place_road(model, place)
+    return model

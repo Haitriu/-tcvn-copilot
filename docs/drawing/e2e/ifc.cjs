@@ -87,8 +87,37 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     await pick.waitFor({ state: 'detached' });
     await page.getByTestId('drawing-process').click();
     await page.getByRole('button', { name: 'Tải mô hình 3D GLB' }).waitFor({ timeout: 60000 });
+
+    // LandXML một tuyến dùng tọa độ công trường, trên khung điện thoại: người dùng đặt hai đầu tuyến lên bản đồ.
+    await page.setViewportSize({ width: 390, height: 844 });
+    const local = xml.replace(/<(Start|End|Center)>(\S+) (\S+)<\/\1>/g,
+      (_, tag, north, east) => `<${tag}>${(north - 2278933.693).toFixed(9)} ${(east - 594138.857).toFixed(9)}</${tag}>`);
+    assert.notEqual(local, xml);
+    await page.getByRole('button', { name: 'Dự án mới' }).click();
+    await project('LandXML tọa độ công trường');
+    await page.getByTestId('drawing-upload').setInputFiles({ name: 'cong_truong.xml', mimeType: 'text/xml', buffer: Buffer.from(local) });
+    await pick.getByRole('heading', { name: 'Tuyến này nằm ở đâu?' }).waitFor();
+    assert.match(await rows.first().innerText(), /cần tự đặt lên bản đồ/);
+    await rows.first().getByRole('radio').check();
+    const use = pick.getByRole('button', { name: 'Dùng tuyến này làm tim tuyến' });
+    assert.equal(await use.isDisabled(), true);
+    const put = async (label, text) => { const box = pick.getByLabel(label); await box.fill(text); await box.press('Enter'); };
+    await page.locator('.site-map canvas').first().click({ position: { x: 120, y: 200 } });
+    await put('1. Điểm đầu tuyến', '105.9, 20.6');
+    await put('2. Điểm cuối tuyến', '105.915, 20.604');
+    await page.getByTestId('dxf-distance').waitFor();
+    // Tệp đã ghi đơn vị và thứ tự tọa độ nên không hỏi lại.
+    assert.equal(await page.getByTestId('dxf-unit').count() + await pick.getByLabel('Lật hình', { exact: false }).count(), 0);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'tràn ngang');
+    await pick.scrollIntoViewIfNeeded();
+    await shot('landxml-dat-ban-do', true);
+    await use.click();
+    await pick.waitFor({ state: 'detached' });
+    await page.getByTestId('drawing-process').click();
+    await page.getByRole('button', { name: 'Tải mô hình 3D GLB' }).waitFor({ timeout: 60000 });
+    await shot('landxml-da-dat', true);
     assert.deepEqual(errors, []);
-    console.log('PASS IFC: từ chối tệp hình khối, chọn một trong nhiều tuyến, kiểm và dựng 3D từ IFC; chọn tuyến trong LandXML.');
+    console.log('PASS IFC: từ chối tệp hình khối, chọn một trong nhiều tuyến, kiểm và dựng 3D từ IFC; chọn tuyến trong LandXML; đặt LandXML tọa độ công trường lên bản đồ.');
   } catch (error) { await shot('loi', true); throw error; }
   finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

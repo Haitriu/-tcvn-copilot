@@ -21,7 +21,7 @@ Chạy riêng với máy chủ đang mở ở cổng khác: đặt `E2E_BASE_URL
 
 `dxf.cjs` tải bản vẽ có tên lớp lạ, chọn tim tuyến trong các nét, rồi chạy kiểm.
 
-`ifc.cjs` tải IFC chỉ có hình khối (bị từ chối), IFC hai tuyến (người dùng chọn) và IFC do dự án xuất (dựng 3D).
+`ifc.cjs` tải IFC chỉ có hình khối (bị từ chối), IFC hai tuyến (người dùng chọn) và IFC do dự án xuất (dựng 3D), rồi đặt LandXML tọa độ công trường lên bản đồ ở khung điện thoại.
 Sinh tệp giả trước: `PYTHONPATH=backend uv run python docs/drawing/e2e/make_ifc_sample.py <thư mục>`, rồi đặt `E2E_IFC` là thư mục đó.
 
 `report.cjs` mở báo cáo kiểm tra sơ bộ của hai dự án mẫu, đối chiếu số phát hiện, thử chèn script và thử khi thẻ mới bị chặn.

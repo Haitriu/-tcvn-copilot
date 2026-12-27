@@ -48,13 +48,13 @@ export function DxfPick({ plan, file, chosen, anchors, placed, flipped, onAnchor
   const shape = chosen && !chosen.line ? chosen.shape : null;
   const gap = placed ? (placed.picked - placed.drawn) / placed.drawn * 100 : 0;
   return <section className="dxf-pick" data-testid="dxf-pick" aria-label="Chọn tim tuyến">
-    <h3>{routes ? "Cần kiểm tuyến nào?" : "Nét nào là tim tuyến?"}</h3>
-    <p className="muted">{file.name} {routes ? "có nhiều tuyến" : plan.default_layer ? "chưa có vị trí thật trên bản đồ" : "không có lớp TIM_TUYEN đọc được"}. Chọn một {item}{plan.candidates.some(c => c.line) && ", rồi bấm “Phóng tới tuyến” trên bản đồ để đối chiếu"}.</p>
+    <h3>{routes ? plan.default_layer ? "Tuyến này nằm ở đâu?" : "Cần kiểm tuyến nào?" : "Nét nào là tim tuyến?"}</h3>
+    <p className="muted">{file.name} {routes && !plan.default_layer ? "có nhiều tuyến" : plan.default_layer ? "chưa có vị trí thật trên bản đồ" : "không có lớp TIM_TUYEN đọc được"}. Chọn một {item}{plan.candidates.some(c => c.line) && ", rồi bấm “Phóng tới tuyến” trên bản đồ để đối chiếu"}.</p>
     {plan.warnings.map(w => <p key={w} className="msg warning">{w}</p>)}
     {!plan.candidates.length && <p className="msg error">{routes ? "Không có tuyến nào dùng được."
       : "Không có nét liền nào dùng được. Tim tuyến phải là LINE, ARC hoặc POLYLINE nối liền nhau, không phân nhánh."}</p>}
     {plan.candidates.length > 0 && <div className="dxf-list"><table>
-      <thead><tr><th>{routes ? "Tuyến" : "Lớp"}</th><th>Chiều dài ({plan.candidates.some(c => c.shape) ? "đơn vị bản vẽ" : "m"})</th><th>Số đoạn</th><th>Cung</th></tr></thead>
+      <thead><tr><th>{routes ? "Tuyến" : "Lớp"}</th><th>Chiều dài ({!routes && plan.candidates.some(c => c.shape) ? "đơn vị bản vẽ" : "m"})</th><th>Số đoạn</th><th>Cung</th></tr></thead>
       <tbody>{plan.candidates.map(c => <tr key={c.layer + "/" + c.part}>
         <th scope="row"><label><input type="radio" name="dxf-candidate" disabled={!c.line && !c.shape} checked={c === chosen} onChange={() => onChoose(c)}/> {c.layer}{!routes && c.part > 1 && ` (nét ${c.part})`}</label>
           {!c.line && <small>{c.shape ? "Tọa độ không khớp dự án, cần tự đặt lên bản đồ" : "Tọa độ không khớp hệ của dự án"}</small>}</th>
@@ -64,15 +64,15 @@ export function DxfPick({ plan, file, chosen, anchors, placed, flipped, onAnchor
     {shape && <>
       <h3>Đặt lên bản đồ</h3>
       <Shape points={flipped ? flip(shape) : shape}/>
-      <label className="dxf-flip"><input type="checkbox" checked={flipped} onChange={e => onFlip(e.target.checked)}/> Lật hình (đánh dấu khi tuyến rẽ ngược chiều so với thực tế)</label>
+      {!routes && <label className="dxf-flip"><input type="checkbox" checked={flipped} onChange={e => onFlip(e.target.checked)}/> Lật hình (đánh dấu khi tuyến rẽ ngược chiều so với thực tế)</label>}
       <p className="muted">Bấm trên bản đồ chỗ đầu tuyến, rồi chỗ cuối tuyến. Bấm lần thứ ba để đặt lại từ đầu.</p>
       <div className="pdf-points">
         <PointInput label="1. Điểm đầu tuyến" value={anchors[0]} onPoint={p => onAnchors([p, ...anchors.slice(1)])}/>
         {anchors.length > 0 && <PointInput label="2. Điểm cuối tuyến" value={anchors[1]} onPoint={p => onAnchors([anchors[0], p])}/>}</div>
       {placed && <>
-        <label>Đơn vị bản vẽ
-          <select data-testid="dxf-unit" value={String(placed.unit)} onChange={e => onUnit(Number(e.target.value))}>{units.map(([v, name]) => <option key={v} value={String(v)}>{name}</option>)}</select></label>
-        <p className={Math.abs(gap) > 20 ? "msg warning" : "pdf-check"} data-testid="dxf-distance">Hai điểm chọn cách nhau <strong>{meters(placed.picked)} m</strong>, hai đầu nét theo bản vẽ cách nhau <strong>{meters(placed.drawn)} m</strong>, chênh <strong>{gap > 0 && "+"}{meters(gap)}%</strong>. Tuyến giữ đúng chiều dài bản vẽ. Nếu chênh nhiều, hãy xem lại hai điểm và đơn vị.</p>
+        {!routes && <label>Đơn vị bản vẽ
+          <select data-testid="dxf-unit" value={String(placed.unit)} onChange={e => onUnit(Number(e.target.value))}>{units.map(([v, name]) => <option key={v} value={String(v)}>{name}</option>)}</select></label>}
+        <p className={Math.abs(gap) > 20 ? "msg warning" : "pdf-check"} data-testid="dxf-distance">Hai điểm chọn cách nhau <strong>{meters(placed.picked)} m</strong>, hai đầu {item} theo bản vẽ cách nhau <strong>{meters(placed.drawn)} m</strong>, chênh <strong>{gap > 0 && "+"}{meters(gap)}%</strong>. Tuyến giữ đúng chiều dài bản vẽ. Nếu chênh nhiều, hãy xem lại hai điểm{!routes && " và đơn vị"}.</p>
       </>}
     </>}
     <button type="button" className="p" disabled={!chosen || !!shape && !placed} onClick={onUse}>Dùng {item} này làm tim tuyến</button>
