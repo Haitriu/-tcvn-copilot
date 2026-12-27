@@ -339,3 +339,122 @@ def test_api_returns_the_table_and_refits_it(client: TestClient) -> None:
     for bad in [], stakes[:2], [*stakes, [900, None]], [*stakes, [900, 1e9]], stakes * 30:
         assert client.post(url + "/profile-stakes", json={"stakes": bad}).status_code == 422
     assert client.post(f"/drawing/projects/{'0' * 32}/profile-stakes", json={"stakes": stakes}).status_code == 404
+
+
+def _table_pdf(rows: list[tuple[str | list[str], list[str | None]]], x: list[float], *, high: float = 46, flat: bool = False) -> bytes:
+    """Bảng trắc dọc tùy ý: tên dòng (có thể nhiều dòng chữ) và chữ ở từng cột."""
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=1400, height=820)
+        for k, (title, cells) in enumerate(rows):
+            middle = 500 + (k + 0.5) * high
+            lines = [title] if isinstance(title, str) else title
+            for n, line in enumerate(lines):
+                page.insert_text((46, middle + 3 + (n - (len(lines) - 1) / 2) * 10), line, fontsize=8)
+            for at, text in zip(x, cells, strict=True):
+                if text is None:
+                    continue
+                width = pymupdf.get_text_length(text, fontsize=7)
+                if flat:
+                    page.insert_text((at - width / 2, middle + 2.5), text, fontsize=7)
+                else:
+                    page.insert_text((at + 2.5, middle + width / 2), text, fontsize=7, rotate=90)
+        return doc.tobytes()
+
+
+def _places(stakes: list[float]) -> list[float]:
+    return [190 + (s - stakes[0]) / 0.7056 for s in stakes]
+
+
+def _levels(stakes: list[float], shift: float = 0) -> list[str]:
+    return [f"{sample.elevation(s) + shift:.2f}" for s in stakes]
+
+
+@pytest.mark.parametrize(
+    ("design", "existing"),
+    [
+        ("CAO DO HOAN THIEN (m)", ["CAO DO TIM DUONG", "HIEN TRANG (m)"]),
+        ("CAO DO MAT DUONG HOAN THIEN", "CAO DO TIM DUONG TU NHIEN"),
+        ("CAO DO THIET KE (m)", ["CAO DO TIM DUONG", "TU NHIEN (m)"]),
+    ],
+)
+def test_existing_levels_are_not_taken_when_the_title_wraps(design: str, existing: str | list[str]) -> None:
+    rows = [(design, _levels(STAKES)), (existing, _levels(STAKES, -0.62)), ("KHOANG CACH CONG DON (m)", [f"{s:.2f}" for s in STAKES])]
+    _is_truth(read_pdf_profile(_table_pdf(rows, _places(STAKES))))
+
+
+@pytest.mark.parametrize("high", [12, 15, 20])
+def test_compact_table_keeps_its_titles_apart(high: float) -> None:
+    stakes = [40.0 * i for i in range(21)]
+    rows = [
+        ("CAO DO TU NHIEN (m)", _levels(stakes, -0.5)), ("CAO DO THIET KE (m)", _levels(stakes)),
+        ("KHOANG CACH CONG DON (m)", [f"{s:.2f}" for s in stakes]),
+    ]  # fmt: skip
+    result = read_pdf_profile(_table_pdf(rows, _places(stakes), high=high, flat=True))
+    assert result.stakes[0][1] == 5.0 and result.length_m == 800
+
+
+@pytest.mark.parametrize("jump", [8, -8, 20])
+def test_broken_chainage_uses_the_running_total(jump: float) -> None:
+    stakes = [20.0 * i for i in range(41)]
+    rows = [
+        ("CAO DO THIET KE (m)", [f"{5 + 0.004 * s:.2f}" for s in stakes]),
+        ("LY TRINH", [f"Km1+{s + (jump if s >= 400 else 0):06.2f}" for s in stakes]),
+        ("KHOANG CACH CONG DON (m)", [f"{s:.2f}" for s in stakes]),
+    ]
+    result = read_pdf_profile(_table_pdf(rows, _places(stakes)))
+    assert result.length_m == 800 and len(result.points) == 2
+    assert any(f"{jump:+.2f} m" in w for w in result.warnings)
+
+
+def test_chainage_and_total_that_drift_apart_are_refused() -> None:
+    stakes = STAKES
+    total = [f"{s + (0.7 if s == 400 else 0):.2f}" for s in stakes]
+    rows = [("CAO DO THIET KE (m)", _levels(stakes)), ("LY TRINH", [f"Km0+{s:06.2f}" for s in stakes]), ("KHOANG CACH CONG DON (m)", total)]
+    with pytest.raises(PdfPlanError, match="không khớp khoảng cách cộng dồn"):
+        read_pdf_profile(_table_pdf(rows, _places(stakes)))
+
+
+def test_chainage_in_whole_metres_uses_exact_distances() -> None:
+    rows = [
+        ("CAO DO THIET KE (m)", _levels(STAKES)), ("LY TRINH", [f"Km0+{round(s):03d}" for s in STAKES]),
+        ("KHOANG CACH CONG DON (m)", [f"{s:.2f}" for s in STAKES]),
+    ]  # fmt: skip
+    _is_truth(read_pdf_profile(_table_pdf(rows, _places(STAKES))))
+
+
+@pytest.mark.parametrize("missing", [0, -1])
+def test_close_end_stake_without_a_level_is_refused(missing: int) -> None:
+    stakes = sorted({*STAKES, 5.0, 798.0})
+    design: list[str | None] = list(_levels(stakes))
+    design[missing] = None
+    rows = [("CAO DO THIET KE (m)", design), ("KHOANG CACH CONG DON (m)", [f"{s:.2f}" for s in stakes])]
+    with pytest.raises(PdfPlanError, match="đầu hoặc cuối") as refused:
+        read_pdf_profile(_table_pdf(rows, _places(stakes)))
+    assert refused.value.stakes[missing][1] is None and len(refused.value.stakes) == len(stakes)
+
+
+@pytest.mark.parametrize("tail", ["", ",00"])
+def test_thousands_dot_in_distances(tail: str) -> None:
+    stakes = [1000 + 20.0 * i for i in range(41)]
+    total = [f"{int(s) // 1000}.{int(s) % 1000:03d}{tail}" for s in stakes]
+    rows = [("CAO DO THIET KE (m)", [f"1.{505 + (s - 1000) * 0.01:.2f}".replace(".", ",").replace(",", ".", 1) for s in stakes]), ("KHOANG CACH CONG DON (m)", total)]
+    result = read_pdf_profile(_table_pdf(rows, _places(stakes)))
+    assert result.length_m == 800 and result.stakes[0] == (0, 1505) and result.stakes[-1] == (800, 1513)
+
+
+def test_touching_curves_do_not_overlap_after_rounding(client: TestClient) -> None:
+    from app.drawing.sketch import ProfilePoint, vertical_points
+
+    keep = sample.VERTICES[:]
+    try:
+        for n in range(8):
+            a, b = 90 + 1.37 * n, 140.0 - 2.11 * n
+            first = 145.03 + 0.77 * n
+            sample.VERTICES[:] = [(0.0, 5.0, 0.0), (first, 8.2, a), (first + (a + b) / 2, 4.1, b), (420.0, 9.0, 0.0)]
+            stakes = [10.0 * i for i in range(43)]
+            points = profile_from_stakes([(s, round(sample.elevation(s), 3)) for s in stakes]).points
+            assert len(points) == 4
+            inner = [ProfilePoint(sta=p.sta, elev=p.elev, curve_length=p.curve_length) for p in points[1:-1]]
+            vertical_points(points[0].elev, points[-1].elev, inner, points[-1].sta)
+    finally:
+        sample.VERTICES[:] = keep

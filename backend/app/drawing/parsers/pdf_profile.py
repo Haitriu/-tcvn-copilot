@@ -7,6 +7,7 @@ dùng để kiểm chéo lý trình đọc được. Kết quả là đề xuấ
 import re
 from dataclasses import dataclass
 from itertools import pairwise
+from math import floor
 from typing import Literal
 
 import numpy as np
@@ -41,12 +42,17 @@ _PROFILE_TITLE = re.compile(r"\bTRAC\s+DOC\b|\bMAT\s+CAT\s+DOC\b|\bPROFILE\b")
 type Row = Literal["design", "chainage", "total", "step", "other"]
 #: Tên dòng sau khi bỏ dấu, viết hoa. Thứ tự có nghĩa: dòng cộng dồn cũng chứa chữ "khoảng cách".
 _ROWS: list[tuple[Row, re.Pattern[str]]] = [
-    ("design", re.compile(r"CAO DO (?:THIET KE|TK\b|DUONG DO|TIM DUONG(?!\s*(?:CU|HIEN)\b))|DESIGN (?:LEVEL|ELEVATION)|PROPOSED (?:LEVEL|ELEVATION)")),
+    ("design", re.compile(r"CAO DO (?:THIET KE|TK\b|DUONG DO|TIM DUONG(?!\s*(?:CU|HIEN|TU NHIEN)\b)|(?:MAT DUONG )?HOAN THIEN)|DESIGN (?:LEVEL|ELEVATION)|PROPOSED (?:LEVEL|ELEVATION)")),
     ("total", re.compile(r"(?:KHOANG CACH|CU LY|K/?C)[^A-Z]*(?:CONG DON|DON\b|TICH LUY)|CUMULATIVE")),
     ("step", re.compile(r"(?:KHOANG CACH|CU LY|K/?C)[^A-Z]*(?:LE\b|GIUA)|PARTIAL DISTANCE")),
     ("chainage", re.compile(r"LY TRINH|CHAINAGE|\bSTATION\b")),
     ("other", re.compile(r"CAO DO|TEN COC|^DOC\b|DO DOC|DOC DOC|DOAN THANG|DOAN CONG|DUONG CONG|SIEU CAO|KHOANG CACH|CU LY|LEVEL|GRADE|MUC SO SANH|CHENH CAO|DAO|DAP")),
 ]  # fmt: skip
+
+
+#: Tên dòng cao độ hiện trạng; chữ loại trừ có thể nằm ở dòng chữ thứ hai.
+_EXISTING = re.compile(r"TIM DUONG\s*(?:\(M\)\s*)?(?:CU|HIEN|TU NHIEN)\b")
+_THOUSANDS = re.compile(r"\d{1,3}(?:\.\d{3})+")
 
 
 class ProfileVertex(BaseModel):
@@ -138,17 +144,23 @@ def _row_titles(lines: list[tuple[str, BBox]]) -> list[tuple[Row, BBox]]:
     """Tên các dòng của bảng. Tên có thể xuống dòng nên thử ghép với dòng chữ ngay dưới."""
     found: list[tuple[Row, BBox]] = []
     used: set[int] = set()
-    joined = []
+    joined, existing = [], set()
+    named = [any(p.search(_plain(text)) for _, p in _ROWS) for text, _ in lines]
     for i, (text, box) in enumerate(lines):
         joined.append(((i,), _plain(text), box))
         for j, (below, lower) in enumerate(lines):
             tall = box[3] - box[1]
-            if i != j and 0 < box[1] - lower[1] < 2 * tall and min(box[2], lower[2]) > max(box[0], lower[0]):
+            # Dòng dưới tự nó đã là tên một dòng khác của bảng thì không phải phần xuống dòng.
+            if i != j and not named[j] and 0 < box[1] - lower[1] < 2 * tall and min(box[2], lower[2]) > max(box[0], lower[0]):
                 both = (min(box[0], lower[0]), lower[1], max(box[2], lower[2]), box[3])
                 joined.append(((i, j), f"{_plain(text)} {_plain(below)}", both))
+                if _EXISTING.search(joined[-1][1]):
+                    existing.add(i)
     for kind, pattern in _ROWS:
         for ids, text, box in joined:
             text = re.sub(r"\s+", " ", text)
+            if kind == "design" and existing & set(ids):
+                continue
             if not used & set(ids) and len(text) < 60 and pattern.search(text):
                 used.update(ids)
                 found.append((kind, box))
@@ -175,7 +187,9 @@ def _sheet(pg: pymupdf.Page) -> _Sheet | None:
         x, y = (x0 + x1) / 2, (y0 + y1) / 2
         kind, level, right = min(rows, key=lambda row: abs(row[1] - y))
         if abs(level - y) <= 0.75 * pitch and x0 >= right - 1:
-            cells.setdefault(kind, []).append(_Cell(x, y, text))
+            cells.setdefault(kind, []).append(_Cell(x, y, _tidy(text)))
+    if "total" in cells:
+        cells["total"] = _whole_metres(cells["total"])
     design = sorted((c for c in cells.get("design", []) if _NUMBER.fullmatch(c.text)), key=lambda c: c.x)
     try:
         sheet = _columns(pg.number + 1, lines, cells, design, max(levels))
@@ -183,6 +197,28 @@ def _sheet(pg: pymupdf.Page) -> _Sheet | None:
     except PdfPlanError as exc:
         raise PdfPlanError(str(exc), *_table(cells)) from None
     return sheet
+
+
+def _tidy(text: str) -> str:
+    """Dấu trừ kiểu chữ in thành dấu trừ thường; "1.505,00" thành "1505,00"."""
+    text = re.sub(r"^[\u2212\u2013](?=\d)", "-", text)
+    return text.replace(".", "") if re.fullmatch(r"[+-]?\d{1,3}(?:\.\d{3})+,\d+", text) else text
+
+
+def _whole_metres(cells: list[_Cell]) -> list[_Cell]:
+    """Dòng cộng dồn ghi "1.020" là 1020 m khi đọc như số lẻ thì cọc cách nhau chưa tới nửa mét hoặc lùi lại."""
+    dotted = [c for c in cells if _THOUSANDS.fullmatch(c.text)]
+    if not dotted:
+        return cells
+    fixed = [_Cell(c.x, c.y, c.text.replace(".", "")) if c in dotted else c for c in cells]
+
+    def steps(row: list[_Cell]) -> list[float]:
+        read = [v for c in sorted(row, key=lambda c: c.x) if (v := _chainage(c.text, "total")) is not None]
+        return [b - a for a, b in pairwise(read)]
+
+    as_written, as_thousands = steps(cells), steps(fixed)
+    wrong = not as_written or min(as_written) <= 0 or float(np.median(as_written)) < 0.5
+    return fixed if wrong and as_thousands and min(as_thousands) > 0 else cells
 
 
 def _table(cells: dict[Row, list[_Cell]]) -> tuple[Rows | None, list[dict]]:
@@ -219,18 +255,18 @@ def _columns(page: int, lines: list[tuple[str, BBox]], cells: dict[Row, list[_Ce
     x = np.array([c.x for c in design])
     if np.min(np.diff(x)) <= 0.5:
         raise PdfPlanError(f"Trang {page}: các số ở dòng cao độ thiết kế chồng lên nhau, không tách được cột.")
-    picked = _stations(cells, x)
+    picked = _stations(page, cells, x)
     if picked is None:
         raise PdfPlanError(
             f"Trang {page}: có cao độ thiết kế nhưng không ghép được lý trình hay khoảng cách cho từng cọc."
         )
-    sta, source = picked
+    sta, source, notes = picked
     # Dòng khác của bảng có số nằm ngoài các cột đã đọc nghĩa là còn cọc bị sót.
     spacing = float(np.median(np.diff(x)))
     numbers = [c.x for kind in ("total", "chainage", "step") for c in cells.get(kind, []) if _chainage(c.text, "total") is not None]
     if any(at < x[0] - 0.6 * spacing or at > x[-1] + 0.6 * spacing for at in numbers):
         raise PdfPlanError(f"Trang {page}: dòng cao độ thiết kế thiếu số ở đầu hoặc cuối so với các dòng khác.")
-    notes = _blanks(page, cells.get(source, []), source, x, sta) if source != "step" else []
+    notes += _blanks(page, cells.get(source, []), source, x, sta) if source != "step" else []
     if source == "step":
         checked = _agrees_with_totals(cells, x, sta)
     else:
@@ -286,6 +322,8 @@ def _blanks(page: int, cells: list[_Cell], kind: str, x: np.ndarray, sta: np.nda
     blank = [c.x for c in cells if _chainage(c.text, kind) is not None and np.min(np.abs(x - c.x)) > near]
     notes = []
     for i in sorted({int(np.searchsorted(x, at)) for at in blank}):
+        if i in (0, len(x)):
+            raise PdfPlanError(f"Trang {page}: dòng cao độ thiết kế thiếu số ở đầu hoặc cuối so với các dòng khác.")
         count = sum(int(np.searchsorted(x, at)) == i for at in blank)
         where = f"từ lý trình {sta[i - 1]:.2f} đến {sta[i]:.2f} m"
         if count > 1:
@@ -296,9 +334,12 @@ def _blanks(page: int, cells: list[_Cell], kind: str, x: np.ndarray, sta: np.nda
     return notes
 
 
-def _stations(cells: dict[Row, list[_Cell]], x: np.ndarray) -> tuple[np.ndarray, Literal["chainage", "total", "step"]] | None:
+def _stations(
+    page: int, cells: dict[Row, list[_Cell]], x: np.ndarray
+) -> tuple[np.ndarray, Literal["chainage", "total", "step"], list[str]] | None:
     """Lý trình của từng cột: ưu tiên số ghi đủ, rồi tới cộng khoảng cách lẻ."""
     near = 0.45 * float(np.min(np.diff(x)))
+    full: dict[Literal["chainage", "total"], np.ndarray] = {}
     for kind in ("chainage", "total"):
         values: list[float | None] = []
         read = [(c.x, v) for c in cells.get(kind, []) if (v := _chainage(c.text, kind)) is not None]
@@ -306,11 +347,38 @@ def _stations(cells: dict[Row, list[_Cell]], x: np.ndarray) -> tuple[np.ndarray,
             match = [v for cx, v in read if abs(cx - at) <= near]
             values.append(match[0] if len(match) == 1 else None)
         if all(v is not None for v in values):
-            return np.array(values, dtype=float), kind
+            full[kind] = np.array(values, dtype=float)
+    if len(full) == 2:
+        return _compared(page, full["chainage"], full["total"])
+    for kind, values in full.items():
+        return values, kind, []
     steps = sorted((c.x, _number(c.text)) for c in cells.get("step", []) if _NUMBER.fullmatch(c.text))
     if len(steps) == len(x) - 1 and all(a < cx < b for (cx, _), a, b in zip(steps, x, x[1:], strict=False)):
-        return np.concatenate([[0], np.cumsum([v for _, v in steps])]), "step"
+        return np.concatenate([[0], np.cumsum([v for _, v in steps])]), "step", []
     return None
+
+
+def _compared(
+    page: int, chainage: np.ndarray, total: np.ndarray
+) -> tuple[np.ndarray, Literal["chainage", "total"], list[str]]:
+    """Hai dòng cùng đủ số thì phải khớp nhau. Lý trình chỉ là tên cọc, chiều dài thật nằm ở dòng cộng dồn."""
+    off = (chainage - chainage[0]) - (total - total[0])
+    if np.max(np.abs(off)) <= 0.06:
+        return chainage, "chainage", []
+    if np.all(chainage == np.round(chainage)) and np.max(np.abs(off)) <= 1.01:
+        return chainage[0] + total - total[0], "chainage", []  # lý trình ghi tròn mét
+    jumps = np.flatnonzero(np.abs(np.diff(off)) > 0.06)
+    if len(jumps) == 1 and 0 < (k := int(jumps[0])) < len(off) - 2:
+        note = (
+            f"Trang {page}: lý trình nhảy {off[k + 1] - off[k]:+.2f} m giữa hai cọc {chainage[k]:.2f} và {chainage[k + 1]:.2f} "
+            "so với dòng cộng dồn (lý trình không liên tục). Khoảng cách lấy theo dòng cộng dồn."
+        )
+        return total, "total", [note]
+    i = int(jumps[0]) + 1 if len(jumps) else int(np.argmax(np.abs(off)))
+    raise PdfPlanError(
+        f"Trang {page}: từ cọc thứ {i + 1}, lý trình {chainage[i]:.2f} không khớp khoảng cách cộng dồn {total[i]:.2f} m. "
+        "Hãy kiểm tra bản vẽ, hoặc nhập trắc dọc bằng tay."
+    )
 
 
 def _chainage(text: str, kind: str) -> float | None:
@@ -466,18 +534,21 @@ def _fitted(
                 sta=round(v.sta, 2),
                 elev=round(v.elev, 3),
                 curve_length=v.curve_length and round(v.curve_length, 1),
-                curve_uncertainty=v.curve_sigma and round(2 * v.curve_sigma, 1),
+                curve_uncertainty=v.curve_sigma and round(min(2 * v.curve_sigma, v.curve_length or 0), 1),
                 radius_m=radius and round(radius, 0),
                 label_radius_m=label,
             )
         )
         name = f"Đỉnh tại {v.sta:.0f} m"
-        if v.curve_length and v.curve_sigma and 2 * v.curve_sigma > 0.1 * v.curve_length:
+        if v.curve_length and v.curve_sigma and 2 * v.curve_sigma > v.curve_length:
+            warnings.append(f"{name}: các cọc không đủ để biết chắc chiều dài cong đứng. Hãy đối chiếu với bản vẽ.")
+        elif v.curve_length and v.curve_sigma and 2 * v.curve_sigma > 0.1 * v.curve_length:
             warnings.append(f"{name}: chiều dài cong đứng chỉ chắc trong khoảng ± {2 * v.curve_sigma:.0f} m.")
         if label and radius and abs(radius - label) > max(0.05 * label, 2 * (v.curve_sigma or 0) / v.curve_length * radius):
             warnings.append(f"{name}: bán kính suy từ cao độ là {radius:.0f} m, bản vẽ ghi R={label:g}. Hãy kiểm tra lại.")
         elif label and not radius and 0 < k < len(line.vertices) - 1:
             warnings.append(f"{name}: bản vẽ ghi R={label:g} nhưng cọc quá thưa để thấy đường cong. Hãy tự nhập chiều dài.")
+    _part(points)
     return PdfProfileResult(
         pages=sorted(s.page for s in sheets),
         start_chainage=start if source != "step" else None,
@@ -488,6 +559,15 @@ def _fitted(
         source=source,
         warnings=warnings,
     )
+
+
+def _part(points: list[ProfileVertex]) -> None:
+    """Hai cong đứng chạm nhau thì làm tròn có thể thành chồng nhau vài xăng-ti-mét, và bảng đỉnh sẽ bị từ chối."""
+    for a, b in pairwise(points):
+        over = ((a.curve_length or 0) + (b.curve_length or 0)) / 2 - (b.sta - a.sta) + 0.005
+        if 0 < over <= 1:
+            longer = max((a, b), key=lambda p: p.curve_length or 0)
+            longer.curve_length = floor((longer.curve_length - 2 * over) * 10) / 10
 
 
 def _kink(sta: np.ndarray, elev: np.ndarray, vertices: list[float]) -> str | None:

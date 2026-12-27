@@ -29,6 +29,7 @@ _SURE = 50  # độ tin cậy của Tesseract, thang 100
 _DOUBT = 90  # số có độ tin cậy dưới mức này thì cắt riêng ra đọc lại
 _FIGURE = re.compile(r"[+-]?\d{1,5}([.,]\d{1,4})?|(KM)?\s*\d{1,4}\s*\+\s*\d{1,3}([.,]\d+)?")
 _FIGURES_ONLY = "tessedit_char_whitelist=0123456789.,+-xKkm"
+_LEVEL = re.compile(r"-?\d{1,5}(?:[.,]\d{1,4})?")
 _EDGE_DIRT = "|_'\"‘’“”`~:;°"
 
 
@@ -214,6 +215,7 @@ def _standing(image: np.ndarray) -> list[_Seen]:
     lying = np.rot90(image, -1)
     seen = _joined(_tesseract(lying, "eng"))
     seen = _again(lying, seen, lambda w: w.sure < _DOUBT or not _FIGURE.fullmatch(_plain(w.text)))
+    seen = [_signed(lying, w) for w in seen]
     good = [w for w in seen if w.sure >= _SURE and _FIGURE.fullmatch(_plain(w.text))]
     if len(good) < 3:
         return []
@@ -257,6 +259,8 @@ def _again(image: np.ndarray, seen: list[_Seen], doubtful: Callable[[_Seen], boo
         if len(inside) != 1 or not _FIGURE.fullmatch(_plain(inside[0].text)):
             continue
         old, new = seen[i], inside[0]
+        # Dấu trừ đã bị xóa cùng các mẩu vạch trước khi đọc lại, nên chỉ so chữ số; `_signed` xét dấu trên ảnh gốc.
+        old = _Seen(old.text.lstrip("-"), old.box, old.sure, old.line) if _LEVEL.fullmatch(old.text) else old
         if _FIGURE.fullmatch(_plain(old.text)) and _digits(old.text) != _digits(new.text):
             # Hai lần đọc ra hai số khác nhau: đọc lần thứ ba, phải có hai lần giống nhau mới tin.
             third = "".join(w.text for w in _tesseract(np.pad(crop, gap, constant_values=255), "eng", "7", _FIGURES_ONLY))
@@ -265,6 +269,27 @@ def _again(image: np.ndarray, seen: list[_Seen], doubtful: Callable[[_Seen], boo
         elif new.sure >= max(_SURE, old.sure):
             out[i] = _Seen(new.text, box, new.sure, old.line)
     return out
+
+
+def _signed(image: np.ndarray, w: _Seen) -> _Seen:
+    """Tesseract hay bỏ sót dấu trừ dù rất chắc về chữ số, nên tìm nét ngang ngắn ngay trước chữ số đầu trên ảnh."""
+    if not _LEVEL.fullmatch(w.text):
+        return w
+    x0, y0, x1, y1 = (int(v) for v in w.box)
+    tall = y1 - y0
+    left = max(0, x0 - round(0.9 * tall))
+    marks, _ = ndimage.label(image[y0:y1, left:x1] < 160, np.ones((3, 3)))
+    parts = [(c.start, c.stop, r.start, r.stop) for r, c in ndimage.find_objects(marks)]
+    first = min((a for a, _, c, d in parts if d - c >= 0.6 * tall and left + a >= x0 - 0.2 * tall), default=None)
+    if first is None:
+        return w
+    # Nét phải ngắn, mảnh, sát chữ số và nằm giữa chiều cao; mẩu vạch bảng thường dài hơn hoặc lệch hẳn.
+    minus = any(
+        0.15 * tall <= b - a <= 0.6 * tall and d - c <= 0.3 * tall and b - a > 1.3 * (d - c)
+        and 0 <= first - b <= 0.35 * tall and 0.35 * tall <= (c + d) / 2 <= 0.8 * tall
+        for a, b, c, d in parts
+    )  # fmt: skip
+    return _Seen(("-" if minus else "") + w.text.lstrip("-"), w.box, w.sure, w.line)
 
 
 def _digits(text: str) -> str:

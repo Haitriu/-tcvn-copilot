@@ -223,3 +223,45 @@ def test_unread_level_with_only_partial_distances_keeps_the_chainages(monkeypatc
     stakes = caught.value.stakes
     assert [s for s, _ in stakes] == [pytest.approx(s, abs=0.02) for s in CLEAR]
     assert [i for i, (_, z) in enumerate(stakes) if z is None] == [20]
+
+
+def _figure(*marks: tuple[int, int, int, int]) -> np.ndarray:
+    """Ảnh trắng có một "chữ số" đen cao 20 điểm ở cột 60 và các nét (x0, y0, x1, y1)."""
+    image = np.full((60, 120), 255, np.uint8)
+    for x0, y0, x1, y1 in ((60, 20, 72, 40), *marks):
+        image[y0:y1, x0:x1] = 0
+    return image
+
+
+@pytest.mark.parametrize(
+    ("marks", "read", "expected"),
+    [
+        ([(51, 31, 57, 33)], "2.00", "-2.00"),  # nét ngắn sát chữ số: dấu trừ bị bỏ sót
+        ([(51, 31, 57, 33)], "-2.00", "-2.00"),
+        ([], "2.00", "2.00"),
+        ([], "-2.00", "2.00"),  # đọc ra dấu mà trên ảnh không có nét nào
+        ([(30, 31, 57, 33)], "2.00", "2.00"),  # mẩu vạch bảng, dài hơn dấu trừ
+        ([(51, 21, 57, 23)], "2.00", "2.00"),  # nét ở ngang đầu chữ số
+        ([(51, 31, 57, 33)], "C12", "C12"),
+    ],
+)
+def test_minus_sign_is_looked_for_on_the_image(marks: list, read: str, expected: str) -> None:
+    seen = _Seen(read, (60, 20, 100, 40), 96, (1, 1, 1))
+    assert scan_text._signed(_figure(*marks), seen).text == expected
+
+
+@pytest.mark.skipif(not available(), reason="máy không có Tesseract")
+def test_real_reading_of_levels_below_zero() -> None:
+    keep = profile_sample.VERTICES[:]
+    try:
+        profile_sample.VERTICES[:] = [(s, z - 6.9, c) for s, z, c in keep]  # thấp hơn nữa thì đường đỏ đè lên bảng số
+        data = _scan(_pdf({}), dpi=200)
+        try:
+            read = read_pdf_profile(data).stakes
+        except PdfPlanError as refused:  # vài chữ số mờ thì để trống cho người dùng điền
+            read = refused.stakes
+        sure = [(sta, z) for sta, z in read if sta is not None and z is not None]
+        assert len(sure) >= 44 and sum(z < 0 for _, z in sure) >= 15
+        assert all(z == round(profile_sample.elevation(sta), 2) for sta, z in sure)
+    finally:
+        profile_sample.VERTICES[:] = keep
