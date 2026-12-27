@@ -22,7 +22,8 @@ from math import cos, radians, sin
 import numpy as np
 import trimesh
 
-from app.drawing.corridor import _GROUPS, XYZ, _crossfall, corridor_origin
+from app.drawing.corridor import XYZ, corridor_origin
+from app.drawing.corridor import half_section as _half
 from app.drawing.geo import to_wgs84
 from app.drawing.geometry import elev_at, point_at, tangent_at
 from app.drawing.models import RoadModel, TypicalSection
@@ -86,21 +87,6 @@ def _section_at(road: RoadModel, sta: float) -> TypicalSection:
         if section.sta_from <= sta <= section.sta_to:
             return section.at(sta)
     raise BridgeBuildError(f"Thiếu mặt cắt điển hình tại lý trình {sta:g}, không biết bề rộng mặt cầu.")
-
-
-def _half(road: RoadModel, section: TypicalSection, sta: float, side: str) -> tuple[float, float]:
-    """Bề rộng và độ chênh cao tại mép ngoài của một phía, theo đúng cách thân đường cộng dồn phần tử."""
-    pct = _crossfall(road, sta, side)
-    width = drop = 0.0
-    for element in sorted(section.elements, key=lambda e: e.side != "center"):
-        if element.side not in ("center", "both", side) or element.name not in _GROUPS:
-            continue
-        w = element.width * (element.count or 1)
-        if element.side == "center":
-            w /= 2
-        width += w
-        drop += w * (pct if pct is not None else element.slope_pct or 0) / 100
-    return width, drop
 
 
 def _frame(road: RoadModel, sta: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

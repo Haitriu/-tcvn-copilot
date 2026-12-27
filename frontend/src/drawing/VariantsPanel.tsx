@@ -22,7 +22,7 @@ interface Found {
   earthwork: Earthwork | null; variant_earthworks: (Earthwork | null)[];
   surface_m2: number | null; variant_surfaces: (number | null)[];
   search_lines: { coordinates: Position[] }[]; search_reach_m: number;
-  bridge_revision: string | null; variant_bridge_warnings: string[][];
+  bridge_revision: string | null; digest: string; variant_bridge_warnings: string[][];
 }
 interface Revision { id: string; filename: string; created_at: string; current: boolean }
 
@@ -148,7 +148,7 @@ export function VariantsPanel({ id, active, mode, profile, busy, onPreview, onHo
   function apply(rank: number) {
     if (!found) return;
     return run("Đang tạo phiên bản mới…", async () => {
-      await postJson(base + "/variants/apply", { revision: found.data.revision, rank, request: found.request, bridge_revision: found.data.bridge_revision });
+      await postJson(base + "/variants/apply", { revision: found.data.revision, rank, request: found.request, bridge_revision: found.data.bridge_revision, digest: found.data.digest });
       if (!alive.current) return;
       onPreview(null);
       await onChanged(false);

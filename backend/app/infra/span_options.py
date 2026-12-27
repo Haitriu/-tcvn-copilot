@@ -70,13 +70,16 @@ def _depth_rule(form: BridgeForm) -> list[tuple[float, float]]:
 
 
 def _depth(points: list[tuple[float, float]], length: float) -> float:
+    """Chiều cao dầm làm tròn lên 5 cm, nhưng không vượt dầm đã khai của nhịp dài bằng hoặc hơn."""
+    known = next((depth for at, depth in points if length <= at), None)
     if length <= points[0][0]:
         value = points[0][1]
     elif length >= points[-1][0]:
         value = points[-1][1] * length / points[-1][0]
     else:
         value = next(h + (k - h) * (length - a) / (b - a) for (a, h), (b, k) in pairwise(points) if a <= length <= b)
-    return ceil(value / 0.05 - 1e-6) * 5 / 100
+    rounded = ceil(value / 0.05 - 1e-6) * 5 / 100
+    return rounded if known is None else min(rounded, known)
 
 
 def _split(total: float, count: int) -> list[float]:

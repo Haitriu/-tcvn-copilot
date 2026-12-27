@@ -5,6 +5,7 @@ from math import ceil, hypot
 
 import numpy as np
 
+from app.drawing.corridor import edges_at
 from app.drawing.geometry import elev_at, point_at
 from app.drawing.models import RoadModel
 from app.drawing.pipeline import LocalStorage
@@ -45,13 +46,16 @@ class HeldBridge:
         return min(a, b), max(a, b)
 
     def drift(self, model: RoadModel) -> tuple[float, float]:
-        """Độ lệch lớn nhất của tim cầu trên mặt bằng và về cao độ (m)."""
+        """Độ lệch lớn nhất của cầu trên mặt bằng và về cao độ (m), xét cả tim và hai mép."""
         plan = height = 0.0
         for sta in self.stations():
             new = self.station_on(model, sta)
             (x0, y0), (x1, y1) = point_at(self.road, sta), point_at(model, new)
             plan = max(plan, hypot(x1 - x0, y1 - y0))
-            height = max(height, abs(elev_at(model, new) - elev_at(self.road, sta)))
+            rise = elev_at(model, new) - elev_at(self.road, sta)
+            height = max(height, abs(rise))
+            for (w0, d0), (w1, d1) in zip(edges_at(self.road, sta) or [], edges_at(model, new) or [], strict=False):
+                plan, height = max(plan, abs(w1 - w0)), max(height, abs(rise + d1 - d0))
         return plan, height
 
 

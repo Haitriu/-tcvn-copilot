@@ -83,6 +83,16 @@ def test_longer_span_needs_the_users_permission_and_longer_piles() -> None:
     assert all(o.pier_pile_m >= 20 and o.abutment_pile_m >= 20 for o in _find().options)
 
 
+def test_declared_depth_off_the_5_cm_grid_is_accepted() -> None:
+    form = _form()
+    for span in form["spans"]:
+        span["deck_depth"] = 1.62
+    found = _find(form, depth=1.62)
+    assert found.options and {d for o in found.options for d in o.depths} == {1.62}
+    form["spans"][1]["deck_depth"] = 2.02
+    assert max(max(o.spans) for o in _find(form, depth=2.02).options) == 50
+
+
 def test_longer_span_never_gets_a_shallower_girder() -> None:
     form = _form()
     for span, depth in zip(form["spans"], (2.2, 2.0, 2.2), strict=True):  # nhịp 30 m đang khai dầm cao hơn nhịp 50 m

@@ -16,7 +16,7 @@ ngưỡng mới). Các trọng số và thang chuẩn hóa độ lệch là gi�
 
 from cmath import exp, phase
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import pairwise
 from math import ceil, floor, isfinite, log, pi
 from typing import Literal
@@ -32,6 +32,7 @@ from pydantic import (
 )
 
 from app.drawing.checks import Evaluation, evaluate
+from app.drawing.corridor import edges_at
 from app.drawing.geometry import elev_at, point_at
 from app.drawing.geometry.tangents import (
     ANGLE_TOLERANCE_RAD,
@@ -449,10 +450,11 @@ def _build(search: _Search, state: dict[str, float]) -> tuple[RoadModel, Callabl
             curves = _curves(search, state)
             frame = _frame(search, state)
             elements = rebuild(model, frame, curves)
-            mapping = station_map(model, search.frame, search.frame.curves, curves, frame)
+            inner = station_map(model, search.frame, search.frame.curves, curves, frame)
         except TangentError:
             return None
         model = with_horizontal(model, elements)
+        mapping = _to_ends(inner, search.model, model)
         if not _continuous_ok(model, search.frame):
             return None
     alignment = model.alignment
@@ -485,6 +487,23 @@ def _build(search: _Search, state: dict[str, float]) -> tuple[RoadModel, Callabl
     return model, mapping
 
 
+def _to_ends(inner: Callable[[float], float], old: RoadModel, new: RoadModel) -> Callable[[float], float]:
+    """Hai đầu tuyến ánh xạ đúng vào hai đầu mới, vì hụt 1e-9 m cũng làm điểm cuối thiếu trắc dọc và mặt cắt.
+
+    Phần trắc dọc vẽ vượt quá tuyến giữ nguyên khoảng cách tới đầu tuyến.
+    """
+    (a, b), (c, d) = ((m.alignment.start_station, m.alignment.start_station + _length(m)) for m in (old, new))
+
+    def mapping(sta: float) -> float:
+        if sta <= a + 1e-6:
+            return c if abs(sta - a) <= 1e-6 else c + sta - a
+        if sta >= b - 1e-6:
+            return d if abs(sta - b) <= 1e-6 else d + sta - b
+        return inner(sta)
+
+    return mapping
+
+
 def _continuous_ok(model: RoadModel, frame: TangentFrame) -> bool:
     if abs(complex(*model.alignment.horizontal[0].start) - frame.start) > POSITION_TOLERANCE_M:
         return False
@@ -507,8 +526,16 @@ def _fixed_ok(search: _Search, model: RoadModel, mapping: Callable[[float], floa
             x1, y1 = point_at(model, new)
             if abs(complex(x1 - x0, y1 - y0)) > tolerance:
                 return False
-            if has_profile and abs(elev_at(model, new) - elev_at(original, sta)) > tolerance:
+            rise = elev_at(model, new) - elev_at(original, sta) if has_profile else 0.0
+            if abs(rise) > tolerance:
                 return False
+            # Siêu cao hoặc đoạn vuốt nối dời theo đường cong kề có thể làm nghiêng, nới mặt đường ở đây.
+            was, now = edges_at(original, sta), edges_at(model, new)
+            if (was is None) != (now is None):
+                return False
+            for (w0, d0), (w1, d1) in zip(was or [], now or [], strict=True):
+                if max(abs(w1 - w0), abs(rise + d1 - d0)) > tolerance:
+                    return False
         except ValueError:
             return False
     return True
@@ -816,6 +843,23 @@ def _variant(search: _Search, rank: int, base: _Scored, best: _Scored) -> Varian
     )
 
 
+def _reprice(found: list[_Scored], cost: Callable[[RoadModel], float | None]) -> list[_Scored]:
+    """Tính lại chi phí bằng phép đo kỹ; bỏ phương án chỉ rẻ hơn nhờ sai số của phép đo thưa. Bản gốc đứng đầu."""
+    priced = []
+    for item in found:
+        value = cost(item.model)
+        if value is not None:
+            priced.append(replace(item, cost=value))
+        elif item is found[0]:
+            return found[:1]
+    kept = priced[:1]
+    for item in priced[1:]:
+        rivals = [p for p in priced if p.key[:2] == item.key[:2] and p.deviation < item.deviation - 1e-12]
+        if all(p.cost - item.cost >= _COST_MIN_GAIN * p.cost for p in rivals):
+            kept.append(item)
+    return kept
+
+
 def search(
     model: RoadModel,
     rules: Sequence[Rule],
@@ -826,11 +870,13 @@ def search(
     max_variants: int = 3,
     houses: Callable[[RoadModel], int | None] | None = None,
     cost: Callable[[RoadModel], float | None] | None = None,
+    fine_cost: Callable[[RoadModel], float | None] | None = None,
 ) -> Proposal:
     """Tìm biến thể theo coordinate descent tất định; mỗi lần chạy bộ luật tính một đơn vị `budget`.
 
     `houses` đếm nhà chạm mặt đường của một mô hình; chỉ dùng để phân hạng khi điểm vi phạm bằng nhau.
     `cost` ước tính chi phí; chỉ dùng để phân hạng khi điểm vi phạm và số nhà bằng nhau.
+    `fine_cost` tính kỹ hơn nhưng chậm, dùng để xếp lại các phương án cuối cùng.
     """
     if budget < 1:
         raise ValueError("budget phải ít nhất 1 lần chạy kiểm")
@@ -889,6 +935,9 @@ def search(
             for index in movable:
                 improved |= step(_shift_states(run, index, current))
     # Giữ các phương án không bị trội theo (điểm vi phạm, số nhà, chi phí, độ lệch), tốt nhất trước.
+    if fine_cost and len(accepted) > 1:
+        accepted = _reprice(accepted, fine_cost)
+        base = accepted[0]
     better = [s for s in accepted[1:] if s.key[:3] < base.key[:3]]
     frontier = []
     for s in sorted(better, key=lambda s: s.key):

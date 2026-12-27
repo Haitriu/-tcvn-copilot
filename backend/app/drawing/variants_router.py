@@ -1,6 +1,7 @@
 """API đề xuất biến thể tuyến (G5). Tìm phương án không ghi gì; áp dụng thì tạo phiên bản mới."""
 
 from collections.abc import Callable
+from hashlib import sha256
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
@@ -81,6 +82,7 @@ class VariantsResult(Proposal):
     search_lines: list[LineString]
     search_reach_m: float
     bridge_revision: str | None = None  # phiên bản cầu lúc tìm; gửi lại khi áp dụng
+    digest: str  # dấu của các phương án; gửi lại khi áp dụng
     variant_bridge_warnings: list[list[str]] = Field(default_factory=list)  # cầu bị xê dịch thế nào, theo từng phương án
 
 
@@ -105,6 +107,7 @@ class ApplyRequest(BaseModel):
     rank: int = Field(ge=1, le=10)
     request: VariantRequest = Field(default_factory=VariantRequest)
     bridge_revision: str | None = Field(None, description="Phiên bản cầu lúc tìm phương án.")
+    digest: str | None = Field(None, description="Dấu của các phương án đã hiện. Có thì phải khớp mới áp dụng.")
 
 
 class VariantApplied(BaseModel):
@@ -141,13 +144,14 @@ def _skip(model: RoadModel, bridges: list[HeldBridge]) -> list[tuple[float, floa
 
 
 def _cost(
-    settings: Settings, model: RoadModel, prices: Prices, bridges: list[HeldBridge]
+    settings: Settings, model: RoadModel, prices: Prices, bridges: list[HeldBridge], *, fine: bool = False
 ) -> Callable[[RoadModel], float | None]:
     try:
         dem = DEM(settings.drawing_dem_path or DEFAULT_DEM)
     except (OSError, ValueError) as exc:
         raise ValueError("chưa có địa hình, nên chưa chọn được theo chi phí") from exc
-    step = max(20, sum(e.length for e in model.alignment.horizontal) / 60)  # thưa hơn bảng kết quả để tìm nhanh
+    # Lúc tìm thì đo thưa cho nhanh; `fine` dùng đúng bước của bảng kết quả.
+    step = 20 if fine else max(20, sum(e.length for e in model.alignment.horizontal) / 60)
 
     def cost(candidate: RoadModel) -> float | None:
         volume = earthwork(candidate, dem, step, _skip(candidate, bridges))
@@ -184,7 +188,13 @@ def _propose(
         max_variants=request.max_variants,
         houses=house_counter(model, request.houses) if request.houses else None,
         cost=_cost(settings, model, request.prices, bridges) if request.prices else None,
+        fine_cost=_cost(settings, model, request.prices, bridges, fine=True) if request.prices else None,
     )
+
+
+def _digest(proposal: Proposal) -> str:
+    """Dấu của đúng các phương án đã hiện, gồm cả thiết lập dự án nằm trong từng mô hình."""
+    return sha256("\n".join(v.model.model_dump_json() for v in proposal.variants).encode()).hexdigest()
 
 
 def _m(value: float) -> str:
@@ -267,6 +277,7 @@ def propose_variants(
         search_lines=[search_line(m) for m in (model, *(v.model for v in proposal.variants))],
         search_reach_m=search_reach([model]),
         bridge_revision=bridge,
+        digest=_digest(proposal),
         variant_bridge_warnings=[_bridge_warnings(bridges, v.model) for v in proposal.variants],
         **proposal.model_dump(),
     )
@@ -315,6 +326,8 @@ def apply_variant(
         proposal = _propose(settings, model, body.request, bridge, bridges)
     except ValueError as exc:
         raise HTTPException(422, f"Không tìm được phương án: {exc}") from exc
+    if body.digest is not None and body.digest != _digest(proposal):
+        raise HTTPException(409, "Thiết lập dự án đã đổi nên phương án không còn như lúc hiện. Hãy tìm lại phương án.")
     chosen = next((v for v in proposal.variants if v.rank == body.rank), None)
     if chosen is None:
         raise HTTPException(404, "Không có phương án với thứ hạng này.")
