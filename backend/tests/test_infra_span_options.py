@@ -151,6 +151,42 @@ def test_shorter_bridge_keeps_the_far_ends_and_the_road_clear() -> None:
     assert "đắp cao và dài hơn" in " ".join(found.notes)
 
 
+def test_too_tall_wall_gives_a_longer_bridge() -> None:
+    now = _find().current
+    limit = now.wall_m - 1
+    found = _find(wall=limit)
+    road, joined = _road(), " ".join(found.notes)
+    assert found.options and "kéo dài ra" in joined and "ngắn hơn" not in joined.lower().replace("ngắn hơn thì không giảm", "")
+    for o in found.options:
+        end = o.sta_from + sum(o.spans)
+        assert sum(o.spans) > TOTAL + 1 and o.wall_m <= limit + 0.006
+        assert (o.sta_from - o.approach_start_m, end + o.approach_end_m) == pytest.approx((START - 60, START + TOTAL + 60), abs=1e-6)
+        # Dài vừa đủ: lùi vào nửa mét ở đầu cao hơn thì khối đắp lại vượt mức.
+        assert max(elev_at(road, o.sta_from + 0.5), elev_at(road, end - 0.5)) - 6 > limit
+        for joint in list(accumulate(o.spans))[:-1]:
+            assert o.sta_from + joint + CAP / 2 <= 288 + 1e-6 or o.sta_from + joint - CAP / 2 >= 312 - 1e-6
+    longest = max(found.options, key=lambda o: o.pier_pile_m)
+    assert longest.volumes == pytest.approx(_volumes(_applied(longest)), abs=0.002)
+
+
+def test_one_tall_end_moves_out_while_the_other_may_move_in() -> None:
+    form, road = _form(sta_from=START - 20), _road()
+    low, high = (elev_at(road, s) - 6 for s in (START - 20, START - 20 + TOTAL))
+    limit = high - 0.5
+    assert low < limit
+    found = _find(form, wall=limit)
+    assert all(o.wall_m <= limit + 0.006 for o in found.options)
+    ends = [(o.sta_from, o.sta_from + sum(o.spans)) for o in found.options]
+    assert min(b for _, b in ends) > START - 20 + TOTAL + 1 and max(a for a, _ in ends) > START - 20
+
+
+def test_wall_that_cannot_be_lowered_is_said_not_hidden() -> None:
+    for form, wall in ((_form(), 0.01), (_form(approach_start=None), 1.0)):
+        found = _find(form, wall=wall)
+        assert "Không hạ được khối đắp" in " ".join(found.notes)
+        assert {round(sum(o.spans), 2) for o in found.options} == {TOTAL}
+
+
 def test_tall_wall_stops_at_the_road_below() -> None:
     ends = [(o.sta_from, o.sta_from + sum(o.spans)) for o in _find(wall=20).options]
     assert max(a for a, _ in ends) == pytest.approx(286) and min(b for _, b in ends) == pytest.approx(314)

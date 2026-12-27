@@ -84,7 +84,7 @@ function SpanFinder({ id, form, rates, onUse }: { id: string; form: BridgeDeclar
     <Num label="Dầm cao tối đa" step={.1} value={given.depth_max} onChange={depth_max => setGiven({ ...given, depth_max })}/>
     <p className="studio-hint">Dầm cao hơn thì được nhịp dài hơn, nhưng tĩnh không giảm đúng phần tăng thêm.</p>
     {(form.approach_start || form.approach_end) && <><Num label="Đắp cao tối đa ở đầu cầu" step={.5} min={0} value={given.wall_max} onChange={wall_max => setGiven({ ...given, wall_max })}/>
-      <p className="studio-hint">Để 0 thì giữ nguyên chiều dài cầu. Nhập số mét thì hệ thống thử thêm cầu ngắn hơn, phần bỏ đi thay bằng cầu dẫn đắp đất.
+      <p className="studio-hint">Để 0 thì giữ nguyên chiều dài cầu. Nhập số mét thì hệ thống thử đổi chiều dài cầu: ngắn lại nếu còn được đắp cao thêm, dài ra nếu khối đắp đang cao quá mức này.
         {found && ` Hiện khối đắp cao ${vn(found.data.current.wall_m)} m ở đầu cầu.`}</p></>}
     <button type="button" className="p" disabled={busy || !!missing.length || !form.pier} onClick={() => void find()}>{busy ? "Đang thử…" : "Tìm cách chia nhịp"}</button>
     {!form.pier ? <p className="msg info">Cần khai báo trụ trước.</p> : missing.length > 0 &&
@@ -95,7 +95,7 @@ function SpanFinder({ id, form, rates, onUse }: { id: string; form: BridgeDeclar
       <p>{!ranked.length ? "Không có cách chia nào khác hợp với số liệu này." : cost(ranked[0]) < before! - 1 ? `Đã thử ${ranked.length} cách. Bản lúc tìm: ${money(before!)}.`
         : `Đã thử ${ranked.length} cách, không cách nào rẻ hơn bản lúc tìm (${money(before!)}).`}</p>
       <ul className="studio-versions">{shown.map(l => <li key={l.sta_from + ":" + l.spans.join()} data-testid="span-option">
-        <span>{spell(l.spans)}<small>{money(cost(l))}, {difference(cost(l) - before!)}{length(l) < length(found.data.current) - .05 && ` · cầu dài ${vn(length(l))} m, đắp cao ${vn(l.wall_m)} m`} · dầm cao {[...new Set(l.depths)].map(d => vn(d)).join(" và ")} m
+        <span>{spell(l.spans)}<small>{money(cost(l))}, {difference(cost(l) - before!)}{Math.abs(length(l) - length(found.data.current)) > .05 && ` · cầu dài ${vn(length(l))} m, đắp cao ${vn(l.wall_m)} m`} · dầm cao {[...new Set(l.depths)].map(d => vn(d)).join(" và ")} m
           {l.pier_pile_m !== null && l.pier_pile_m !== found.data.current.pier_pile_m && ` · cọc trụ ${vn(l.pier_pile_m)} m`}
           {l.abutment_pile_m !== null && l.abutment_pile_m !== found.data.current.abutment_pile_m && ` · cọc mố ${vn(l.abutment_pile_m)} m`}</small></span>
         <button type="button" disabled={stale} aria-label={"Dùng " + spell(l.spans)} onClick={() => use(apply(found.form, l))}>Dùng</button></li>)}</ul>
