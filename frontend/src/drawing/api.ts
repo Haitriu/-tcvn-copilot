@@ -282,6 +282,8 @@ export interface PdfProfile {
 }
 /** Một cọc trong bảng trắc dọc: lý trình, cao độ thiết kế. null là số không đọc được. */
 export type Stake = [number | null, number | null];
+/** Chỗ đáng ngờ trong bảng: chính cọc `row`, hoặc có thể thiếu cọc ngay trước, ngay sau nó. */
+export interface StakeHint { row: number; kind: "row" | "before" | "after"; text: string }
 /** Tính lại đỉnh trắc dọc từ bảng cọc người dùng đã sửa. Máy chủ không lưu gì. */
 export function fitStakes(id: string, stakes: [number, number][], signal: AbortSignal) {
   return request<PdfProfile>(`${root}/${id}/profile-stakes`, { method: "POST", body: JSON.stringify({ stakes }), signal });

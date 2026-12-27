@@ -78,10 +78,14 @@ type Selection = Literal["layer", "style", "longest", "trace"]
 class PdfPlanError(ValueError):
     """PDF không đọc được hoặc tham số không hợp lệ."""
 
-    def __init__(self, message: str, stakes: list[tuple[float | None, float | None]] | None = None) -> None:
+    def __init__(
+        self, message: str, stakes: list[tuple[float | None, float | None]] | None = None, hints: list[dict] | None = None
+    ) -> None:
         super().__init__(message)
         #: Bảng trắc dọc đọc được tới lúc báo lỗi (lý trình, cao độ), None ở số không đọc được. Để người dùng sửa.
         self.stakes = stakes
+        #: Chỗ đáng ngờ trong bảng đó, xem `stake_hints.StakeHint`.
+        self.hints = hints or []
 
 
 class PdfBusyError(PdfPlanError):
@@ -880,7 +884,7 @@ def _child_main() -> None:
             sha = hashlib.sha256(data).hexdigest()
             reply = _open(data, o.page, lambda doc: _read(doc, sha, o)).model_dump_json().encode()
     except PdfPlanError as exc:
-        reply = b"!" + json.dumps({"message": str(exc), "stakes": exc.stakes}).encode()
+        reply = b"!" + json.dumps({"message": str(exc), "stakes": exc.stakes, "hints": exc.hints}).encode()
     with os.fdopen(output, "wb") as stream:
         stream.write(reply)
 

@@ -27,6 +27,7 @@ from app.drawing.parsers.pdf import (
 )
 from app.drawing.parsers.pdf_profile import PdfProfileResult, profile_from_stakes, read_pdf_profile
 from app.drawing.parsers.pdf_section import PdfSectionResult, read_pdf_section
+from app.drawing.parsers.stake_hints import StakeHint
 from app.drawing.pdf_confirm import PdfConfirmation, PlacedPlan, build_confirmed
 from app.drawing.router import record_upload
 from app.infra.models import InfraModel
@@ -88,6 +89,7 @@ class ProfileStakes(BaseModel):
 class UnfinishedProfile(BaseModel):
     detail: str
     stakes: list[tuple[float | None, float | None]] | None = None  # None trong ô là số không đọc được
+    hints: list[StakeHint] = []  # chỗ đáng ngờ trong bảng, chỉ để biết nên so chỗ nào trước
 
 
 @router.post("/projects/{id}/profile-stakes", dependencies=_WRITE, responses={422: {"model": UnfinishedProfile}})
@@ -101,8 +103,8 @@ def fit_profile_stakes(id: str, body: ProfileStakes, settings: _SETTINGS) -> Pdf
         return profile_from_stakes(body.stakes)
     except PdfBusyError as exc:
         raise HTTPException(503, str(exc)) from exc
-    except PdfPlanError as exc:
-        raise HTTPException(422, str(exc)) from exc
+    except PdfPlanError as exc:  # không gửi lại bảng, vì người dùng đang giữ đúng bảng đó
+        return JSONResponse(UnfinishedProfile(detail=str(exc), hints=exc.hints).model_dump(), 422)
 
 
 @router.post("/projects/{id}/pdf-profile", dependencies=_WRITE, responses={422: {"model": UnfinishedProfile}})
@@ -116,7 +118,7 @@ def read_pdf_profile_upload(
     except PdfBusyError as exc:
         raise HTTPException(503, str(exc)) from exc
     except PdfPlanError as exc:
-        return JSONResponse(UnfinishedProfile(detail=str(exc), stakes=exc.stakes).model_dump(), 422)
+        return JSONResponse(UnfinishedProfile(detail=str(exc), stakes=exc.stakes, hints=exc.hints).model_dump(), 422)
 
 
 @router.post("/projects/{id}/pdf-section", dependencies=_WRITE)

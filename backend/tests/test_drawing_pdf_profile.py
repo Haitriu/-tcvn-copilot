@@ -280,6 +280,19 @@ def test_a_refused_table_comes_back_for_the_user_to_correct() -> None:
     assert _refused((SAMPLE_DIR / "binh_do_mau_gia.pdf").read_bytes()) is None
 
 
+def test_a_refused_table_says_where_a_stake_may_be_missing() -> None:
+    at = STAKES.index(620)
+
+    def lose_column(doc) -> None:
+        _blank(620)(doc)
+        _swap("620.00", "")(doc)
+
+    with pytest.raises(PdfPlanError) as caught:
+        read_pdf_profile(_pdf({"rows": ("design", "total", "step")}, edit=lose_column))
+    assert len(caught.value.stakes) == len(STAKES) - 1
+    assert [(h["row"], h["kind"]) for h in caught.value.hints] == [(at - 1, "after")]
+
+
 def test_table_with_only_partial_distances_is_added_up() -> None:
     stakes = _refused(_pdf({"rows": ("design", "step")}, edit=_swap("11.55", "14.55")))
     assert [s for s, _ in stakes] == [pytest.approx(s, abs=0.02) for s in STAKES]
@@ -316,8 +329,10 @@ def test_api_returns_the_table_and_refits_it(client: TestClient) -> None:
     refused = client.post(url + "/pdf-profile", files={"file": ("td.pdf", data, "application/pdf")})
     assert refused.status_code == 422 and "cọc thứ 34" in refused.json()["detail"]
     stakes = refused.json()["stakes"]
+    assert [(h["row"], h["kind"]) for h in refused.json()["hints"]] == [(33, "row")]
     again = client.post(url + "/profile-stakes", json={"stakes": stakes})
     assert again.status_code == 422 and "cọc thứ 34" in again.json()["detail"]
+    assert [h["row"] for h in again.json()["hints"]] == [33]
     stakes[33][1] = 11.55
     fitted = client.post(url + "/profile-stakes", json={"stakes": stakes})
     assert fitted.status_code == 200 and len(fitted.json()["points"]) == 4

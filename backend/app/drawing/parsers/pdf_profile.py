@@ -26,6 +26,7 @@ from app.drawing.parsers.pdf import (
     _turned,
     no_text,
 )
+from app.drawing.parsers.stake_hints import Rows, odd_levels, table_hints
 from app.drawing.viet_fonts import page_text
 from pydantic import BaseModel
 
@@ -180,18 +181,18 @@ def _sheet(pg: pymupdf.Page) -> _Sheet | None:
         sheet = _columns(pg.number + 1, lines, cells, design, max(levels))
         _check(sheet)
     except PdfPlanError as exc:
-        raise PdfPlanError(str(exc), _table(cells)) from None
+        raise PdfPlanError(str(exc), *_table(cells)) from None
     return sheet
 
 
-def _table(cells: dict[Row, list[_Cell]]) -> list[tuple[float | None, float | None]] | None:
+def _table(cells: dict[Row, list[_Cell]]) -> tuple[Rows | None, list[dict]]:
     """Các cột của bảng như đọc được, kể cả cột thiếu số, để người dùng sửa thay vì nhập lại từ đầu."""
     levels = [(c.x, _number(c.text) if c.text != UNREADABLE else None) for c in cells.get("design", []) if _NUMBER.fullmatch(c.text) or c.text == UNREADABLE]
     kind = max(("chainage", "total"), key=lambda k: sum(_chainage(c.text, k) is not None for c in cells.get(k, [])))
     places = [(c.x, _chainage(c.text, kind)) for c in cells.get(kind, []) if c.text == UNREADABLE or _chainage(c.text, kind) is not None]
     at = sorted(x for x, _ in levels)
     if len(at) < 3 or min(b - a for a, b in pairwise(at)) <= 0.5:
-        return None
+        return None, []
     near = 0.45 * min(b - a for a, b in pairwise(at))
     at = sorted([*at, *(x for x, _ in places if min(abs(x - other) for other in at) > near)])
 
@@ -204,7 +205,7 @@ def _table(cells: dict[Row, list[_Cell]]) -> list[tuple[float | None, float | No
     if not places and len(steps) == len(at) - 1 and all(a < x < b for (x, _), a, b in zip(steps, at, at[1:], strict=False)):
         total = [0.0, *np.cumsum([v for _, v in steps]).round(3).tolist()]
         rows = [(s, z) for s, (_, z) in zip(total, rows, strict=True)]
-    return rows
+    return rows, [h.model_dump() for h in table_hints(rows, at, steps)]
 
 
 def _columns(page: int, lines: list[tuple[str, BBox]], cells: dict[Row, list[_Cell]], design: list[_Cell], top: float) -> _Sheet:
@@ -420,7 +421,8 @@ def _result(
     try:
         return _fitted(sheets, sta, elev, decimals, source, warnings, strict)
     except PdfPlanError as exc:
-        raise PdfPlanError(str(exc), list(zip(sta.tolist(), elev.tolist(), strict=True))) from None
+        rows: Rows = list(zip(sta.tolist(), elev.tolist(), strict=True))
+        raise PdfPlanError(str(exc), rows, [h.model_dump() for h in odd_levels(rows)]) from None
 
 
 def _fitted(
