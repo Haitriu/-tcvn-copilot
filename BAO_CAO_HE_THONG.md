@@ -87,7 +87,7 @@ Ngoài ra có sẵn trong mã:
 - 58 dòng hiệu lực và 42 quan hệ sửa đổi, thay thế giữa các văn bản.
 - 46 giấy tờ và bước thủ tục, dẫn 21 nguồn. Chưa có luật sư duyệt.
 - 24 bảng số chép tay từ ba phần QCVN 07. Chưa có người thứ hai xem.
-- 178 câu hỏi mẫu để đo tìm kiếm: 163 câu ra đúng điều khoản trong 5 kết quả đầu. Câu hỏi do AI tự soạn.
+- 178 câu hỏi mẫu để đo tìm kiếm: khoảng 90% ra đúng điều khoản trong 5 kết quả đầu, đo lại trên bản cài mới ngày 27/12. Câu hỏi do AI tự soạn.
 
 ### Bản đồ và địa hình
 
