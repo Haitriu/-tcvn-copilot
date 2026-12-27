@@ -26,6 +26,10 @@ _KINK = 0.005  # phần của chiều dài tuyến
 _SHORT = 0.03  # phần của chiều dài tuyến
 
 
+class TooHard(Exception):
+    """Đã thử hết số lần cho phép mà chưa ra tuyến."""
+
+
 @dataclass(frozen=True)
 class Piece:
     start: tuple[float, float]
@@ -173,9 +177,14 @@ class _Trace:
     share: np.ndarray
     length: float
     heading: float
+    left: list[int] | None = None  # số lần chỉnh còn được phép, dùng chung cho mọi khúc
 
     def solve(self, curves: list, closed: frozenset[int] = frozenset(), effort: int = 60) -> _Fit:
         """Chỉnh tuyến có các cung cho trước. Đoạn thẳng số `closed` bị ép về 0, tức hai cung hai bên chạm nhau."""
+        if self.left is not None:
+            if self.left[0] <= 0:
+                raise TooHard
+            self.left[0] -= 1
         length, n = self.length, len(curves)
         edges = [0.0, *(v for a, b, _ in curves for v in (a, b)), length]
         lines = [edges[i + 1] - edges[i] for i in range(0, len(edges), 2)]
@@ -207,11 +216,14 @@ class _Trace:
         points, at = self.points[inside], at[inside]
         first = points[min(3, len(points) - 1)] - points[0]
         length = float(at[-1] - at[0])
-        return _Trace(points, (at - at[0]) / length, length, float(np.arctan2(first[1], first[0])))
+        return _Trace(points, (at - at[0]) / length, length, float(np.arctan2(first[1], first[0])), self.left)
 
 
-def fit_tangent(points: np.ndarray, tolerance: float) -> list[Piece] | None:
-    """Các đoạn nối tiếp tuyến, hoặc None nếu nét không phải dạng thẳng và cung (khi đó dùng bộ khớp khác)."""
+def fit_tangent(points: np.ndarray, tolerance: float, tries: int | None = None) -> list[Piece] | None:
+    """Các đoạn nối tiếp tuyến, hoặc None nếu nét không phải dạng thẳng và cung (khi đó dùng bộ khớp khác).
+
+    `tries` giới hạn số lần chỉnh cả tuyến, để nét ngoằn ngoèo không chiếm hết thời gian đọc.
+    """
     steps = np.hypot(*np.diff(points, axis=0).T)
     along = np.concatenate([[0], np.cumsum(steps)])
     length = float(along[-1])
@@ -221,7 +233,7 @@ def fit_tangent(points: np.ndarray, tolerance: float) -> list[Piece] | None:
     direction = np.diff(points, axis=0)
     turn = np.unwrap(np.arctan2(direction[:, 1], direction[:, 0]))
     middle = (even[1:] + even[:-1]) / 2
-    trace = _Trace(points, share, length, float(np.median(turn[:5])))
+    trace = _Trace(points, share, length, float(np.median(turn[:5])), None if tries is None else [tries])
     best: _Fit | None = None
     nearest: _Fit | None = None  # chưa cách nào trong dung sai thì giữ cách gần nhất để thử tách cung
     tried = set()

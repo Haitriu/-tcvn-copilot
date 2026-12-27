@@ -239,6 +239,11 @@ def build_confirmed(
     )
     if request.scale_from_points and abs(placed.difference_pct) > 0.5:
         raise ValueError("Hai điểm trên bản đồ đã đổi sau khi tính tỉ lệ. Hãy bấm tính lại tỉ lệ từ hai điểm này.")
+    if plan.unsized_image and not request.scale_from_points and abs(placed.difference_pct) > 10:
+        raise ValueError(
+            f"Ảnh không ghi khổ giấy thật nên tỉ lệ đã nhập không đổi ra mét được: tuyến tính ra {drawn:.0f} m giữa hai đầu, "
+            f"còn hai điểm trên bản đồ cách nhau {picked:.0f} m. Hãy xóa tỉ lệ rồi bấm Tính tỉ lệ từ hai điểm này."
+        )
     model.source.warnings = _warnings(plan, chosen, placed, request, user, at)
     confirmed = {
         key: value.model_copy(update={"confirmed_by": user, "confirmed_at": at})

@@ -224,6 +224,7 @@ export interface PdfPlanResult {
   status: "ok" | "needs_ocr" | "no_vector" | "no_candidate";
   page: number | null;
   page_count: number;
+  unsized_image?: boolean;
   scale_denominator: number | null;
   scale_source: "text" | "parameter" | null;
   candidates: {
