@@ -22,7 +22,7 @@ from math import cos, radians, sin
 import numpy as np
 import trimesh
 
-from app.drawing.corridor import XYZ, corridor_origin
+from app.drawing.corridor import XYZ, corridor_origin, mesh_origin
 from app.drawing.corridor import half_section as _half
 from app.drawing.geo import to_wgs84
 from app.drawing.geometry import elev_at, point_at, tangent_at
@@ -335,7 +335,7 @@ def bridge_meshes(infra: InfraModel, bridge_id: str, *, ground: Ground = None, s
             pieces.append(BridgePiece("approach", i, _approach(road, ground, approach.sta_from, approach.sta_to, step)))
 
     origin = corridor_origin(road)
-    offset = np.array((*point_at(road, road.alignment.start_station), origin[2]))
+    offset = mesh_origin(road)
     for piece in pieces:
         piece.mesh.vertices = piece.mesh.vertices - offset
     return BridgeMeshes(pieces=pieces, origin=origin, warnings=warnings)

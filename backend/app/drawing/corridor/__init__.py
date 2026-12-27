@@ -39,7 +39,15 @@ class CutFill(TypedDict):
 
 def _start(model: RoadModel) -> float:
     """Đầu thân đường: đầu tuyến, hoặc chỗ trắc dọc bắt đầu nếu trắc dọc vào muộn."""
+    if not model.alignment.vertical:
+        raise ValueError("Thiếu trắc dọc")
     return max(model.alignment.start_station, model.alignment.vertical[0].sta)
+
+
+def mesh_origin(model: RoadModel) -> np.ndarray:
+    """Gốc theo hệ tọa độ dự án mà mọi lưới 3D của tuyến (đường, cầu, xưởng, IFC) đều trừ đi."""
+    s = _start(model)
+    return np.array((*point_at(model, s), elev_at(model, s)))
 
 
 def corridor_origin(model: RoadModel) -> XYZ:
@@ -197,7 +205,7 @@ def corridor_meshes(
         stations.update(s for s in (*no_taluy, sum(no_taluy) / 2) if start < s < end)
     crs = model.project.crs
     origin = corridor_origin(model)
-    offset = np.array((*point_at(model, start), origin[2]))
+    offset = mesh_origin(model)
     warnings = {DEM_WARNING} if dem else set()
     if partly:
         warnings.add(partly)

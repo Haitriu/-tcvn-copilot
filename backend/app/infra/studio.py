@@ -11,7 +11,7 @@ from typing import Literal
 import numpy as np
 from pydantic import BaseModel
 
-from app.drawing.corridor import _GROUPS
+from app.drawing.corridor import _GROUPS, mesh_origin
 from app.drawing.geo import grid_convergence
 from app.drawing.geometry import elev_at, point_at, tangent_at
 from app.drawing.models import RoadModel
@@ -165,7 +165,7 @@ def studio_model(infra: InfraModel, bridge_id: str, ground: Ground = None, notes
     bridge = next(s for s in infra.structures if s.id == bridge_id)
     assert isinstance(bridge, Bridge)
     road = infra.road_view(bridge.alignment_id)
-    offset = np.array((*point_at(road, road.alignment.start_station), built.origin[2]))
+    offset = mesh_origin(road)
     lines, vertical = road.alignment.horizontal, road.alignment.vertical
     low, high = barrier_range(bridge)
     low = max(low - _AROUND, road.alignment.start_station, vertical[0].sta)

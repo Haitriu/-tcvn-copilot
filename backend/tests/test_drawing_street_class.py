@@ -20,7 +20,7 @@ _TABLE = {
 
 
 def _road(street: str | None, speed: int, *sections: list[tuple]) -> RoadModel:
-    """Mỗi mặt cắt dài 100 m, ghi bằng (tên, phía, số làn, bề rộng)."""
+    """Mỗi mặt cắt dài 100 m, mặt cắt cuối dài tới hết tuyến, ghi bằng (tên, phía, số làn, bề rộng)."""
     model = _model(speed)
     model.project.street = street
     base = model.typical_sections[0]
@@ -29,6 +29,8 @@ def _road(street: str | None, speed: int, *sections: list[tuple]) -> RoadModel:
             SectionElement(name=n, side=side, count=c, width=w) for n, side, c, w in parts]})
         for i, parts in enumerate(sections)
     ]
+    if sections:
+        model.typical_sections[-1].sta_to = 5000  # tới cuối tuyến
     return model
 
 
@@ -67,7 +69,7 @@ def test_lanes_are_counted_over_both_directions() -> None:
     assert _check(_road("truc_chinh", 60, [_lanes(1, "left"), _lanes(3, "right")]), "X-COUNT-DT")[0] == "pass"
     status, _, [found] = _check(_road("truc_chinh", 60, [_lanes(2)], [_lanes(1, "left"), _lanes(2, "right")]), "X-COUNT-DT")
     assert (status, found.measured.value, found.required.value) == ("fail", 3, 4)
-    assert (found.sta_from, found.sta_to) == (100, 200) and "cả hai chiều" in found.explanation
+    assert (found.sta_from, found.sta_to) == (100, 5000) and "cả hai chiều" in found.explanation
     assert _check(_road("khu_vuc", 50, [_lanes(1)]), "X-COUNT-DT")[0] == "pass"
     assert _check(_road("chinh_khu_vuc", 50, [_lanes(1)]), "X-COUNT-DT")[0] == "fail"
 
@@ -79,7 +81,7 @@ def test_unknown_class_lane_count_or_one_way_is_not_a_pass(rule: str) -> None:
     status, reason, _ = _check(_road(None, 60, good), rule)
     assert status == "insufficient_data" and "Chưa khai cấp đường" in reason
     status, reason, _ = _check(_road("truc_chinh", 60, good, [_lanes(None), _median(2)]), rule)
-    assert status == "insufficient_data" and "từ 100 đến 200 m chưa khai số làn" in reason
+    assert status == "insufficient_data" and "từ 100 đến 5000 m chưa khai số làn" in reason
     status, reason, _ = _check(_road("truc_chinh", 60, [_lanes(4, "center")]), rule)
     assert status == "insufficient_data" and "một chiều" in reason
     assert _check(_road("truc_chinh", 60), rule)[0] == "insufficient_data"
@@ -96,7 +98,7 @@ def test_median_is_required_from_four_lanes_on_urban_level_roads() -> None:
     assert (status, found.measured.value, found.required.value) == ("fail", 1.9, 2) and "4 làn xe" in found.explanation
     # Chưa khai thì chưa biết là thiếu thật hay quên khai.
     status, reason, _ = _check(_road("lien_khu_vuc", 60, [_lanes(2), _median(2)], [_lanes(2)]), "X-MEDIAN-DT")
-    assert status == "insufficient_data" and "từ 100 đến 200 m có 4 làn xe mà chưa khai dải phân cách" in reason
+    assert status == "insufficient_data" and "từ 100 đến 5000 m có 4 làn xe mà chưa khai dải phân cách" in reason
     # Đoạn dưới 4 làn không bị đòi, đoạn 4 làn vẫn xét.
     for narrow in ([_lanes(1), _median(1)], [_lanes(1)]):
         assert _check(_road("truc_chinh", 60, narrow, [_lanes(2), _median(2)]), "X-MEDIAN-DT")[0] == "pass"

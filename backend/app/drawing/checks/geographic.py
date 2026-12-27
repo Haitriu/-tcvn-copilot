@@ -36,6 +36,7 @@ class GeoContext:
     step: float = 5
     check_centerline: bool = False
     provinces: ProvinceChecker | None = None
+    site_covers: bool = True  # gói hiện trạng phủ hết tuyến
 
 
 def row_polygon(data: bytes) -> shapely.Geometry:
@@ -50,6 +51,30 @@ def row_polygon(data: bytes) -> shapely.Geometry:
     if not (-180 <= west <= east <= 180 and -90 <= south <= north <= 90):
         raise ValueError("Ranh giới cần dùng WGS84.")
     return area
+
+
+def geo_gap(model: RoadModel, rule: Rule, ctx: GeoContext) -> str | None:
+    """Vì sao chưa thể nói "đạt" dù không thấy sai phạm: thiếu dữ liệu ở cả tuyến hoặc một phần tuyến."""
+    if rule.id == "G-CUTFILL":
+        limits = rule.thresholds.get(str(model.project.design_speed_kmh)) or {}
+        if any(limits.get(key) is None for key in ("cut_max", "fill_max")):
+            return "Thiếu ngưỡng đào hoặc đắp."
+        if not ctx.cut_fill:
+            return "Chưa có trắc dọc hoặc mặt cắt ngang để so với mặt đất."
+        blank = sum(r["delta"] is None for r in ctx.cut_fill)
+        if blank == len(ctx.cut_fill):
+            return "Chưa có cao độ mặt đất ở khu vực này."
+        return f"Chưa có cao độ mặt đất ở {blank} trên {len(ctx.cut_fill)} lý trình." if blank else None
+    if rule.id == "G-ROW":
+        if not ctx.cut_fill or any(r.get(k) is None for r in ctx.cut_fill for k in ("left_toe", "right_toe")):
+            return "Chưa xác định được chân taluy trên cả tuyến, nên chưa biết nền đường có nằm trong ranh giới không."
+        return None
+    if rule.id == "G-CROSS":
+        gone = [n for n, layer in (("sông, kênh", ctx.waterways), ("đường bộ", ctx.roads)) if not (layer or {}).get("features")]
+        if gone:
+            return f"Chưa có dữ liệu bản đồ về {' và '.join(gone)} ở khu vực này."
+        return None if ctx.site_covers else "Dữ liệu bản đồ chưa phủ hết tuyến."
+    return None
 
 
 def _earthwork(rows: Sequence[CutFill], limits: dict) -> Iterator[Finding]:
