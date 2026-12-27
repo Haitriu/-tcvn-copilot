@@ -438,7 +438,7 @@ def _settle(horizontal: list[Horizontal], geom: list[ET._Element]) -> tuple[list
         heading = _heading_in(node)
         if isinstance(element, Line):
             position, angle = start, radians(90 - element.bearing_deg)
-        elif heading is not None:
+        elif heading is not None and not isinstance(horizontal[i - 1], Spiral):  # clothoid phải kề ngay cung của nó
             kink = degrees((heading - angle + pi) % tau - pi)
             if abs(kink) > _KINK_DEG:
                 position, angle = start, heading

@@ -111,6 +111,22 @@ def test_curve_that_does_not_continue_the_line_keeps_its_own_direction() -> None
     assert _said(model, "gãy 6.0° tại lý trình 500.0 m")
 
 
+def test_curve_that_breaks_away_from_its_clothoid_is_refused() -> None:
+    route = Route().line(500)
+    k, start, heading = 1 / 500, route.at, route.heading
+    steps = [(i + 0.5) / 10 for i in range(1000)]  # clothoid 100 m, cộng từng đoạn 0,1 m
+    end = start + sum(0.1 * cexp(1j * (heading + k * s * s / 200)) for s in steps)
+    route._add("Spiral", 'rot="ccw" radiusStart="INF" radiusEnd="500" spiType="clothoid"', end, 100)
+    route.heading = heading + k * 100 / 2
+    good = parse_landxml(route.arc(500, 400, "ccw").line(300).file(), PROJECT)
+    assert route.off(good) < 0.001
+    bent = Route().line(500)
+    bent._add("Spiral", 'rot="ccw" radiusStart="INF" radiusEnd="500" spiType="clothoid"', end, 100)
+    bent.heading = heading + k * 100 / 2 + radians(6)
+    with pytest.raises(LandXMLError, match="không khớp"):
+        parse_landxml(bent.arc(500, 400, "ccw").line(300).file(), PROJECT)
+
+
 def test_hole_between_two_elements_is_refused() -> None:
     route = Route().line(500)
     route.at += 50
