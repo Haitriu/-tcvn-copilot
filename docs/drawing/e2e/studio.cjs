@@ -258,6 +258,20 @@ fs.mkdirSync(out, { recursive: true });
     await redraw(() => row.getByRole('button').click());
     assert.ok(Math.abs(value(await studio.getByTestId('studio-cost-total').innerText()) - said) < .001 * said, 'Cầu ngắn hơn phải đúng chi phí đã báo');
     await redraw(() => button('Hoàn tác').click());
+    // Mức đắp thấp hơn hiện tại thì cầu phải dài ra, không đưa lại chiều dài cũ.
+    const lower = Math.round((shorter.current.wall_m - .5) * 10) / 10;
+    await input('Đắp cao tối đa ở đầu cầu (m)').fill(String(lower));
+    const longReply = page.waitForResponse(r => r.url().endsWith('/infra/bridge/spans') && r.ok());
+    await button('Tìm cách chia nhịp').click();
+    const longer = await (await longReply).json();
+    assert.ok(longer.options.length && longer.options.every(o => reach(o) > reach(longer.current) && o.wall_m <= lower + .01));
+    await list.getByText('cầu được kéo dài ra', { exact: false }).waitFor();
+    assert.equal(await option.filter({ hasText: 'cầu dài' }).count(), await option.count());
+    const longRow = option.first(), longSaid = value(await longRow.innerText());
+    await list.scrollIntoViewIfNeeded(); await shot('12-cau-dai-hon');
+    await redraw(() => longRow.getByRole('button').click());
+    assert.ok(Math.abs(value(await studio.getByTestId('studio-cost-total').innerText()) - longSaid) < .001 * longSaid, 'Cầu dài hơn phải đúng chi phí đã báo');
+    await redraw(() => button('Hoàn tác').click());
     let stepFile;
     for (const [name, file, head] of [['STL để in 3D', 'cau-1-200.stl', null], ['3MF để in 3D', 'cau-1-200.3mf', 'PK'], ['STEP mở bằng CAD', 'cau.step', 'ISO-10303-21;'], ['Ảnh góc nhìn này', 'cau.png', '\x89PNG']]) {
       const [saved] = await Promise.all([page.waitForEvent('download'), button(name).click()]);

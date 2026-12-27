@@ -170,9 +170,26 @@ class _Measure:
         return self._layout(form, volumes)
 
 
-def _ends(road: RoadModel, form: BridgeForm, clear: tuple[float, float], wall_max: float) -> list[tuple[float, float]]:
+def _lowered(road: RoadModel, form: BridgeForm, wall_max: float) -> tuple[float, float] | None:
+    """Hai đầu cầu sau khi kéo dài ra ngoài cho khối đắp không cao quá mức cho phép. None khi hết cầu dẫn mà vẫn cao."""
+    end = form.sta_from + sum(s.length for s in form.spans)
+    found = []
+    for sta, step, approach in ((form.sta_from, -0.5, form.approach_start), (end, 0.5, form.approach_end)):
+        left = approach.length if approach else 0.0
+        while elev_at(road, sta) - form.ground_m > wall_max + 1e-9:
+            left -= abs(step)
+            if left < 1:  # cầu dẫn còn lại phải dựng được
+                return None
+            sta += step
+        found.append(sta)
+    return found[0], found[1]
+
+
+def _ends(
+    road: RoadModel, form: BridgeForm, reach: tuple[float, float], clear: tuple[float, float], wall_max: float
+) -> list[tuple[float, float]]:
     """Các cặp đầu cầu dời vào trong, tới chỗ khối đắp cao đúng mức cho phép và không chạm phần đường bên dưới."""
-    start, end = form.sta_from, form.sta_from + sum(s.length for s in form.spans)
+    start, end = reach
     margin = (form.abutment.length if form.abutment else 0) / 2
 
     def inward(sta: float, step: float, limit: float, wall: float) -> float:
@@ -218,8 +235,12 @@ def find_layouts(road: RoadModel, request: SpanOptionsRequest) -> SpanOptions:
     model = max(form.spans, key=lambda s: s.length)
     seen, found, deadline, cut = {(form.sta_from, tuple(current.spans))}, [], monotonic() + TIME_LIMIT_S, False
     clear = form.sta_from + low, form.sta_from + high
-    shorter = _ends(road, form, clear, request.wall_max) if request.wall_max else []
-    for start, end in [(form.sta_from, form.sta_from + total), *shorter]:
+    ends = form.sta_from, form.sta_from + total
+    lowered = _lowered(road, form, request.wall_max) if request.wall_max else ends
+    reach = lowered or ends
+    shorter = _ends(road, form, reach, clear, request.wall_max) if request.wall_max else []
+    # Khối đắp hiện tại cao quá mức cho phép thì chỉ đưa ra cầu dài hơn, không đưa lại chiều dài cũ.
+    for start, end in [reach, *shorter]:
         for spans in _layouts(round(end - start, 2), clear[0] - half - start, clear[1] + half - start, longest):
             if (start, tuple(spans)) in seen:
                 continue
@@ -241,9 +262,13 @@ def find_layouts(road: RoadModel, request: SpanOptionsRequest) -> SpanOptions:
     notes = list(NOTES)
     if cut:
         notes.append(f"Cầu dài nên mới thử {len(found)} cách, chưa hết các cách có thể.")
-    if shorter:
+    if lowered is None:
+        notes.append("Không hạ được khối đắp xuống mức này: kéo cầu tới hết cầu dẫn mà nền đường vẫn cao hơn, hoặc đầu đó chưa khai cầu dẫn. Các cách dưới đây có thể đắp cao hơn mức bạn nhập.")
+    elif lowered != ends:
+        notes.append("Khối đắp đang cao hơn mức này nên cầu được kéo dài ra, cầu dẫn ngắn lại đúng phần đó. Chưa xét trụ và mố mới có vướng lối đi, nhà hay công trình ngầm không.")
+    if any(b - a < total - 1e-6 for a, b in shorter):
         notes.append("Cầu ngắn hơn thì khối đắp cao và dài hơn. Chưa xét tường chắn cao đắt hơn trên mỗi khối, lún, ổn định nền đắp và lối đi ngang bị bịt lại.")
-    elif request.wall_max:
+    elif request.wall_max and lowered == ends:
         notes.append("Chưa thử được cầu ngắn hơn: khối đắp ở đầu cầu đã cao tới mức này, sát phần đường bên dưới, hoặc chưa khai cầu dẫn.")
     if len({(s.girder_type, s.shape.model_dump_json() if s.shape else "") for s in form.spans}) > 1:
         notes.append("Các nhịp đang khai nhiều loại dầm. Mọi cách chia mới dùng loại của nhịp dài nhất.")
