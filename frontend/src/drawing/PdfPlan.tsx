@@ -310,7 +310,7 @@ export function PdfPlan({ id, file, onFile, flat, onFlat, anchors, onAnchors, on
       {!oneWay && <><RightSide left={{ lanes: dot(lanes), lane_width: dot(laneWidth), shoulder_width: dot(extra.shoulder_width) }} right={right} onChange={setRight}/>
       <SectionChanges first={{ lanes: dot(lanes), lane_width: dot(laneWidth), shoulder_width: dot(extra.shoulder_width), median_width: dot(extra.median_width), right }}
         length={length} rows={sections} onChange={setSections}/></>}
-      <ProfileRead id={id} length={length} source={isPicture(file) ? undefined : file} memory={readProfile} onUse={p => {
+      <ProfileRead id={id} length={length} planStart={candidate === plan.candidates[0].id ? plan.start : null} source={isPicture(file) ? undefined : file} memory={readProfile} onUse={p => {
         const typed = (v: string) => v.replace(".", ",");
         setProfileFor(length);
         setRows([{ ...blank, elev: typed(p.zStart) }, ...p.rows.map(r => ({ sta: typed(r.sta), elev: typed(r.elev), curve: typed(r.curve_length) })), { ...blank, elev: typed(p.zEnd) }]);

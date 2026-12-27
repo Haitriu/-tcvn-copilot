@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { ApiError } from "../api";
-import { fitStakes, readPdfProfile, type PdfProfile, type Stake, type StakeHint } from "./api";
+import { fitStakes, readPdfProfile, type PdfPlanResult, type PdfProfile, type Stake, type StakeHint } from "./api";
 import { metres, ProfileChart, profileAt } from "./ProfileChart";
 import { stakeRows, StakeTable, type StakeRow } from "./StakeTable";
 
@@ -8,10 +8,15 @@ export type ReadProfile = { zStart: string; zEnd: string; rows: { sta: string; e
 
 export type ProfileMemory = MutableRefObject<{ file: File; page: string; found?: PdfProfile; table?: StakeRow[]; error: string } | undefined>;
 
+const km = (value: number, digits: number) => {
+  const v = Number(value.toFixed(digits)); // làm tròn trước, để 999,7 m không thành Km0+1.000
+  return `Km${Math.floor(v / 1000)}+${(v % 1000).toLocaleString("vi-VN", { minimumIntegerDigits: 3, maximumFractionDigits: digits })}`;
+};
+
 /** Đọc bảng trắc dọc trong PDF thành đề xuất. Chỉ điền vào bảng khi người dùng bấm dùng.
  * `source` là tệp bình đồ đang mở: hồ sơ thường gộp các bản vẽ trong một tệp.
  * `memory` giữ kết quả và bảng đang sửa khi khung này tạm bị gỡ, ví dụ lúc đọc lại bình đồ với tỉ lệ khác. */
-export function ProfileRead({ id, length, source, memory, onUse }: { id: string; length: number | null; source?: File; memory?: ProfileMemory; onUse: (profile: ReadProfile) => void }) {
+export function ProfileRead({ id, length, planStart, source, memory, onUse }: { id: string; length: number | null; planStart?: PdfPlanResult["start"]; source?: File; memory?: ProfileMemory; onUse: (profile: ReadProfile) => void }) {
   const [file, setFile] = useState(memory?.current?.file);
   const [page, setPage] = useState(memory?.current?.page ?? "");
   const [found, setFound] = useState(memory?.current?.found);
@@ -55,6 +60,9 @@ export function ProfileRead({ id, length, source, memory, onUse }: { id: string;
   // Trắc dọc dài hơn tuyến thì cắt ở cuối tuyến; ngắn hơn hẳn thì thiếu số liệu, không kéo dài hộ.
   const short = known && gap < -Math.max(1, 0.003 * length);
   const inner = found?.points.slice(1, -1).filter(p => !known || p.sta + (p.curve_length ?? 0) / 2 < length) ?? [];
+  // Chỉ so khi trắc dọc ghi lý trình thật; dòng cộng dồn thường tính lại từ 0 trên từng bản vẽ.
+  const shift = found?.source === "chainage" && found.start_chainage !== null && planStart ? found.start_chainage - planStart.chainage_m : null;
+  const apart = shift !== null && Math.abs(shift) > planStart!.tolerance_m;
   const cut = !!found && inner.length < found.points.length - 2;
 
   function use() {
@@ -84,7 +92,7 @@ export function ProfileRead({ id, length, source, memory, onUse }: { id: string;
       onFit={stakes => void load(signal => fitStakes(id, stakes, signal))}/>}
     {found && !table && <>
       <p>{found.source === "typed" ? "Bảng đã sửa có" : "Đọc được"} <b>{found.stakes.length} cọc</b>{found.pages.length > 0 && ` ở trang ${found.pages.join(", ")}`}, dài <b>{metres(found.length_m, 2)} m</b>
-        {found.start_chainage ? `, bắt đầu từ Km${Math.floor(found.start_chainage / 1000)}+${metres(found.start_chainage % 1000, 2)}` : ""}.
+        {found.start_chainage ? `, bắt đầu từ ${km(found.start_chainage, 2)}` : ""}.
         Khớp thành {found.points.length - 2} đỉnh đổi dốc, lệch lớn nhất {metres(found.max_deviation_m * 1000, 0)} mm so với cao độ ghi trên bản vẽ.</p>
       <ProfileChart points={found.points} />
       <table><thead><tr><th>Lý trình (m)</th><th>Cao độ (m)</th><th>Cong đứng (m)</th><th>Bán kính (m)</th></tr></thead>
@@ -92,6 +100,9 @@ export function ProfileRead({ id, length, source, memory, onUse }: { id: string;
           <td>{p.curve_length ? metres(p.curve_length, 0) : "–"}</td>
           <td>{p.radius_m ? metres(p.radius_m, 0) : "–"}{p.label_radius_m ? <small> bản vẽ: {metres(p.label_radius_m, 0)}</small> : null}</td></tr>)}</tbody></table>
       {found.warnings.map(w => <p className="msg warning" key={w}>{w}</p>)}
+      {shift !== null && (apart ? <p className="msg warning" role="alert">Trắc dọc bắt đầu từ {km(found.start_chainage!, 2)}, còn theo nhãn trên bình đồ thì tuyến bắt đầu khoảng {km(Math.max(0, planStart!.chainage_m), 0)},
+        lệch chừng {metres(Math.abs(shift), 0)} m. Nếu dùng, cao độ sẽ nằm sai chỗ. Hãy kiểm tra hai bản vẽ có cùng đoạn tuyến và cùng chiều không.</p>
+        : <p className="muted">Lý trình đầu khớp với nhãn trên bình đồ.</p>)}
       {known && Math.abs(gap) > Math.max(1, 0.003 * length) && <p className="msg warning" role="alert">Trắc dọc dài {metres(found.length_m, 1)} m nhưng tuyến dài {metres(length, 1)} m.
         {short ? " Trắc dọc không phủ hết tuyến, hãy kiểm tra lại tỉ lệ, chọn đúng bản vẽ hoặc nhập tay." : ` Phần dư ở cuối sẽ bị bỏ${cut ? ", kể cả đỉnh nằm ở đó" : ""}. Hãy kiểm tra hai bản vẽ có cùng đoạn tuyến không.`}</p>}
       {usedFor !== undefined && !used && <p className="msg warning" role="alert">Chiều dài tuyến đã đổi sau khi điền trắc dọc, nên cao độ cuối tuyến không còn đúng. Hãy bấm dùng lại.</p>}

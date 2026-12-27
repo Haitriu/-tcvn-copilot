@@ -239,6 +239,8 @@ export interface PdfPlanResult {
   labels: { kind: "station" | "radius" | "scale"; text: string; along_m: number | null }[];
   warnings: string[];
   page_size_pt: PdfPoint | null;
+  /** Lý trình ở đầu nét C1, suy từ các nhãn Km cạnh tuyến. */
+  start: { chainage_m: number; tolerance_m: number } | null;
 }
 interface SideWidths { lanes: number; lane_width: number; shoulder_width: number }
 export interface PdfConfirmation {

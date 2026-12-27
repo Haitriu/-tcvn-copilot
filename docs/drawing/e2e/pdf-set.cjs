@@ -44,7 +44,27 @@ const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
     await shot('1-tim-trong-tep');
     await find.click();
     await section.getByRole('button', { name: 'Dùng mặt cắt này' }).click();
-    await profile.getByRole('button', { name: 'Tìm trắc dọc trong tệp này' }).click();
+    const [real] = await Promise.all([page.waitForResponse(r => r.url().includes('/pdf-profile')),
+      profile.getByRole('button', { name: 'Tìm trắc dọc trong tệp này' }).click()]);
+    await profile.getByText('48 cọc', { exact: false }).waitFor();
+    // Dòng cộng dồn không phải lý trình nên không so với nhãn Km.
+    assert.equal(await profile.getByText('nhãn trên bình đồ', { exact: false }).count(), 0);
+    // Giả lập trắc dọc ghi lý trình thật; bình đồ mẫu có nhãn bắt đầu từ Km0.
+    const profileFound = await real.json(), readAgain = profile.getByRole('button', { name: 'Đọc lại' });
+    const readAs = async start => {
+      await page.route('**/pdf-profile*', route => route.fulfill({ json: { ...profileFound, source: 'chainage', start_chainage: start } }), { times: 1 });
+      await readAgain.click();
+    };
+    await readAs(12340.5);
+    const apart = profile.getByRole('alert').filter({ hasText: 'Trắc dọc bắt đầu từ Km12+340,5' });
+    await apart.waitFor();
+    assert.match(await apart.innerText(), /bắt đầu khoảng Km0\+0\d\d,\s+lệch chừng 12\.3\d\d m/);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Lời nhắc làm tràn ngang');
+    await apart.scrollIntoViewIfNeeded();
+    await shot('1-lech-ly-trinh');
+    await readAs(5);
+    await profile.getByText('Lý trình đầu khớp với nhãn', { exact: false }).waitFor();
+    assert.equal(await apart.count(), 0);
     await profile.getByRole('button', { name: 'Dùng trắc dọc này' }).click();
     assert.equal(await page.getByLabel('Số làn mỗi chiều').inputValue(), '2');
     assert.equal(await page.getByLabel('Cao độ đỉnh 1').inputValue(), '5');
