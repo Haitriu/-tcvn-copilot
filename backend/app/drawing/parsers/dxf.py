@@ -34,6 +34,9 @@ _SPIRAL_TOL = 0.05  # m, đường cong chuyển tiếp ước tính lệch nét
 _MAX_CURVES = 200  # số nét SPLINE và ELLIPSE tối đa đọc trên một lớp
 _EXACT = 0.002  # m, đường SPLINE lệch đường thẳng hoặc cung tròn chưa tới mức này thì coi là đúng dạng đó
 _KINK_DEG = 0.1  # góc gãy nhỏ hơn thì không báo, tuyến vẫn bám nét
+_TOO_LONG = 10_000  # m, các đoạn dài nhất cỡ này trở lên thì bản vẽ khai milimét không thể đang dùng mét
+_MM_SIZE = 50_000  # bản vẽ khai milimét rộng từ mức này thì đúng là milimét, không phải khai nhầm
+_LOOSE = 0.05  # phần nét không dùng dài hơn tỉ lệ này của tuyến thì phải để người dùng tự chọn
 _NODES, _WEIGHTS = np.polynomial.legendre.leggauss(24)
 _PLAN_ONLY = "DXF chỉ có bình đồ: chưa kiểm trắc dọc và mặt cắt"
 DEFAULT_LAYER = "TIM_TUYEN"
@@ -74,14 +77,30 @@ def _measured(curve: BSpline) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _curve_segment(entity: DxfSpline | Ellipse) -> _Segment | None:
+    if isinstance(entity, DxfSpline) and entity.closed:
+        return None
     tool = entity.construction_tool()
     curve = tool if isinstance(tool, BSpline) else BSpline.from_ellipse(tool)
+    knots, p = curve.knots(), curve.order - 1
+    if knots[p] - knots[0] > 1e-9 * curve.max_t or knots[-1] - knots[-1 - p] > 1e-9 * curve.max_t:
+        raise ValueError  # hai đầu không kẹp: đường cong thật ngắn hơn khoảng 0 tới max_t
     start, end = Vec2(curve.point(0)), Vec2(curve.point(curve.max_t))
     length = float(_measured(curve)[1][-1])
     if not isfinite(length):
         raise ValueError
     # Nét khép kín không thể là tim tuyến.
     return _Segment(start, end, length, 0, curve) if start.distance(end) > _TOL else None
+
+
+def _spread(vertices: list[tuple[Vec2, float]]) -> list[tuple[Vec2, float]]:
+    """Bỏ các đỉnh gần như trùng đỉnh trước, vì ba đầu mút sát nhau bị hiểu là chỗ rẽ nhánh. Giữ đúng hai đầu nét."""
+    out: list[tuple[Vec2, float]] = []
+    for point, bulge in vertices:
+        if out and out[-1][0].distance(point) <= _TOL and abs(out[-1][1]) <= 1:
+            out[-1] = (point if len(out) > 1 else out[-1][0], bulge)
+        else:
+            out.append((point, bulge))
+    return out
 
 
 def _entity_segments(entity: DXFEntity) -> Iterator[_Segment]:
@@ -101,9 +120,11 @@ def _entity_segments(entity: DXFEntity) -> Iterator[_Segment]:
         else:
             if not (entity.is_2d_polyline or entity.is_3d_polyline):
                 return
-            points = entity.points_in_wcs()
-            bulges = (v.dxf.bulge for v in entity.vertices)
-        vertices = [(Vec2(p), bulge) for p, bulge in zip(points, bulges)]
+            # Cờ 16 là đỉnh khung điều khiển của đường làm trơn (PEDIT), không nằm trên nét.
+            drawn = [(p, v) for p, v in zip(entity.points_in_wcs(), entity.vertices) if not v.dxf.flags & 16]
+            points = [p for p, _ in drawn]
+            bulges = (v.dxf.bulge for _, v in drawn)
+        vertices = _spread([(Vec2(p), bulge) for p, bulge in zip(points, bulges)])
         if entity.is_closed and vertices:
             vertices.append(vertices[0])
         sign = -1 if entity.dxf.extrusion.z < 0 else 1
@@ -121,6 +142,7 @@ class _Layer:
     name: str
     direct: list[_Segment] = field(default_factory=list)
     inside: list[_Segment] = field(default_factory=list)  # nét nằm trong khối
+    tol: float = _TOL  # khoảng hở lớn nhất vẫn coi là nối nhau, theo đơn vị của tọa độ đang giữ
 
     def lines(self) -> list[_Segment]:
         """Nét dùng khi người dùng không chỉ rõ cụm: ưu tiên nét vẽ trực tiếp, không trộn với ký hiệu trong khối.
@@ -129,8 +151,10 @@ class _Layer:
         """
         for segments in sorted((self.direct, self.inside), key=lambda s: not _plain(s)):
             plain = _plain(segments)
-            if len(plain) < len(segments) and not _continuous(segments) and _continuous(plain):
-                return plain
+            if len(plain) < len(segments) and not _continuous(segments, self.tol) and _continuous(plain, self.tol):
+                # Nét cong nối vào đầu tuyến là một phần của tuyến, không phải nét rời.
+                whole = next(g for g in _groups(segments, self.tol) if any(s is plain[0] for s in g))
+                return whole if _continuous(whole, self.tol) else plain
             if segments:
                 return segments
         return []
@@ -138,26 +162,48 @@ class _Layer:
     def groups(self) -> "list[list[_Segment]]":
         """Các cụm nét liền; cụm vẽ trực tiếp đứng trước để số thứ tự đã lưu của dự án cũ không đổi.
 
-        Cụm có nét SPLINE đứng sau cùng, cũng vì lý do đó.
+        Cụm có nét SPLINE, rồi cụm nối cả nét trong khối với nét ngoài khối đứng sau cùng, cũng vì lý do đó.
         """
         both = [[s for s in part if isfinite(s.length) and s.length > 0] for part in (self.direct, self.inside)]
-        plain = [group for segments in both for group in _groups(_plain(segments))]
-        return plain + [
+        plain = [group for segments in both for group in _groups(_plain(segments), self.tol)]
+        curved = [
             group
             for segments in both
             if any(s.curve for s in segments)
-            for group in _groups(segments)
+            for group in _groups(segments, self.tol)
             if any(s.curve for s in group)
         ]
+        mixed = []
+        if all(both):
+            direct = {id(s) for s in both[0]}
+            mixed = [g for g in _groups([*both[0], *both[1]], self.tol) if 0 < sum(id(s) in direct for s in g) < len(g)]
+        return plain + curved + mixed
+
+    def unused(self, chain: list[_Segment]) -> list[_Segment]:
+        used = {id(s) for s in chain}
+        return [s for s in [*self.direct, *self.inside] if id(s) not in used and isfinite(s.length) and s.length > 0]
+
+    def clear(self) -> bool:
+        """Lớp chỉ có một tuyến rõ ràng: phần còn lại chỉ là ký hiệu nhỏ, không nối vào hai đầu tuyến."""
+        try:
+            lines = self.lines()
+            chain = _chain(lines, self.tol)
+        except ValueError:
+            return False
+        rest, ends = self.unused(lines), (chain[0].start, chain[-1].end)
+        if any(p.distance(e) <= self.tol for s in rest for p in (s.start, s.end) for e in ends):
+            return False
+        longest = max((sum(s.length for s in g) for g in _groups(rest, self.tol)), default=0.0)
+        return longest <= _LOOSE * sum(s.length for s in chain)
 
 
 def _plain(segments: list[_Segment]) -> list[_Segment]:
     return [s for s in segments if not s.curve]
 
 
-def _continuous(segments: list[_Segment]) -> bool:
+def _continuous(segments: list[_Segment], tol: float = _TOL) -> bool:
     try:
-        return bool(_chain(segments))
+        return bool(_chain(segments, tol))
     except ValueError:
         return False
 
@@ -177,6 +223,22 @@ class _Drawing:
     def apply(self, frame: "_Frame") -> None:
         for layer in self.layers.values():
             layer.direct, layer.inside = frame.apply(layer.direct), frame.apply(layer.inside)
+            layer.tol = frame.tol
+
+    def missing(self) -> list[str]:
+        """Phần của bản vẽ không đọc được, có thể chứa tim tuyến."""
+        notes = []
+        if self.skipped:
+            notes.append(
+                f"Bỏ qua {self.skipped} khối (block) vì quá nhiều nét hoặc bị lỗi. Nếu tim tuyến thiếu đoạn hoặc không "
+                "thấy trong danh sách, hãy phá khối chứa nó (EXPLODE) rồi lưu lại."
+            )
+        if self.external:
+            notes.append(
+                f"Bản vẽ tham chiếu {self.external} tệp ngoài (XREF), nét trong đó không có ở đây. "
+                "Nếu tim tuyến nằm trong tệp đó, hãy tải chính tệp đó."
+            )
+        return notes
 
 
 def _block_entities(insert: Insert, room: int) -> tuple[list[tuple[str, DXFEntity]] | None, int]:
@@ -276,11 +338,12 @@ def _read(doc: ezdxf.document.Drawing, limit: float = inf) -> _Drawing:
                 on = layer(name)
                 (on.direct if direct else on.inside).append(segment)
         if broken:
-            drawing.notes.append(f"Lớp {name} có {broken} nét SPLINE hoặc ELLIPSE bị lỗi, không đọc được.")
+            drawing.notes.append(f"Lớp {name} có {broken} nét SPLINE hoặc ELLIPSE bị lỗi hoặc thuộc dạng chưa hỗ trợ, không đọc được.")
     return drawing
 
 
-def _chain(parts: list[_Segment]) -> list[_Segment]:
+def _chain(parts: list[_Segment], tol: float = _TOL) -> list[_Segment]:
+    """Nối các nét thành một chuỗi, đi theo chiều mà phần lớn chiều dài đã được vẽ."""
     # Đầu mút 2*i và 2*i+1 thuộc cùng đoạn. Tìm cả các ô kề biên dung sai.
     grid = defaultdict(list)
     links = {}
@@ -290,11 +353,11 @@ def _chain(parts: list[_Segment]) -> list[_Segment]:
             raise ValueError("Chiều dài đoạn tim tuyến DXF không hợp lệ.")
         for j, p in enumerate((part.start, part.end)):
             idx = 2 * i + j
-            x, y = floor(p.x / _TOL), floor(p.y / _TOL)
+            x, y = floor(p.x / tol), floor(p.y / tol)
             for u in range(x - 1, x + 2):
                 for v in range(y - 1, y + 2):
                     for other, q in grid.get((u, v), ()):
-                        if other // 2 != i and p.distance(q) <= _TOL:
+                        if other // 2 != i and p.distance(q) <= tol:
                             if idx in links or other in links:
                                 raise ValueError(error)
                             links[idx], links[other] = other, idx
@@ -312,6 +375,10 @@ def _chain(parts: list[_Segment]) -> list[_Segment]:
         idx = links[idx ^ 1]
     if len(ordered) != len(parts):
         raise ValueError(error)
+    kept = {id(p) for p in parts}
+    against = sum(p.length for p in ordered if id(p) not in kept)
+    if against > sum(p.length for p in ordered) / 2 * (1 + 1e-9):
+        ordered = [p.reverse() for p in reversed(ordered)]
     return ordered
 
 
@@ -319,15 +386,15 @@ def _chain(parts: list[_Segment]) -> list[_Segment]:
 _NEAR = [(u, v) for u in range(3) for v in range(-2, 3) if (u, v) > (0, 0)]
 
 
-def _touch(a: set[tuple[float, float]], b: set[tuple[float, float]]) -> bool:
+def _touch(a: set[tuple[float, float]], b: set[tuple[float, float]], tol: float) -> bool:
     """Có hai điểm của a và b cách nhau không quá dung sai. Ô dày dùng cây k-d để không so từng cặp."""
     if len(a) * len(b) <= 64:
-        return any(dist(p, q) <= _TOL for p in a for q in b)
-    distance, _ = cKDTree(list(a)).query(list(b), distance_upper_bound=_TOL * 1.001)
-    return bool(distance.min() <= _TOL)
+        return any(dist(p, q) <= tol for p in a for q in b)
+    distance, _ = cKDTree(list(a)).query(list(b), distance_upper_bound=tol * 1.001)
+    return bool(distance.min() <= tol)
 
 
-def _groups(parts: list[_Segment]) -> list[list[_Segment]]:
+def _groups(parts: list[_Segment], tol: float = _TOL) -> list[list[_Segment]]:
     """Tách nét trên một lớp thành các cụm nối nhau, cụm dài nhất đứng trước."""
     parent = list(range(len(parts)))
 
@@ -338,7 +405,7 @@ def _groups(parts: list[_Segment]) -> list[list[_Segment]]:
         return i
 
     # Ô có đường chéo bằng dung sai: hai điểm cùng ô luôn nối nhau, chỉ cần một phép nối mỗi điểm.
-    size = _TOL / sqrt(2)
+    size = tol / sqrt(2)
     grid: dict[tuple[int, int], tuple[int, set[tuple[float, float]]]] = {}
     for i, part in enumerate(parts):
         for p in (part.start, part.end):
@@ -348,7 +415,7 @@ def _groups(parts: list[_Segment]) -> list[list[_Segment]]:
     for (x, y), (i, points) in grid.items():
         for u, v in _NEAR:
             near = grid.get((x + u, y + v))
-            if near and root(i) != root(near[0]) and _touch(points, near[1]):
+            if near and root(i) != root(near[0]) and _touch(points, near[1], tol):
                 parent[root(i)] = root(near[0])
     groups = defaultdict(list)
     for i, part in enumerate(parts):
@@ -486,6 +553,8 @@ class _Frame:
 
     scale: float = 1
     swapped: bool = False
+    tol: float = _TOL
+    local: bool = False  # biết chắc tọa độ không phải mét của hệ dự án, dù số có rơi vào Việt Nam
 
     def apply(self, segments: list[_Segment]) -> list[_Segment]:
         k, sign = self.scale, -1 if self.swapped else 1  # đổi chỗ hai trục là phép lật nên chiều rẽ cũng đảo
@@ -505,7 +574,11 @@ def _frame(units: int, crs: str, segments: Iterable[_Segment]) -> tuple[_Frame, 
     """
     name, declared = _UNITS.get(units, ("", 1))
     longest = nlargest(200, (s for s in segments if isfinite(s.length)), key=lambda s: s.length)
-    scales = [("mét", 1), *([(name, declared)] if name else []), ("milimét", 0.001)]
+    spots = [p for s in longest for p in (s.start, s.end)]
+    size = max((max(v) - min(v) for v in zip(*((p.x, p.y) for p in spots))), default=0.0)
+    # Bản vẽ khai milimét có thể mang số trùng ngẫu nhiên với tọa độ thật, khi đó tuyến 1 km thành 1.000 km.
+    huge = units == 4 and bool(longest) and longest[len(longest) // 2].length > _TOO_LONG
+    scales = [*([] if huge else [("mét", 1)]), *([(name, declared)] if name else []), ("milimét", 0.001)]
     for swapped in (False, True):
         for unit, k in scales:
             frame = _Frame(k, swapped)
@@ -528,7 +601,8 @@ def _frame(units: int, crs: str, segments: Iterable[_Segment]) -> tuple[_Frame, 
                 )
             return frame, notes
     note = f"Tệp khai báo đơn vị {name}, hệ thống đọc tọa độ như mét. Hãy kiểm tra chiều dài tuyến."
-    return _Frame(), [note] if name else []
+    # Tọa độ cục bộ bằng milimét: nét hở dưới 1 mm vẫn là nối nhau.
+    return _Frame(tol=1.0 if units == 4 and size >= _MM_SIZE else _TOL, local=huge), [note] if name else []
 
 
 def _place_warning(project: Project, points: list[Vec2]) -> list[str]:
@@ -610,13 +684,16 @@ def read_dxf_plan(data: bytes, project: Project) -> DxfPlan:
     ready = False
     for layer in drawing.layers.values():
         groups = layer.groups()
-        # Đoạn thẳng, cung đã nằm trong một tuyến có SPLINE thì không liệt kê riêng nữa.
-        joined = {id(s) for g in groups if any(p.curve for p in g) and _continuous(g) for s in g}
+        # Nét đã nằm trong một tuyến dài hơn (có SPLINE, hoặc nối cả trong và ngoài khối) thì không liệt kê riêng nữa.
+        joined: dict[int, int] = {}
+        for group in groups:
+            if len(group) > 1 and any(len(group) > joined.get(id(s), 1) for s in group) and _continuous(group, layer.tol):
+                joined |= {id(s): max(len(group), joined.get(id(s), 0)) for s in group}
         for n, group in enumerate(groups, start=1):
-            if not any(s.curve for s in group) and id(group[0]) in joined:
+            if joined.get(id(group[0]), 0) > len(group):
                 continue
             try:
-                chain = _chain(group)
+                chain = _chain(group, layer.tol)
             except ValueError:
                 continue  # phân nhánh hoặc khép kín, không thể là tim tuyến
             length = sum(s.length for s in chain)
@@ -630,23 +707,19 @@ def read_dxf_plan(data: bytes, project: Project) -> DxfPlan:
                     chain,
                 )
             )
-            ready |= layer.name.casefold() == DEFAULT_LAYER.casefold() and len(group) == len(layer.lines())
+    if main := drawing.layers.get(DEFAULT_LAYER.casefold()):
+        ready = main.clear()
+        if stuck := sum(not _continuous(g, main.tol) for g in _groups([*main.direct, *main.inside], main.tol)):
+            warnings.append(
+                f"Lớp {main.name} có {stuck} cụm nét phân nhánh, chồng nhau hoặc khép kín nên có thể thiếu trong danh sách."
+            )
     found.sort(key=lambda f: -f[0])
     if len(found) > _MAX_CANDIDATES:
         warnings.append(f"Có {len(found)} nét liền, chỉ liệt kê {_MAX_CANDIDATES} nét dài nhất.")
-    if drawing.skipped:
-        warnings.append(
-            f"Bỏ qua {drawing.skipped} khối (block) vì quá nhiều nét hoặc bị lỗi. Nếu không thấy tim tuyến trong "
-            "danh sách, hãy phá khối chứa nó (EXPLODE) rồi lưu lại."
-        )
-    if drawing.external:
-        warnings.append(
-            f"Bản vẽ tham chiếu {drawing.external} tệp ngoài (XREF), nét trong đó không có ở đây. "
-            "Nếu tim tuyến nằm trong tệp đó, hãy tải chính tệp đó."
-        )
+    warnings += drawing.missing()
     outlines = [(candidate, _outline(chain)) for _, candidate, chain in found[:_MAX_CANDIDATES]]
     for candidate, points in outlines:
-        candidate.line = _lonlat(project.crs, points)
+        candidate.line = None if frame.local else _lonlat(project.crs, points)
     # Có nét khớp dự án thì bản vẽ đã có vị trí thật, nét lạc ở gốc tọa độ không phải thứ cần đặt.
     if project.crs and outlines and not any(candidate.line for candidate, _ in outlines):
         for candidate, points in outlines:
@@ -1025,8 +1098,14 @@ def parse_dxf(
         parts = groups[part - 1]
     mine = f"lớp {layer} có ".casefold()
     warnings = [_PLAN_ONLY, *units, *damaged, *(n for n in drawing.notes if n.casefold().startswith(mine))]
+    warnings += drawing.missing()
+    if part is None and (left := _plain(chosen.unused(parts))):
+        warnings.append(
+            f"Lớp {layer} còn {len(left)} nét dài tổng cộng {sum(s.length for s in left) * (place.unit_m if place else 1):.1f} m "
+            "không nằm trong tuyến (trong khối hoặc vẽ rời). Hãy kiểm tra tuyến có thiếu đoạn không."
+        )
     if part is None and (loose := sum(bool(s.curve) for s in [*chosen.direct, *chosen.inside]) - sum(bool(s.curve) for s in parts)):
-        warnings.append(f"Lớp {layer} còn {loose} nét SPLINE hoặc ELLIPSE không nối với tuyến, không được dùng.")
+        warnings.append(f"Lớp {layer} còn {loose} nét SPLINE hoặc ELLIPSE không nằm trong tuyến, không được dùng.")
     if part is not None or layer.casefold() != DEFAULT_LAYER.casefold():
         warnings.append(
             f"Tim tuyến do người dùng chọn: lớp {layer}, nét số {part or 1}. Cần đối chiếu với bản vẽ gốc."
@@ -1041,7 +1120,12 @@ def parse_dxf(
             road_class="cao_toc",
             terrain="dong_bang",
         )
-    chain = _chain(parts)
+    chain = _chain(parts, chosen.tol)
+    drawn = {id(s) for s in parts}
+    if any(id(s) not in drawn for s in chain) and any(id(s) in drawn for s in chain):
+        warnings.append(
+            "Các nét của tim tuyến vẽ ngược chiều nhau: lý trình tăng theo chiều của phần dài hơn. Hãy kiểm tra điểm đầu tuyến."
+        )
     if place:
         chain, note = _placed(chain, project.crs, place)
         warnings = [w for w in warnings if w not in units] + [note]
