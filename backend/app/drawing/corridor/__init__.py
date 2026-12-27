@@ -133,6 +133,27 @@ def _crossfall(model: RoadModel, sta: float, side: str) -> float | None:
     return float(np.interp(sta, [r.sta for r in rows], values))
 
 
+def half_section(road: RoadModel, section: TypicalSection, sta: float, side: str) -> tuple[float, float]:
+    """Bề rộng và độ chênh cao tại mép ngoài của một phía, theo đúng cách thân đường cộng dồn phần tử."""
+    pct = _crossfall(road, sta, side)
+    width = drop = 0.0
+    for element in sorted(section.elements, key=lambda e: e.side != "center"):
+        if element.side not in ("center", "both", side) or element.name not in _GROUPS:
+            continue
+        w = element.width * (element.count or 1)
+        if element.side == "center":
+            w /= 2
+        width += w
+        drop += w * (pct if pct is not None else element.slope_pct or 0) / 100
+    return width, drop
+
+
+def edges_at(road: RoadModel, sta: float) -> list[tuple[float, float]] | None:
+    """Bề rộng và độ chênh cao của mép trái, mép phải; None khi không có mặt cắt ở đó."""
+    section = next((s.at(sta) for s in road.typical_sections if s.sta_from <= sta <= s.sta_to), None)
+    return section and [half_section(road, section, sta, side) for side in ("left", "right")]
+
+
 @dataclass
 class CorridorMeshes:
     """Lưới thân đường theo nhóm, số thực 64 bit, đã trừ gốc đầu tuyến (cùng hệ trục với GLB)."""
