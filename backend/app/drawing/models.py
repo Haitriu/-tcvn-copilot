@@ -1,3 +1,4 @@
+from itertools import pairwise
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
@@ -150,6 +151,28 @@ class TypicalSection(BaseModel):
             for e in self.elements
         ]
         return self.model_copy(update={"elements": elements})
+
+
+def section_warnings(sections: list[TypicalSection]) -> list[str]:
+    """Chỗ khai mặt cắt điển hình trong tệp có thể nhầm: hai mặt cắt cùng phủ một đoạn, dốc ngang ngược dấu."""
+    found = []
+    ordered = sorted(sections, key=lambda s: s.sta_from)
+    for a, b in pairwise(ordered):
+        if a.sta_to - b.sta_from > 0.01:
+            found.append(
+                f"Hai mặt cắt ngang cùng khai cho đoạn từ {b.sta_from:.0f} đến {min(a.sta_to, b.sta_to):.0f} m. Luật xét cả "
+                "hai, còn hình 3D chỉ vẽ một. Hãy kiểm tra tệp."
+            )
+            break
+    for s in ordered:
+        rising = {e.side for e in s.elements if e.name == "lan_xe" and (e.slope_pct or 0) > 0}
+        if "both" in rising or {"left", "right"} <= rising:
+            found.append(
+                f"Mặt cắt từ {s.sta_from:.0f} đến {s.sta_to:.0f} m ghi dốc ngang dương ở cả hai bên, tức mặt đường cao dần ra "
+                "mép và nước đọng ở giữa. Luật dốc ngang chỉ so độ lớn nên không bắt được. Hãy kiểm tra dấu."
+            )
+            break
+    return found
 
 
 class Source(BaseModel):

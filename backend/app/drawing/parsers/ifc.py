@@ -30,6 +30,7 @@ from app.drawing.models import (
     Superelevation,
     TypicalSection,
     VerticalPoint,
+    section_warnings,
 )
 from app.drawing.parsers.dxf import DxfPlacement, DxfPlan, place_road, road_candidate, settle_routes
 from app.drawing.parsers.step import Enum, Ref, StepError, StepFile, Typed, Value
@@ -695,6 +696,7 @@ def _road(
     if loose:
         warnings.append(f"Có {loose} mốc siêu cao không gắn với tuyến nào nên hệ thống không dùng.")
     sections = _sections(ifc.properties(layout.id, SECTION_PSET))
+    warnings += section_warnings(sections)
     if not sections:
         warnings.append("Thiếu mặt cắt ngang điển hình, hệ thống chưa đọc được mặt cắt ngang trong IFC")
     if project is None:

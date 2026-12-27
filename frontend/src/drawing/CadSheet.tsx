@@ -197,14 +197,17 @@ export function CadSheet({ id, drawing, bridge, station, cuts, violations, selec
       {showBridge && spans.map((s,i)=>{
         const w=widthsAt(drawing,(s.from+s.to)/2);
         if (!w || s.from<start || s.to>end) return null;
-        const marks = [s.from,...steps.filter(v=>v>s.from&&v<s.to),s.to];
+        // Chỗ đổi mặt cắt có hai điểm sát nhau, để bề rộng nhảy bậc đúng chỗ và không mất đoạn mở rộng nằm lọt trong nhịp.
+        const edges = typical.flatMap(sec=>[sec.sta_from,sec.sta_to]).filter(v=>v>s.from&&v<s.to);
+        const marks = [...new Set([s.from+1e-3,...steps.filter(v=>v>s.from&&v<s.to),...edges.flatMap(v=>[v,v+1e-3]),s.to])].sort((a,b)=>a-b);
         const at = (v:number) => widthsAt(drawing,v) ?? w;
         const border = [...marks.map(v=>pt(v,-at(v).left)),...marks.reverse().map(v=>pt(v,at(v).right))];
         const pier=bridge?.declaration?.pier;
+        const here=at(s.from+1e-3), middle=(here.right-here.left)/2;
         return <g key={i} onClick={()=>{onPick(bridge!.id);onSpan(i);}}>
           <polygon points={border.map(p=>p.join(",")).join(" ")} className={s===span?"span active":"span"}/>
           {i>0 && pier?.along && pier.across && s.from-pier.along/2>=start && s.from+pier.along/2<=end && <polygon className="hidden-edge" points={[-1,1].flatMap(d=>
-            [-d,d].map(side=>pt(s.from+d*pier.along!/2,side*pier.across!/2).join(","))).join(" ")}/>}
+            [-d,d].map(side=>pt(s.from+d*pier.along!/2,middle+side*pier.across!/2).join(","))).join(" ")}/>}
         </g>;
       })}
       <polyline className="axis" points={trace(start,end)}/>

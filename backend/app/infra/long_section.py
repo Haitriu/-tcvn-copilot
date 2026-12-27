@@ -27,6 +27,7 @@ from app.infra.bridge import (
     deck_ring,
     depth_at,
     support_solids,
+    support_widths,
 )
 from app.infra.models import Bridge
 from app.infra.section import _LAYERS, Pair, _area, _surface
@@ -187,7 +188,7 @@ def long_section(road: RoadModel, bridge: Bridge, ground: float | None = None, o
         if abutment.length is None:
             warnings.append(f"Mố {i + 1} thiếu chiều dài, không vẽ.")
         elif ground is not None:
-            left, right = across(abutment.sta)
+            left, right = support_widths(road, bridge, abutment.sta)
             half, sta = abutment.length / 2, abutment.sta
             soffit = float(_frame(road, sta)[0][2]) - depth_at(bridge, sta)
             if ground >= soffit:

@@ -21,6 +21,7 @@ from app.drawing.models import (
     Superelevation,
     TypicalSection,
     VerticalPoint,
+    section_warnings,
 )
 from app.drawing.parsers.dxf import DxfPlacement, DxfPlan, place_road, road_candidate, settle_routes
 from lxml import etree as ET
@@ -563,6 +564,7 @@ def _road(root: ET._Element, alignment: ET._Element, unit: str, project: Project
     vertical = _vertical(alignment, warnings)
     _cover(vertical, sta, horizontal[-1].sta_start + horizontal[-1].length, warnings)
     sections = [_section(f) for f in alignment.findall(f"{_NS}Feature[@code='TypicalSection']")]
+    warnings += section_warnings(sections)
     superelevation = _superelevation(alignment, horizontal, sections, warnings)
     if alignment.find(_NS + "StaEquation") is not None:
         warnings.append("Tệp có lý trình gãy (StaEquation). Hệ thống dùng lý trình liên tục từ đầu tuyến, hãy đối chiếu.")
