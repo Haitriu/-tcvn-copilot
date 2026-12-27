@@ -281,7 +281,8 @@ def _geometry(model: RoadModel, f: _Finding, wgs84: bool) -> LineString:
     coords = [point_at(model, s) for s in stations]
     if wgs84:
         coords = [to_wgs84(model.project.crs, xy) for xy in coords]
-        if len(model.alignment.vertical) >= 2:
+        profile = model.alignment.vertical
+        if len(profile) >= 2 and profile[0].sta <= stations[0] and stations[-1] <= profile[-1].sta:
             coords = [(*xy, elev_at(model, s)) for xy, s in zip(coords, stations)]
     return LineString(type="LineString", coordinates=coords)
 

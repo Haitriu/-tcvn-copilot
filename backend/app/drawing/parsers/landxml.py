@@ -1,11 +1,14 @@
 """Đọc một tuyến của LandXML 1.1 hoặc 1.2, cảnh báo nằm trong RoadModel.source.warnings."""
 
+from cmath import phase
 from collections.abc import Iterator
 from contextlib import contextmanager
-from math import atan2, degrees, dist, isclose, isfinite, sqrt
+from itertools import pairwise
+from math import atan2, cos, degrees, dist, hypot, isclose, isfinite, pi, radians, sqrt, tau
 from pathlib import Path
 
-from app.drawing.geometry import point_at
+from app.drawing.geo import in_vietnam, to_wgs84
+from app.drawing.geometry import advance
 from app.drawing.models import (
     Alignment,
     Arc,
@@ -21,14 +24,17 @@ from app.drawing.models import (
 )
 from app.drawing.parsers.dxf import DxfPlacement, DxfPlan, place_road, road_candidate, settle_routes
 from lxml import etree as ET
+from pyproj.exceptions import ProjError
 
 _NS = "{http://www.landxml.org/schema/LandXML-1.2}"
 # Hai bản này định nghĩa tuyến, đơn vị và siêu cao giống hệt nhau. Bản 1.0 khác nên chưa nhận.
 _NS_11 = "{http://www.landxml.org/schema/LandXML-1.1}"
 _METRES = {"meter": 1.0, "foot": 0.3048, "USSurveyFoot": 1200 / 3937}
 _MAX_LISTED = 200
+_SHORTFALL = 0.5  # m, trắc dọc hụt chừng này là do làm tròn
+_KINK_DEG = 0.05  # hướng đầu cung lệch chưa tới mức này là do làm tròn tọa độ
 _LENGTH_ATTRS = ("staStart", "length", "radius", "radiusStart", "radiusEnd", "lengthIn", "lengthOut")
-_LENGTH_TEXTS = {"Start", "End", "PVI", "ParaCurve", "CircCurve", "UnsymParaCurve"}
+_LENGTH_TEXTS = {"Start", "End", "Center", "PVI", "ParaCurve", "CircCurve", "UnsymParaCurve"}
 _LENGTH_LABELS = {"staFrom", "staTo", "laneWidth", "shoulderWidth", "medianWidth"}
 
 
@@ -81,21 +87,44 @@ def _is_straight(radius: str | None) -> bool:
         return False
 
 
-def _horizontal(alignment: ET._Element, sta: float) -> list[Horizontal]:
+def _geom(alignment: ET._Element) -> list[ET._Element]:
     geom = alignment.find(_NS + "CoordGeom")
-    if geom is None or not len(geom) or geom[0].tag != _NS + "Line":
+    return [] if geom is None else [node for node in geom if node.tag != _NS + "Feature"]
+
+
+def _fill_arc(node: ET._Element) -> None:
+    """Lược đồ cho bỏ trống bán kính và chiều dài cung, khi đó tính từ tâm và hai đầu."""
+    if node.get("radius") and node.get("length"):
+        return
+    if node.find(_NS + "Center") is None:
+        raise LandXMLError("Curve thiếu bán kính hoặc chiều dài, và không có tâm để tính")
+    center, start, end = (complex(*_point(node, name)) for name in ("Center", "Start", "End"))
+    if not node.get("radius"):
+        node.set("radius", repr(abs(start - center)))
+    if not node.get("length"):
+        if start == end or start == center:
+            raise LandXMLError("Curve thiếu chiều dài, và hai đầu trùng nhau nên không tính được")
+        turn = phase((end - center) / (start - center)) * (1 if node.get("rot") == "ccw" else -1)
+        node.set("length", repr(turn % tau * _number(node.get("radius"), "radius", positive=True)))
+
+
+def _horizontal(alignment: ET._Element, sta: float) -> list[Horizontal]:
+    geom = _geom(alignment)
+    if not geom or geom[0].tag != _NS + "Line":
         raise LandXMLError("Cần CoordGeom bắt đầu bằng Line để xác định điểm đầu tuyến")
     elements = []
+    declared = sta  # lý trình theo số ghi trong tệp: số đã làm tròn nên không so với tổng cộng dồn
     for i, node in enumerate(geom):
-        if node.get("staStart") is not None and not isclose(
-            _number(node.get("staStart"), "staStart"), sta, abs_tol=0.001
-        ):
-            raise LandXMLError("Lý trình bình đồ không liên tục")
+        if node.get("staStart") is not None:
+            written = _number(node.get("staStart"), "staStart")
+            if not isclose(written, declared, abs_tol=0.02):
+                raise LandXMLError("Lý trình bình đồ không liên tục")
+            declared = written
         start, end = _point(node, "Start"), _point(node, "End")
         if node.tag == _NS + "Line":
             dx, dy = end[0] - start[0], end[1] - start[1]
-            length = _number(node.get("length", str(dist(start, end))), "length", positive=True)
-            if not isclose(dist(start, end), length, abs_tol=0.01):
+            length = _number(node.get("length", str(dist(start, end))), "length")
+            if length < 0 or not isclose(dist(start, end), length, abs_tol=0.01):
                 raise LandXMLError("Chiều dài Line không khớp tọa độ")
             if length < 0.001:
                 length = 0.0  # khe do làm tròn số, không phải đoạn thẳng chêm giữa hai đường cong
@@ -109,6 +138,8 @@ def _horizontal(alignment: ET._Element, sta: float) -> list[Horizontal]:
                 )
             )
         elif node.tag in (_NS + "Curve", _NS + "Spiral"):
+            if node.tag == _NS + "Curve":
+                _fill_arc(node)
             length = _number(node.get("length"), "length", positive=True)
             rot = node.get("rot")
             if rot not in ("cw", "ccw"):
@@ -150,12 +181,53 @@ def _horizontal(alignment: ET._Element, sta: float) -> list[Horizontal]:
         else:
             raise LandXMLError("Yếu tố CoordGeom chưa được hỗ trợ")
         sta += length
+        declared += length
     return elements
+
+
+def _design_profile(alignment: ET._Element, warnings: list[str]) -> ET._Element | None:
+    """Đường đỏ thiết kế. Tệp thường ghi kèm đường tự nhiên, có khi đứng trước."""
+    found = [
+        (node.get("state") or profile.get("state") or "", node)
+        for profile in alignment.findall(_NS + "Profile")
+        for node in profile.findall(_NS + "ProfAlign")
+        if any(p.tag != _NS + "Feature" for p in node)
+    ]
+    designed = [node for state, node in found if state != "existing"]
+    if found and not designed:
+        warnings.append("Tệp chỉ có trắc dọc hiện trạng, không có đường đỏ thiết kế nên không dùng.")
+        return None
+    proposed = [node for state, node in found if state == "proposed"] or designed
+    if len(proposed) > 1:
+        warnings.append(
+            f"Tệp có {len(proposed)} trắc dọc, đang dùng {proposed[0].get('name') or 'trắc dọc đầu tiên'}. "
+            "Hãy kiểm tra đây có phải đường đỏ thiết kế không."
+        )
+    return proposed[0] if proposed else None
+
+
+def _cover(points: list[VerticalPoint], start: float, end: float, warnings: list[str]) -> None:
+    """Trắc dọc hụt vài chục cm do làm tròn thì kéo dài theo độ dốc đầu, cuối. Hụt nhiều hơn thì chỉ báo."""
+    if len(points) < 2:
+        return
+    for i, j, limit in ((0, 1, start), (-1, -2, end)):
+        tip, inner = points[i], points[j]
+        short = tip.sta - limit if i == 0 else limit - tip.sta
+        if short <= 0:
+            continue
+        if short > _SHORTFALL:
+            warnings.append(
+                f"Trắc dọc chỉ có từ lý trình {points[0].sta:.1f} m tới {points[-1].sta:.1f} m, "
+                f"không phủ hết tuyến ({start:.1f} m tới {end:.1f} m)."
+            )
+            return
+        slope = (tip.elev - inner.elev) / (tip.sta - inner.sta)
+        points[i] = tip.model_copy(update={"sta": limit, "elev": tip.elev + slope * (limit - tip.sta)})
 
 
 def _vertical(alignment: ET._Element, warnings: list[str]) -> list[VerticalPoint]:
     points = []
-    node = alignment.find(f"{_NS}Profile/{_NS}ProfAlign")
+    node = _design_profile(alignment, warnings)
     if node is None:
         return []
     for p in node:
@@ -173,7 +245,9 @@ def _vertical(alignment: ET._Element, warnings: list[str]) -> list[VerticalPoint
         if len(values) < 2:
             raise LandXMLError("Thiếu lý trình hoặc cao độ PVI")
         sta = _number(values[0], "lý trình PVI")
-        length = _number(p.get("length"), "length", positive=True) if curved else None
+        length = (_number(p.get("length"), "length") or None) if curved else None
+        if length and length < 0:
+            raise LandXMLError("Giá trị length không hợp lệ")
         if points and sta <= points[-1].sta:
             raise LandXMLError("Lý trình PVI phải tăng dần")
         points.append(
@@ -186,6 +260,9 @@ def _vertical(alignment: ET._Element, warnings: list[str]) -> list[VerticalPoint
         )
     if points and (points[0].curve_length or points[-1].curve_length):
         raise LandXMLError("ParaCurve phải nằm giữa hai điểm trắc dọc")
+    for a, b in pairwise(points):
+        if ((a.curve_length or 0) + (b.curve_length or 0)) / 2 > b.sta - a.sta + 0.01:
+            raise LandXMLError(f"Đường cong đứng tại lý trình {a.sta:g} và {b.sta:g} chồng lên nhau")
     if node.find(_NS + "CircCurve") is not None:
         warnings.append("Đường cong đứng dạng cung tròn được dựng bằng parabol cùng chiều dài.")
     return points
@@ -328,35 +405,106 @@ def _superelevation(
 
 
 def _swap_axes(alignment: ET._Element) -> None:
-    for node in alignment.find(_NS + "CoordGeom").iter(_NS + "Start", _NS + "End"):
-        first, second, *rest = node.text.split()
+    for node in alignment.find(_NS + "CoordGeom").iter(_NS + "Start", _NS + "End", _NS + "Center"):
+        first, second, *rest = (node.text or "").split()
         node.text = " ".join((second, first, *rest))
 
 
-def _place(model: RoadModel, alignment: ET._Element) -> tuple[float, float]:
-    """Độ lệch lớn nhất, và lý trình của nó, giữa vị trí dựng từ chiều dài, bán kính và điểm cuối ghi trong tệp."""
-    ends = zip(model.alignment.horizontal, alignment.find(_NS + "CoordGeom"), strict=True)
-    return max(
-        (dist(point_at(model, e.sta_start + e.length), _point(node, "End")), e.sta_start + e.length) for e, node in ends
-    )
+def _heading_in(node: ET._Element) -> float | None:
+    """Hướng đầu cung (rad, từ trục Đông ngược chiều kim đồng hồ) theo tâm ghi trong tệp."""
+    if node.tag != _NS + "Curve" or node.find(_NS + "Center") is None:
+        return None
+    arm = complex(*_point(node, "Start")) - complex(*_point(node, "Center"))
+    if not isclose(abs(arm), float(node.get("radius")), rel_tol=0.01):
+        return None
+    return phase(arm) + (pi / 2 if node.get("rot") == "ccw" else -pi / 2)
+
+
+def _settle(horizontal: list[Horizontal], geom: list[ET._Element]) -> tuple[list[Horizontal], float, float, list[str]]:
+    """Đi dọc tuyến, so điểm đầu và cuối từng yếu tố với tọa độ trong tệp.
+
+    Trả về tuyến, độ lệch lớn nhất và lý trình của nó, và các chỗ gãy. Cung không tiếp tuyến với yếu tố trước thì chèn
+    một đoạn thẳng dài 0 để giữ đúng điểm đầu và hướng đầu ghi trong tệp.
+    """
+    out: list[Horizontal] = []
+    kinks = []
+    worst, where = 0.0, horizontal[0].sta_start
+    position, angle = complex(*horizontal[0].start), radians(90 - horizontal[0].bearing_deg)
+    for i, (element, node) in enumerate(zip(horizontal, geom, strict=True)):
+        start = complex(*_point(node, "Start"))
+        gap = abs(position - start)
+        if gap > worst:
+            worst, where = gap, element.sta_start
+        heading = _heading_in(node)
+        if isinstance(element, Line):
+            position, angle = start, radians(90 - element.bearing_deg)
+        elif heading is not None:
+            kink = degrees((heading - angle + pi) % tau - pi)
+            if abs(kink) > _KINK_DEG:
+                position, angle = start, heading
+                out.append(
+                    Line(
+                        type="line", sta_start=element.sta_start, length=0.0,
+                        start=(start.real, start.imag), bearing_deg=(90 - degrees(heading)) % 360,
+                    )
+                )  # fmt: skip
+                kinks.append(f"{abs(kink):.1f}° tại lý trình {element.sta_start:.1f} m")
+        position, angle, _ = advance(horizontal, i, position, angle, element.length)
+        gap = abs(position - complex(*_point(node, "End")))
+        if gap > worst:
+            worst, where = gap, element.sta_start + element.length
+        out.append(element)
+    return out, worst, where, kinks
+
+
+def _in_country(model: RoadModel) -> bool:
+    try:
+        return in_vietnam(*to_wgs84(model.project.crs, model.alignment.horizontal[0].start))
+    except (ValueError, ProjError):
+        return False
 
 
 def _check_position(model: RoadModel, alignment: ET._Element) -> None:
-    gap, sta = _place(model, alignment)
+    horizontal, gap, sta, kinks = _settle(model.alignment.horizontal, _geom(alignment))
     if gap > 1:
         # Chuẩn ghi Bắc trước, Đông sau. Vài phần mềm ghi ngược, khi đó mọi đường cong rẽ sai phía.
+        # Hướng rẽ ghi sai cũng khớp khi đổi trục, nên tọa độ vốn đã nằm trong Việt Nam thì không đổi.
+        placed = _in_country(model)
         _swap_axes(alignment)
         swapped = _horizontal(alignment, model.alignment.start_station)
-        other = model.model_copy(update={"alignment": model.alignment.model_copy(update={"horizontal": swapped})})
-        if _place(other, alignment)[0] > 0.05:
+        horizontal, other, _, kinks = _settle(swapped, _geom(alignment))
+        if placed or other > 0.05:
             raise LandXMLError(
                 f"Tọa độ trong tệp không khớp chiều dài và bán kính, lệch {gap:.2f} m tại lý trình {sta:.1f} m"
             )
-        model.alignment.horizontal = swapped
         model.source.warnings.append("Tệp ghi tọa độ theo thứ tự Đông, Bắc, đã đọc theo thứ tự đó. Hãy đối chiếu vị trí.")
     elif gap > 0.05:
         model.source.warnings.append(
             f"Tuyến dựng lại lệch tới {gap:.2f} m so với tọa độ trong tệp, tại lý trình {sta:.1f} m."
+        )
+    if kinks:
+        more = f" và {len(kinks) - 5} chỗ khác" if len(kinks) > 5 else ""
+        model.source.warnings.append(f"Đường cong không tiếp tuyến với đoạn trước, gãy {', '.join(kinks[:5])}{more}.")
+    model.alignment.horizontal = horizontal
+
+
+def _check_crs(root: ET._Element, model: RoadModel) -> None:
+    system = root.find(_NS + "CoordinateSystem")
+    code = (system.get("epsgCode") or "").strip() if system is not None else ""
+    ours = model.project.crs
+    if not code.isdigit() or not ours or ours.upper() == f"EPSG:{code}":
+        return
+    at = model.alignment.horizontal[0].start
+    try:
+        (lon, lat), (lon2, lat2) = to_wgs84(ours, at), to_wgs84(f"EPSG:{code}", at)
+        apart = 111_320 * hypot((lon - lon2) * cos(radians(lat)), lat - lat2)
+        apart = apart if isfinite(apart) else None
+    except (ValueError, ProjError):
+        apart = None
+    if apart is None or apart > 5:
+        far = f" Hai hệ đặt tuyến cách nhau {apart / 1000:.1f} km." if apart is not None else ""
+        model.source.warnings.append(
+            f"Tệp ghi hệ tọa độ EPSG:{code} nhưng dự án chọn {ours}.{far} Hãy kiểm tra lại hệ tọa độ của dự án."
         )
 
 
@@ -392,6 +540,10 @@ def _open(data: bytes) -> tuple[ET._Element, str, list[ET._Element]]:
     unit = units.get("linearUnit") if units is not None else None
     if unit not in _METRES:
         raise LandXMLError(f"Đơn vị chiều dài {unit or 'không ghi rõ'} chưa đọc được, cần mét hoặc feet")
+    named = {p.get("name"): p.text for p in root.iter(_NS + "CgPoint") if p.get("name") and (p.text or "").strip()}
+    for node in root.iter(_NS + "Start", _NS + "End", _NS + "Center"):
+        if node.get("pntRef") and not (node.text or "").strip():
+            node.text = named.get(node.get("pntRef"))
     alignments = root.findall(f"{_NS}Alignments/{_NS}Alignment")
     if not alignments:
         raise LandXMLError("Thiếu Alignment trong LandXML")
@@ -402,13 +554,14 @@ def _name(alignment: ET._Element, part: int) -> str:
     return (alignment.get("name") or "").strip() or f"Tuyến {part}"
 
 
-def _road(alignment: ET._Element, unit: str, project: Project, warnings: list[str], file: str) -> RoadModel:
+def _road(root: ET._Element, alignment: ET._Element, unit: str, project: Project, warnings: list[str], file: str) -> RoadModel:
     if unit != "meter":
         _to_metres(alignment, _METRES[unit])
         warnings.append(f"Tệp dùng đơn vị {unit}, đã đổi mọi kích thước sang mét. Hãy đối chiếu vị trí trên bản đồ.")
     sta = _number(alignment.get("staStart", "0"), "staStart")
     horizontal = _horizontal(alignment, sta)
     vertical = _vertical(alignment, warnings)
+    _cover(vertical, sta, horizontal[-1].sta_start + horizontal[-1].length, warnings)
     sections = [_section(f) for f in alignment.findall(f"{_NS}Feature[@code='TypicalSection']")]
     superelevation = _superelevation(alignment, horizontal, sections, warnings)
     if alignment.find(_NS + "StaEquation") is not None:
@@ -426,13 +579,14 @@ def _road(alignment: ET._Element, unit: str, project: Project, warnings: list[st
         source=Source(file=file, format="landxml", warnings=warnings),
     )
     _check_position(model, alignment)
+    _check_crs(root, model)
     return model
 
 
 def read_landxml_plan(data: bytes, project: Project) -> DxfPlan:
     """Liệt kê các tuyến để người dùng chọn. `part` là thứ tự tuyến trong tệp, `layer` là tên tuyến."""
     with _guard():
-        _, unit, alignments = _open(data)
+        root, unit, alignments = _open(data)
     plan = DxfPlan(default_layer=len(alignments) == 1, candidates=[], warnings=[])
     if len(alignments) > _MAX_LISTED:
         plan.warnings.append(f"Có {len(alignments)} tuyến, chỉ liệt kê {_MAX_LISTED} tuyến đầu.")
@@ -440,7 +594,7 @@ def read_landxml_plan(data: bytes, project: Project) -> DxfPlan:
     for part, alignment in enumerate(alignments[:_MAX_LISTED], start=1):
         try:
             with _guard():
-                model = _road(alignment, unit, project, [], "")
+                model = _road(root, alignment, unit, project, [], "")
         except LandXMLError as exc:
             if len(alignments) == 1:
                 raise
@@ -492,5 +646,5 @@ def parse_landxml(
                 road_class="cao_toc",
                 terrain="dong_bang",
             )
-        model = _road(alignment, unit, project, warnings, path.name if path else "landxml.xml")
+        model = _road(root, alignment, unit, project, warnings, path.name if path else "landxml.xml")
     return place_road(model, place) if place else model

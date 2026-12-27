@@ -37,8 +37,13 @@ class CutFill(TypedDict):
     right_toe: XY | None
 
 
+def _start(model: RoadModel) -> float:
+    """Đầu thân đường: đầu tuyến, hoặc chỗ trắc dọc bắt đầu nếu trắc dọc vào muộn."""
+    return max(model.alignment.start_station, model.alignment.vertical[0].sta)
+
+
 def corridor_origin(model: RoadModel) -> XYZ:
-    s = model.alignment.start_station
+    s = _start(model)
     return (*to_wgs84(model.project.crs, point_at(model, s)), elev_at(model, s))
 
 
@@ -176,7 +181,14 @@ def corridor_meshes(
     `no_taluy`: đoạn lý trình là cầu hoặc cầu dẫn, không có mái đất hai bên.
     """
     stations = set(sample_stations(model, step))
-    start, end = min(stations), max(stations)
+    start, end = _start(model), min(max(stations), model.alignment.vertical[-1].sta)
+    if end <= start:
+        raise ValueError("Trắc dọc nằm ngoài phạm vi bình đồ")
+    if (start, end) != (min(stations), max(stations)):
+        partly = f"Trắc dọc chỉ phủ từ {start:.1f} m tới {end:.1f} m, nên thân đường 3D chỉ dựng trong khoảng này."
+        stations = {start, end, *(s for s in stations if start < s < end)}
+    else:
+        partly = ""
     stations.update(p.sta for p in model.alignment.superelevation if start < p.sta < end)
     for section in model.typical_sections:
         stations.update(s for s in (section.sta_from, section.sta_to) if start < s < end)
@@ -187,6 +199,8 @@ def corridor_meshes(
     origin = corridor_origin(model)
     offset = np.array((*point_at(model, start), origin[2]))
     warnings = {DEM_WARNING} if dem else set()
+    if partly:
+        warnings.add(partly)
     strips: dict[tuple[str, str, int], _Strip] = {}
     used = {_GROUPS[e.name] for section in model.typical_sections for e in section.elements if e.name in _GROUPS}
     cut_fill: list[CutFill] = []
