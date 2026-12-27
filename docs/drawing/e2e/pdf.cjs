@@ -257,6 +257,18 @@ trailer<</Root 1 0 R>>
     await stakes.evaluate(e => e.scrollIntoView({ block: 'start' }));
     await shot('6-sua-coc');
     await wrong.fill('11,55');
+    // Đổi tỉ lệ rồi đọc lại bình đồ khi đang sửa: bảng cọc và số đã sửa phải còn.
+    const scaleBox = page.getByLabel('Tỉ lệ 1:'), scaleWas = await scaleBox.inputValue();
+    for (const value of ['1999', scaleWas]) {
+      await scaleBox.fill(value);
+      const again = page.waitForResponse(r => r.url().includes('/pdf-plan') && r.request().method() === 'POST');
+      await page.getByRole('button', { name: 'Đọc lại' }).first().click();
+      await wrong.waitFor({ state: 'detached' });
+      assert.equal((await again).status(), 200);
+      await wrong.waitFor();
+      assert.equal(await wrong.inputValue(), '11,55');
+      assert.equal(await read.getByRole('alert').filter({ hasText: 'cọc thứ 34' }).count(), 1, 'Lý do từ chối phải còn');
+    }
     // Bỏ một cọc giữa tuyến rồi thêm lại ở cuối bảng: khi tính phải về đúng thứ tự lý trình.
     const lost = [await stakes.getByLabel('Lý trình cọc 20', { exact: true }).inputValue(), await stakes.getByLabel('Cao độ cọc 20', { exact: true }).inputValue()];
     await stakes.getByLabel('Bỏ cọc 20', { exact: true }).click();

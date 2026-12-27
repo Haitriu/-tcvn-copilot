@@ -6,37 +6,37 @@ import { stakeRows, StakeTable, type StakeRow } from "./StakeTable";
 
 export type ReadProfile = { zStart: string; zEnd: string; rows: { sta: string; elev: string; curve_length: string }[] };
 
-export type ProfileMemory = MutableRefObject<{ file: File; page: string; found: PdfProfile } | undefined>;
+export type ProfileMemory = MutableRefObject<{ file: File; page: string; found?: PdfProfile; table?: StakeRow[]; error: string } | undefined>;
 
 /** Đọc bảng trắc dọc trong PDF thành đề xuất. Chỉ điền vào bảng khi người dùng bấm dùng.
  * `source` là tệp bình đồ đang mở: hồ sơ thường gộp các bản vẽ trong một tệp.
- * `memory` giữ kết quả khi khung này tạm bị gỡ, ví dụ lúc đọc lại bình đồ với tỉ lệ khác. */
+ * `memory` giữ kết quả và bảng đang sửa khi khung này tạm bị gỡ, ví dụ lúc đọc lại bình đồ với tỉ lệ khác. */
 export function ProfileRead({ id, length, source, memory, onUse }: { id: string; length: number | null; source?: File; memory?: ProfileMemory; onUse: (profile: ReadProfile) => void }) {
   const [file, setFile] = useState(memory?.current?.file);
   const [page, setPage] = useState(memory?.current?.page ?? "");
   const [found, setFound] = useState(memory?.current?.found);
   const [busy, setBusy] = useState(false);
   const [usedFor, setUsedFor] = useState<number | null>(); // chiều dài tuyến lúc bấm dùng
-  const [error, setError] = useState("");
-  const [table, setTable] = useState<StakeRow[]>(); // bảng cọc đang sửa
+  const [error, setError] = useState(memory?.current?.error ?? "");
+  const [table, setTable] = useState(memory?.current?.table); // bảng cọc đang sửa
   const controller = useRef<AbortController>();
   useEffect(() => () => controller.current?.abort(), []);
+  // Ghi sau mỗi lần đổi, nên gỡ khung giữa lúc đang tính lại vẫn còn bảng người dùng đã sửa.
+  useEffect(() => { if (memory) memory.current = file && { file, page, found, table, error }; }, [memory, file, page, found, table, error]);
 
   function read(next: File, at: string) {
     setFile(next); setTable(undefined);
-    return load(next, at, signal => readPdfProfile(id, next, at.trim(), signal));
+    return load(signal => readPdfProfile(id, next, at.trim(), signal));
   }
 
-  async function load(from: File, at: string, get: (signal: AbortSignal) => Promise<PdfProfile>) {
+  async function load(get: (signal: AbortSignal) => Promise<PdfProfile>) {
     controller.current?.abort();
     const mine = controller.current = new AbortController();
     setBusy(true); setError(""); setFound(undefined); setUsedFor(undefined);
-    if (memory) memory.current = undefined;
     try {
       const result = await get(mine.signal);
       if (mine.signal.aborted) return;
       setFound(result); setTable(undefined);
-      if (memory) memory.current = { file: from, page: at, found: result };
     }
     catch (e) {
       if (mine.signal.aborted) return;
@@ -81,7 +81,7 @@ export function ProfileRead({ id, length, source, memory, onUse }: { id: string;
     {busy && <p role="status">{table ? "Đang tính lại trắc dọc…" : "Đang đọc bảng trắc dọc… Bản quét có thể mất nửa phút."}</p>}
     {error && <p className="msg bad" role="alert">{error}</p>}
     {table && file && <StakeTable rows={table} busy={busy} onChange={setTable} onClose={found && (() => setTable(undefined))}
-      onFit={stakes => void load(file, page, signal => fitStakes(id, stakes, signal))}/>}
+      onFit={stakes => void load(signal => fitStakes(id, stakes, signal))}/>}
     {found && !table && <>
       <p>{found.source === "typed" ? "Bảng đã sửa có" : "Đọc được"} <b>{found.stakes.length} cọc</b>{found.pages.length > 0 && ` ở trang ${found.pages.join(", ")}`}, dài <b>{metres(found.length_m, 2)} m</b>
         {found.start_chainage ? `, bắt đầu từ Km${Math.floor(found.start_chainage / 1000)}+${metres(found.start_chainage % 1000, 2)}` : ""}.
