@@ -12,11 +12,12 @@ from math import cos, dist, pi, sin
 import pytest
 from app.api.main import create_app
 from app.core.config import Settings
-from app.drawing.geo import SAMPLE_DIR, from_wgs84
+from app.drawing.geo import SAMPLE_DIR, from_wgs84, to_wgs84
 from app.drawing.geometry import curvature_at, elev_at, grade_at, point_at, sample_stations, tangent_at
 from app.drawing.legal import ifc_text
 from app.drawing.models import Project, Superelevation
 from app.drawing.parsers import step
+from app.drawing.parsers.dxf import DxfPlacement
 from app.drawing.parsers.ifc import IfcError, _Frame, _vertical, parse_ifc, read_ifc_plan
 from app.drawing.parsers.landxml import parse_landxml
 from app.drawing.parsers.step import Enum, Ref, StepError, StepFile, Typed
@@ -604,3 +605,19 @@ def test_sections_from_the_project_property_set_are_validated() -> None:
     assert broken != data
     with pytest.raises(IfcError, match="Mặt cắt"):
         parse_ifc(broken, source.project)
+
+
+def test_file_without_map_conversion_is_placed_by_two_points() -> None:
+    local = _swap(("#13=IFCMAPCONVERSION(#10,#14,594000.,2278900.,5.,0.,1.,0.001);", ""))
+    truth = parse_ifc(HAND, PROJECT)
+    end = 1000 + sum(e.length for e in truth.alignment.horizontal)
+    (route,) = read_ifc_plan(local, PROJECT).candidates
+    assert route.line is None and route.shape[0] == (0, 0)
+    assert read_ifc_plan(HAND, PROJECT).candidates[0].shape is None
+
+    ends = [to_wgs84(PROJECT.crs, point_at(truth, s)) for s in (1000, end)]
+    model = parse_ifc(local, PROJECT, place=DxfPlacement(start=ends[0], toward=ends[1]))
+    for sta in range(1000, int(end), 25):
+        assert dist(point_at(model, sta), point_at(truth, sta)) < 0.01
+    assert not any("coi tọa độ trong tệp" in w for w in model.source.warnings)
+    assert any("người dùng chọn trên bản đồ" in w for w in model.source.warnings)

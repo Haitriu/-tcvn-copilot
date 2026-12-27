@@ -1,5 +1,5 @@
 import { useMemo, lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { createProject, saveSettings, type ProjectSettings, processProject, uploadFile, readPlan, sendArea, sendSketch, saveDrawing, openReport, loadProject, type DxfCandidate, type DxfPlan, type Position, type RecentProject, type RuleMode } from "./api";
+import { createProject, saveSettings, type ProjectSettings, processProject, uploadFile, readPlan, hasRoutes, sendArea, sendSketch, saveDrawing, openReport, loadProject, type DxfCandidate, type DxfPlan, type Position, type RecentProject, type RuleMode } from "./api";
 import { RuleCoverage, RuleModeSelect } from "./RuleCoverage";
 import { RecentProjects } from "./RecentProjects";
 import { MapViewer } from "./MapViewer";
@@ -122,7 +122,7 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
   },[brief.reply]);
   const route=anchors;
   const placing=mode==="file"&&!!dxf?.chosen?.shape;
-  const placed=useMemo(()=>dxf?.chosen?.shape?placeShape(dxf.chosen.shape,anchors,dxf.unit,dxf.flipped):null,[dxf,anchors]);
+  const placed=useMemo(()=>dxf?.chosen?.shape?placeShape(dxf.chosen.shape,anchors,hasRoutes(dxf.file)?1:dxf.unit,dxf.flipped):null,[dxf,anchors]);
   function pick(point:XY){
     if(drafting){if(!busy)setEnds(a=>a.length>=10?a:[...a,point]);return;}
     if(busy||tool==="pan")return;
@@ -178,7 +178,7 @@ export default function DrawingPage({ canWrite,userId,handoff,onHandoffDone }: {
     setDxf(undefined);
     return run("Đang tải bản vẽ lên…", async () => {
       const plan = await readPlan(id, file);
-      // Có đúng lớp tim tuyến nhưng tọa độ cục bộ thì vẫn cần người dùng đặt lên bản đồ.
+      // Có đúng một tuyến hoặc đúng lớp tim tuyến nhưng tọa độ cục bộ thì vẫn cần người dùng đặt lên bản đồ.
       if (!plan.default_layer || !plan.candidates.some(c => c.line) && plan.candidates.some(c => c.shape)) {
         setDxf({ file, plan, chosen: null });
         return;

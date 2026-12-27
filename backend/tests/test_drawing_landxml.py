@@ -1,7 +1,7 @@
 import re
 from collections.abc import Iterator
 from dataclasses import replace
-from math import degrees, dist
+from math import cos, degrees, dist, radians, sin
 from pathlib import Path
 
 import pytest
@@ -9,10 +9,12 @@ from app.api.main import create_app
 from app.core.config import Settings
 from app.drawing.checks import evaluate
 from app.drawing.corridor import _crossfall
+from app.drawing.geo import from_wgs84, to_wgs84
 from app.drawing.geometry import point_at, tangent_at
 from app.drawing.geometry.tangents import decompose, rebuild, station_map, with_horizontal
 from app.drawing.models import RoadModel
 from app.drawing.optimize import _move_superelevation
+from app.drawing.parsers.dxf import DxfPlacement
 from app.drawing.parsers.landxml import LandXMLError, parse_landxml, read_landxml_plan
 from app.drawing.rules import load_rules, rules_path
 from app.drawing.samples import DEFAULT_DIR, build_model
@@ -462,3 +464,75 @@ def test_route_choice_through_api_survives_processing(client: TestClient) -> Non
     assert client.post(url + "/process").status_code == 200
     model = client.get(url + "/model").json()["model"]
     assert len(model["alignment"]["horizontal"]) == 9 and model["source"]["file"] == "nhieu.xml"
+
+
+def _local(angle: float = 30) -> bytes:
+    """Tuyến mẫu chuyển về gốc tọa độ riêng và xoay `angle` độ, như tệp dùng hệ tọa độ công trường."""
+    c, s = cos(radians(angle)), sin(radians(angle))
+
+    def move(m: re.Match[str]) -> str:
+        north, east = float(m[2]) - 2278933.693, float(m[3]) - 594138.857
+        return f"<{m[1]}>{east * s + north * c:.9f} {east * c - north * s:.9f}</{m[1]}>"
+
+    return re.sub(r"<(Start|End|Center)>(\S+) (\S+)</\1>", move, SAMPLE.read_text("utf-8")).encode()
+
+
+def _ends(model: RoadModel) -> tuple[float, float]:
+    last = model.alignment.horizontal[-1]
+    return model.alignment.horizontal[0].sta_start, last.sta_start + last.length
+
+
+def test_local_route_is_placed_by_two_points() -> None:
+    project = build_model().project
+    truth = parse_landxml(SAMPLE.read_bytes(), project)
+    first, last = _ends(truth)
+    plan = read_landxml_plan(_local(), project)
+    (route,) = plan.candidates
+    assert plan.default_layer and route.line is None
+    assert any("đặt lên bản đồ" in w for w in plan.warnings)
+    assert route.shape[0] == (0, 0)
+    assert dist(*(route.shape[i] for i in (0, -1))) == pytest.approx(dist(point_at(truth, first), point_at(truth, last)), abs=0.01)
+
+    place = DxfPlacement(**{k: to_wgs84(project.crs, point_at(truth, s)) for k, s in (("start", first), ("toward", last))})
+    model = parse_landxml(_local(), project, place=place)
+    for n in range(41):
+        sta = first + (last - first) * n / 40
+        assert dist(point_at(model, sta), point_at(truth, sta)) < 0.02
+    # Đặt chỗ chỉ đổi vị trí và hướng, mọi số liệu còn lại giữ nguyên.
+    assert model.alignment.vertical == truth.alignment.vertical and model.typical_sections == truth.typical_sections
+    assert [e.length for e in model.alignment.horizontal] == [e.length for e in truth.alignment.horizontal]
+    rules = load_rules(allow_unverified=True)
+    found = [[(v.rule_id, v.sta_from) for v in evaluate(m, rules).violations] for m in (model, truth)]
+    assert found[0] == found[1] and found[0]
+    assert any("chênh +0.00%" in w or "chênh -0.00%" in w for w in model.source.warnings)
+    assert any("Cao độ giữ nguyên" in w for w in model.source.warnings)
+
+
+def test_route_in_place_has_no_shape_and_units_cannot_be_changed() -> None:
+    project = build_model().project
+    assert read_landxml_plan(SAMPLE.read_bytes(), project).candidates[0].shape is None
+    # Có một tuyến đã đúng chỗ thì tệp có vị trí thật, tuyến lạc không phải thứ cần đặt.
+    side = b'<Alignment name="Lac" staStart="0"><CoordGeom><Line><Start>0 0</Start><End>400 0</End></Line></CoordGeom></Alignment>'
+    both = read_landxml_plan(SAMPLE.read_bytes().replace(b"<Alignment ", side + b"<Alignment ", 1), project)
+    assert [(c.line is None, c.shape) for c in both.candidates] == [(True, None), (False, None)]
+    ends = {"start": (105.9, 20.6), "toward": (105.91, 20.6)}
+    for other in {"unit_m": 0.001}, {"swap_axes": True}:
+        with pytest.raises(ValueError, match="không đổi đơn vị"):
+            parse_landxml(_local(), project, place=DxfPlacement(**ends, **other))
+
+
+def test_place_local_route_through_api(settings: Settings, db: Session) -> None:
+    make_user(db, "designer", "contributor")
+    start, toward = (105.9, 20.6), (105.91, 20.603)
+    with TestClient(create_app(settings)) as client:
+        client.headers.update(login_headers(client, "designer"))
+        project = build_model().project
+        url = "/drawing/projects/" + client.post("/drawing/projects", json=project.model_dump()).json()["id"]
+        sent = client.post(url + "/files", params={"start": start, "toward": toward}, files={"file": ("a.xml", _local())})
+        assert sent.status_code == 200 and any("tọa độ cục bộ" in w for w in sent.json()["warnings"])
+        job = client.post(url + "/process")
+        assert client.get(f"/jobs/{job.json()['job_id']}").json()["status"] == "succeeded"
+        line = client.get(url + "/model").json()["centerline"]["coordinates"]
+        assert line[0][:2] == pytest.approx(start, abs=1e-7)
+        a, b, end = (from_wgs84(project.crs, p[:2]) for p in (start, toward, line[-1]))
+        assert (b[0] - a[0]) * (end[1] - a[1]) == pytest.approx((b[1] - a[1]) * (end[0] - a[0]), rel=1e-4)

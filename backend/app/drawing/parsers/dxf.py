@@ -383,7 +383,7 @@ class DxfCandidate(BaseModel):
     segments: int
     arcs: int
     line: list[tuple[float, float]] | None  # kinh, vĩ độ; None khi tọa độ không khớp hệ dự án
-    # Hình nét tính từ điểm đầu, theo đơn vị bản vẽ. Chỉ có khi không nét nào khớp hệ dự án, để người dùng tự đặt lên bản đồ.
+    # Hình nét tính từ điểm đầu, theo đơn vị bản vẽ (IFC, LandXML: mét). Chỉ có khi không nét nào khớp hệ dự án, để người dùng tự đặt lên bản đồ.
     shape: list[tuple[float, float]] | None = None
 
 
@@ -417,6 +417,8 @@ def road_candidate(model: RoadModel, name: str, part: int) -> DxfCandidate:
     except (ValueError, ProjError):
         line = []
     seen = line and all(isfinite(x) and isfinite(y) and in_vietnam(x, y) for x, y in line)
+    # Hình để tự đặt phải tới đúng điểm cuối, vì khoảng cách hai đầu là thứ người dùng đối chiếu.
+    drawn = [] if seen else [point_at(model, s) for s in [*stations[: -1 : ceil(len(stations) / 400)], stations[-1]]]
     return DxfCandidate(
         layer=name,
         part=part,
@@ -424,7 +426,23 @@ def road_candidate(model: RoadModel, name: str, part: int) -> DxfCandidate:
         segments=sum(e.length > 0 for e in elements),
         arcs=sum(isinstance(e, Arc) for e in elements),
         line=line if seen else None,
+        shape=[(x - drawn[0][0], y - drawn[0][1]) for x, y in drawn] or None,
     )
+
+
+def settle_routes(plan: DxfPlan, project: Project) -> DxfPlan:
+    """Chỉ giữ hình nét để tự đặt khi không tuyến nào trong tệp khớp hệ dự án, giống bản vẽ DXF."""
+    if not plan.candidates:
+        return plan
+    if not project.crs or any(c.line for c in plan.candidates):
+        for candidate in plan.candidates:
+            candidate.shape = None
+        return plan
+    plan.warnings.append(
+        f"Tọa độ trong tệp không khớp hệ {project.crs}, có thể là tọa độ cục bộ. Chọn tuyến rồi đặt lên bản đồ. "
+        "Nếu tệp có tọa độ thật, hãy kiểm tra lại hệ tọa độ của dự án."
+    )
+    return plan
 
 
 class _TooLarge(Exception):
@@ -523,15 +541,14 @@ def _place_warning(project: Project, points: list[Vec2]) -> list[str]:
     return [f"{where}; chiều dài và vị trí tuyến có thể sai. {hint}"]
 
 
-def _placed(chain: list[_Segment], crs: str, place: DxfPlacement) -> tuple[list[_Segment], str]:
-    """Đưa nét có tọa độ cục bộ về hệ dự án, kèm số liệu để người dùng tự đối chiếu."""
+def _mover(origin: Vec2, end: Vec2, crs: str, place: DxfPlacement) -> tuple[Callable[[Vec2], Vec2], float, str]:
+    """Phép đưa tọa độ cục bộ về hệ dự án, góc xoay (rad), và số liệu để người dùng tự đối chiếu."""
     if not crs:
         raise ValueError("Dự án chưa có hệ tọa độ nên không đặt được bản vẽ lên bản đồ.")
     if not in_vietnam(*place.start) or not in_vietnam(*place.toward):
         raise ValueError("Điểm chọn nằm ngoài vùng hỗ trợ (khung bao Việt Nam).")
-    chain = _Frame(1, place.swap_axes).apply(chain)
     start, toward = (Vec2(from_wgs84(crs, p)) for p in (place.start, place.toward))
-    origin, chord = chain[0].start, chain[-1].end - chain[0].start
+    chord = end - origin
     drawn, picked = chord.magnitude * place.unit_m, start.distance(toward)
     if min(drawn, picked) < 1:
         raise ValueError("Hai đầu nét hoặc hai điểm trên bản đồ gần trùng nhau nên không xác định được hướng đặt.")
@@ -546,7 +563,33 @@ def _placed(chain: list[_Segment], crs: str, place: DxfPlacement) -> tuple[list[
         f"chênh {(picked - drawn) / drawn * 100:+.2f}%. Tuyến giữ đúng chiều dài bản vẽ, không co giãn theo hai điểm."
         + (" Người dùng đã lật hình vì bản vẽ ghi X là hướng Bắc." if place.swap_axes else "")
     )
+    return move, turn, note
+
+
+def _placed(chain: list[_Segment], crs: str, place: DxfPlacement) -> tuple[list[_Segment], str]:
+    """Đưa nét có tọa độ cục bộ về hệ dự án."""
+    chain = _Frame(1, place.swap_axes).apply(chain)
+    move, _, note = _mover(chain[0].start, chain[-1].end, crs, place)
     return [_moved(s, move, place.unit_m) for s in chain], note
+
+
+def place_road(model: RoadModel, place: DxfPlacement) -> RoadModel:
+    """Đặt tuyến đọc từ IFC hoặc LandXML theo hai điểm trên bản đồ. Lý trình, bán kính và cao độ giữ nguyên."""
+    if place.unit_m != 1 or place.swap_axes:
+        raise ValueError("Tệp IFC và LandXML đã ghi đơn vị và thứ tự tọa độ, không đổi đơn vị hay lật hình được.")
+    elements = model.alignment.horizontal
+    first, last = elements[0].sta_start, elements[-1].sta_start + elements[-1].length
+    move, turn, note = _mover(Vec2(point_at(model, first)), Vec2(point_at(model, last)), model.project.crs, place)
+    # Chỉ Line giữ gốc và phương vị, cung và chuyển tiếp nối tiếp từ yếu tố trước.
+    moved = []
+    for e in elements:
+        if isinstance(e, Line):
+            p = move(Vec2(e.start))
+            e = e.model_copy(update={"start": (p.x, p.y), "bearing_deg": (e.bearing_deg - degrees(turn)) % 360})
+        moved.append(e)
+    model.alignment.horizontal = moved
+    model.source.warnings += [note, "Cao độ giữ nguyên như trong tệp. Nếu là cao độ giả định, hãy đối chiếu với mặt đất."]
+    return model
 
 
 def read_dxf_plan(data: bytes, project: Project) -> DxfPlan:

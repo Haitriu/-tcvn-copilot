@@ -248,9 +248,9 @@ def upload_drawing(
     db: Annotated[Session, Depends(get_db)],
     layer: Annotated[str | None, Query(max_length=255, description="Lớp DXF chứa tim tuyến")] = None,
     part: Annotated[int | None, Query(ge=1, description="Thứ tự nét theo dxf-plan, hoặc tuyến theo ifc-plan, landxml-plan")] = None,
-    start: Annotated[list[float] | None, Query(description="Kinh, vĩ độ điểm đầu nét của DXF dùng tọa độ cục bộ")] = None,
-    toward: Annotated[list[float] | None, Query(description="Kinh, vĩ độ điểm chỉ hướng về cuối nét")] = None,
-    unit_m: Annotated[float, Query(description="Một đơn vị bản vẽ dài bao nhiêu mét, dùng cùng start và toward")] = 1,
+    start: Annotated[list[float] | None, Query(description="Kinh, vĩ độ điểm đầu tuyến của bản vẽ dùng tọa độ cục bộ")] = None,
+    toward: Annotated[list[float] | None, Query(description="Kinh, vĩ độ điểm chỉ hướng về cuối tuyến")] = None,
+    unit_m: Annotated[float, Query(description="Một đơn vị bản vẽ dài bao nhiêu mét, dùng cùng start và toward. IFC, LandXML luôn là 1")] = 1,
     swap_axes: Annotated[bool, Query(description="Lật hình vì bản vẽ ghi X là hướng Bắc, dùng cùng start và toward")] = False,
 ) -> UploadResult:
     info = _upload_result(id, file, settings, _DRAWING_FORMATS)
@@ -259,8 +259,6 @@ def upload_drawing(
         raise HTTPException(422, "Hiện chỉ hỗ trợ kiểm tra LandXML, DXF và IFC 4.3.")
     place = None
     if start is not None or toward is not None:
-        if info.format != "dxf":
-            raise HTTPException(422, "Chỉ đặt lên bản đồ được bản vẽ DXF.")
         try:
             place = DxfPlacement(start=start, toward=toward, unit_m=unit_m, swap_axes=swap_axes)
         except ValidationError:
@@ -268,20 +266,20 @@ def upload_drawing(
     data = file.file.read()
     info.warnings = ["Bộ luật có ngưỡng chưa xác minh."]
     # LandXML không chọn tuyến thì để bước kiểm tra báo lỗi, như trước.
-    if info.format != "landxml" or part is not None:
+    if info.format != "landxml" or part is not None or place is not None:
         project = pipeline.project_for(store, id)
         try:
             if info.format == "ifc":
-                model = parse_ifc(data, project, part=part)
+                model = parse_ifc(data, project, part=part, place=place)
             elif info.format == "landxml":
-                model = parse_landxml(data, project, part=part)
+                model = parse_landxml(data, project, part=part, place=place)
             else:
                 model = parse_dxf(data, project, layer=layer or DEFAULT_LAYER, part=part, place=place)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         info.warnings.extend(model.source.warnings)
     name = PurePath(info.filename).name
-    chosen = {"dxf": {"layer": layer, "part": part, "place": place}, "ifc": {"part": part}, "landxml": {"part": part}}.get(info.format, {})
+    chosen = {"layer": layer if info.format == "dxf" else None, "part": part, "place": place}
     record_upload(db, store, id, pipeline.upload(store, id, name, data, **chosen), name, data)
     return info
 

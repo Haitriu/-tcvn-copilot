@@ -19,7 +19,7 @@ from app.drawing.models import (
     TypicalSection,
     VerticalPoint,
 )
-from app.drawing.parsers.dxf import DxfPlan, road_candidate
+from app.drawing.parsers.dxf import DxfPlacement, DxfPlan, place_road, road_candidate, settle_routes
 from lxml import etree as ET
 
 _NS = "{http://www.landxml.org/schema/LandXML-1.2}"
@@ -450,7 +450,7 @@ def read_landxml_plan(data: bytes, project: Project) -> DxfPlan:
     if skipped:
         more = f" và {len(skipped) - 5} tuyến khác" if len(skipped) > 5 else ""
         plan.warnings.append(f"Không dùng được {len(skipped)} tuyến: {'; '.join(skipped[:5])}{more}.")
-    return plan
+    return settle_routes(plan, project)
 
 
 def parse_landxml(
@@ -460,6 +460,7 @@ def parse_landxml(
     crs: str | None = None,
     design_speed_kmh: int = 100,
     part: int | None = None,
+    place: DxfPlacement | None = None,
 ) -> RoadModel:
     """Đọc bytes hoặc đường dẫn. Thông tin dự án truyền vào được ưu tiên.
 
@@ -491,4 +492,5 @@ def parse_landxml(
                 road_class="cao_toc",
                 terrain="dong_bang",
             )
-        return _road(alignment, unit, project, warnings, path.name if path else "landxml.xml")
+        model = _road(alignment, unit, project, warnings, path.name if path else "landxml.xml")
+    return place_road(model, place) if place else model
