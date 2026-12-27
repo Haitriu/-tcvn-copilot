@@ -109,6 +109,7 @@ def _sloped(surface: str | None, *slopes: float | None) -> RoadModel:
                                 "elements": [lane.model_copy(update={"slope_pct": s}), *others]})
         for i, s in enumerate(slopes)
     ]
+    model.typical_sections[-1].sta_to = 5000
     return model
 
 
@@ -127,10 +128,10 @@ def test_cross_slope_needs_the_surface_and_every_section() -> None:
     status, reason = _outcome(_check(_sloped(None, -2), "X-FALL-DT"), "X-FALL-DT")
     assert status == "insufficient_data" and "loại mặt đường" in reason
     status, reason = _outcome(_check(_sloped("be_tong", -2, None), "X-FALL-DT"), "X-FALL-DT")
-    assert status == "insufficient_data" and "từ 100 đến 200 m" in reason
+    assert status == "insufficient_data" and "từ 100 đến 5000 m" in reason
     # Đoạn đã khai mà sai thì vẫn báo sai.
     [found] = _check(_sloped("be_tong", None, -4), "X-FALL-DT").violations
-    assert (found.sta_from, found.sta_to) == (100, 200)
+    assert (found.sta_from, found.sta_to) == (100, 5000)
     bare = _sloped("be_tong", -2)
     bare.typical_sections[0].elements = [e for e in bare.typical_sections[0].elements if e.name != "lan_xe"]
     assert _outcome(_check(bare, "X-FALL-DT"), "X-FALL-DT")[0] == "insufficient_data"

@@ -7,7 +7,7 @@ from math import ceil
 from typing import NamedTuple
 
 from app.drawing.checks.geographic import Finding as _Finding
-from app.drawing.checks.geographic import GeoContext, geo_findings
+from app.drawing.checks.geographic import GeoContext, geo_findings, geo_gap
 from app.drawing.geo import to_wgs84
 from app.drawing.geometry import elev_at, grade_at, point_at
 from app.drawing.models import (
@@ -393,6 +393,30 @@ def _missing_input(model: RoadModel, rule: Rule) -> str | None:
     return None
 
 
+_COVER_TOL = 0.5  # m, bỏ qua sai lệch do làm tròn lý trình
+
+
+def _hole(spans: list[tuple[float, float]], start: float, end: float) -> tuple[float, float] | None:
+    """Khoảng đầu tiên trong [start, end] không đoạn nào phủ."""
+    for a, b in [*sorted(spans), (end, end)]:
+        if min(a, end) - start > _COVER_TOL:
+            return start, min(a, end)
+        start = max(start, b)
+    return None
+
+
+def _uncovered(model: RoadModel, rule: Rule) -> str | None:
+    last, points = model.alignment.horizontal[-1], model.alignment.vertical
+    if rule.id.startswith("V-") or (rule.id == "G-CUTFILL" and len(points) >= 2):
+        what, spans = "Trắc dọc", [(points[0].sta, points[-1].sta)]
+    elif rule.id.startswith("X-"):
+        what, spans = "Mặt cắt ngang", [(s.sta_from, s.sta_to) for s in model.typical_sections]
+    else:
+        return None
+    hole = _hole(spans, model.alignment.start_station, last.sta_start + last.length)
+    return hole and f"{what} chưa có từ {hole[0]:.0f} đến {hole[1]:.0f} m, nên chưa kiểm được cả tuyến."
+
+
 def _undeclared_stretch(model: RoadModel, rule: Rule) -> str | None:
     """Có đoạn khai, có đoạn không: phần đã khai đạt vẫn chưa nói lên cả tuyến."""
     if rule.check == "cross_slope_range":
@@ -491,7 +515,11 @@ def evaluate(
             _log.exception("Luật %s lỗi", rule.id)
             outcomes.append(RuleOutcome(rule_id=rule.id, status="error", reason=f"{type(exc).__name__}: {exc}"))
             continue
-        if not found and (reason := _undeclared_stretch(model, rule)):
+        if not found and (
+            reason := _undeclared_stretch(model, rule)
+            or _uncovered(model, rule)
+            or (geo_gap(model, rule, geo_context) if geo_context and rule.id.startswith("G-") else None)
+        ):
             outcomes.append(RuleOutcome(rule_id=rule.id, status="insufficient_data", reason=reason))
             continue
         findings.extend((rule, f) for f in found)

@@ -281,6 +281,7 @@ def process_project(
     )
     # Vùng phủ lấy từ manifest của gói hiện trạng, không ghi cứng trong mã.
     if any(not site.manifest.contains(x, y) for x, y in centerline.coordinates):
+        ctx.site_covers = False
         model.source.warnings.append(f"G-CROSS thiếu dữ liệu ngoài vùng phủ của gói hiện trạng {site.manifest.package_id}.")
     try:
         boundary = store.read(f"{key}/row.geojson")

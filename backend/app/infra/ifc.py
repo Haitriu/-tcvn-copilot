@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import trimesh
 
-from app.drawing.corridor import _NO_DEM, _NO_HIT, DEM_WARNING, corridor_meshes
+from app.drawing.corridor import _NO_DEM, _NO_HIT, DEM_WARNING, corridor_meshes, mesh_origin
 from app.drawing.geo import to_wgs84
 from app.drawing.geometry import _curvature, _state, elev_at, point_at
 from app.drawing.models import Arc, Line, RoadModel, Spiral, VerticalPoint
@@ -363,8 +363,7 @@ class _Builder:
         roads = {entry.id: infra.road_view(entry.id) for entry in infra.alignments}
         first = roads[infra.alignments[0].id]
         try:
-            start = first.alignment.start_station
-            self.origin = np.array((*point_at(first, start), elev_at(first, start)))
+            self.origin = mesh_origin(first)
         except ValueError as exc:
             raise IfcExportError(f"Không xác định được gốc đầu tuyến: {exc}") from exc
 
@@ -434,9 +433,7 @@ class _Builder:
 
     def _shift(self, road: RoadModel) -> np.ndarray | None:
         """Độ dịch từ gốc lưới của một tuyến (đầu tuyến đó) sang gốc chung. Tuyến đầu không dịch."""
-        start = road.alignment.start_station
-        offset = np.array((*point_at(road, start), elev_at(road, start)))
-        shift = offset - self.origin
+        shift = mesh_origin(road) - self.origin
         return None if not shift.any() else shift
 
     def alignment(self, key: str, role: str, road: RoadModel) -> Ref:
@@ -512,8 +509,9 @@ class _Builder:
 
     def _referent(self, key: str, name: str, road: RoadModel, sta: float, kind: str) -> Ref:
         """Mốc trên tuyến. Quy tắc HasPlacement của IfcPositioningElement: mốc phải có vị trí."""
-        # Tuyến thiếu trắc dọc (đã cảnh báo) chỉ có vị trí mặt bằng, nên để ở cao độ gốc chung.
-        z = elev_at(road, sta) if road.alignment.vertical else self.origin[2]
+        # Chỗ không có trắc dọc chỉ có vị trí mặt bằng, nên để ở cao độ gốc chung.
+        vertical = road.alignment.vertical
+        z = elev_at(road, sta) if vertical and vertical[0].sta <= sta <= vertical[-1].sta else self.origin[2]
         shift = np.array((*point_at(road, sta), z)) - self.origin
         axes = self.identity
         if shift.any():

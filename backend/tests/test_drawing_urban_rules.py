@@ -130,7 +130,7 @@ def test_grade_change_needs_a_vertical_curve(speed: int, change: float, curve: f
     model = _model(speed)
     model.alignment.vertical = [
         VerticalPoint(sta=0, elev=0), VerticalPoint(sta=1000, elev=0, curve_length=curve),
-        VerticalPoint(sta=2000, elev=change * 10),
+        VerticalPoint(sta=5000, elev=change * 40),
     ]
     assert _status(_run(model), "V-CURVE-DT") == expected
 
@@ -139,7 +139,7 @@ def test_grade_change_needs_a_vertical_curve(speed: int, change: float, curve: f
 def test_vertical_curve_has_a_minimum_length(length: float, expected: str) -> None:
     model = _model(50)
     model.alignment.vertical = [
-        VerticalPoint(sta=0, elev=0), VerticalPoint(sta=1000, elev=0, curve_length=length), VerticalPoint(sta=2000, elev=5),
+        VerticalPoint(sta=0, elev=0), VerticalPoint(sta=1000, elev=0, curve_length=length), VerticalPoint(sta=5000, elev=20),
     ]
     assert _status(_run(model), "V-CLEN-DT") == expected
 
