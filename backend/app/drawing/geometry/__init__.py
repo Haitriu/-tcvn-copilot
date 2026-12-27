@@ -39,6 +39,22 @@ def _curvature(elements: list[Horizontal], index: int) -> tuple[float, float]:
     return 0, _sign(after) / element.A**2
 
 
+def advance(
+    elements: list[Horizontal], index: int, position: complex, angle: float, distance: float
+) -> tuple[complex, float, float]:
+    """Đi `distance` mét từ đầu yếu tố `index`. Trả về vị trí, hướng và độ cong tại đó."""
+    k, rate = _curvature(elements, index)
+    turn = distance * (k + rate * distance / 2)
+    if isinstance(elements[index], Spiral):
+        # Tích phân Fresnel bằng cầu phương Gauss–Legendre trên [0, distance].
+        s = (_NODES + 1) * distance / 2
+        position += distance / 2 * np.dot(_WEIGHTS, np.exp(1j * (angle + s * (k + rate * s / 2))))
+    else:
+        chord = 2 * sin(turn / 2) / k if k else distance
+        position += rect(chord, angle + turn / 2)
+    return position, angle + turn, k + rate * distance
+
+
 def _state(model: RoadModel, sta: float) -> tuple[complex, float, float]:
     elements = model.alignment.horizontal
     if not elements or not isinstance(elements[0], Line):
@@ -56,19 +72,9 @@ def _state(model: RoadModel, sta: float) -> tuple[complex, float, float]:
             angle = radians(90 - e.bearing_deg)
         # Tại điểm nối, dùng độ cong của yếu tố sau.
         current = sta < end or (sta == end and i == len(elements) - 1)
-        distance = sta - e.sta_start if current else e.length
-        k, rate = _curvature(elements, i)
-        turn = distance * (k + rate * distance / 2)
-        if isinstance(e, Spiral):
-            # Tích phân Fresnel bằng cầu phương Gauss–Legendre trên [0, distance].
-            s = (_NODES + 1) * distance / 2
-            position += distance / 2 * np.dot(_WEIGHTS, np.exp(1j * (angle + s * (k + rate * s / 2))))
-        else:
-            chord = 2 * sin(turn / 2) / k if k else distance
-            position += rect(chord, angle + turn / 2)
-        angle += turn
+        position, angle, bend = advance(elements, i, position, angle, sta - e.sta_start if current else e.length)
         if current:
-            return position, angle, k + rate * distance
+            return position, angle, bend
     raise ValueError("Lý trình ngoài phạm vi bình đồ")
 
 
