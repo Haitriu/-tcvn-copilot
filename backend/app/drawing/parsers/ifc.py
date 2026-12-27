@@ -7,12 +7,12 @@ SUPERELEVATIONEVENT; siêu cao đường sắt (IfcAlignmentCant) bị bỏ qua.
 
 import re
 from cmath import exp
-from collections import defaultdict
-from collections.abc import Iterator
+from collections import ChainMap, defaultdict
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from itertools import pairwise
-from math import atan2, degrees, dist, hypot, isclose, isfinite, sqrt, tau
+from math import atan2, degrees, hypot, isclose, isfinite, sqrt, tau
 from math import remainder as wrap
 from pathlib import Path
 
@@ -45,6 +45,7 @@ _ANGLE_TOL = 1e-4  # radian
 _GRADE_TOL = 1e-5
 _ZERO_LENGTH = 1e-6
 _MAX_LISTED = 20
+_MAX_LANES = 20  # mỗi chiều; nhiều hơn là ghi sai
 _MAX_SEGMENTS = 20_000  # giới hạn thời gian dựng một tuyến
 _PREFIX = {
     "EXA": 18, "PETA": 15, "TERA": 12, "GIGA": 9, "MEGA": 6, "KILO": 3, "HECTO": 2, "DECA": 1, "DECI": -1,
@@ -64,6 +65,7 @@ class _Layout:
     name: str
     horizontal: int
     vertical: int | None
+    lineage: tuple[int, ...]  # tuyến này, rồi các tuyến mẹ, tới tuyến giữ bình đồ
 
 
 @dataclass(frozen=True)
@@ -109,7 +111,7 @@ def _number(value: Value, what: str) -> float:
 
 
 def _epsg(name: str) -> str | None:
-    match = re.search(r"(?:EPSG:+|^)(\d+)(?!\w)", name.replace(" ", ""), re.IGNORECASE)
+    match = re.search(r"(?:EPSG:(?:[\d.]*:)?|^)(\d+)(?![\w.:])", name.replace(" ", ""), re.IGNORECASE)
     return match[1] if match else None
 
 
@@ -120,6 +122,7 @@ class _Ifc:
     parent: dict[int, int] = field(default_factory=dict)
     definitions: dict[int, list[int]] = field(default_factory=lambda: defaultdict(list))
     owned: set[int] = field(default_factory=set)  # mọi thực thể lồng trong một tuyến
+    sets: dict[int, tuple[Value, dict[str, Value]]] = field(default_factory=dict)
 
     # -- tra cứu --------------------------------------------------------------------------
     def of(self, name: str) -> list[int]:
@@ -158,22 +161,31 @@ class _Ifc:
                     if isinstance(target, Ref):
                         self.definitions[target.id].append(definition.id)
 
+    def lineage(self, number: int) -> tuple[int, ...]:
+        """Tuyến và các tuyến mẹ, dừng ở tuyến đầu tiên có bình đồ. Rỗng nếu không tuyến nào có."""
+        line = [number]
+        while not self.children(line[-1], "IFCALIGNMENTHORIZONTAL"):
+            mother = self.parent.get(line[-1])
+            if mother is None or mother in line:
+                return ()
+            line.append(mother)
+        return tuple(line)
+
     def layouts(self) -> list[_Layout]:
         found = []
-        mothers = set(self.parent.values())
-        for n, number in enumerate(self.of("IFCALIGNMENT"), start=1):
-            horizontal = self.children(number, "IFCALIGNMENTHORIZONTAL") or self.children(
-                self.parent.get(number, -1), "IFCALIGNMENTHORIZONTAL"
-            )
+        lines = {number: self.lineage(number) for number in self.of("IFCALIGNMENT")}
+        lent = {line[-1] for line in lines.values() if len(line) > 1}
+        for n, (number, line) in enumerate(lines.items(), start=1):
             vertical = self.children(number, "IFCALIGNMENTVERTICAL")
-            if not horizontal or (not vertical and number in mothers):
+            if not line or (not vertical and (number in lent or len(line) > 1 and number in self.parent.values())):
                 continue  # tuyến mẹ chỉ giữ bình đồ chung, trắc dọc nằm ở các tuyến con
+            horizontal = self.children(line[-1], "IFCALIGNMENTHORIZONTAL")
             name = self.get(Ref(number), "IFCALIGNMENT", count=7)[2]
             name = name.strip()[:80] if isinstance(name, str) else ""
             name = name or f"Tuyến {n}"
             if len(horizontal) > 1 or len(vertical) > 1:
                 raise IfcError(f"Tuyến {name} có nhiều bình đồ hoặc nhiều trắc dọc, không rõ dùng cái nào.")
-            found.append(_Layout(number, name, horizontal[0], vertical[0] if vertical else None))
+            found.append(_Layout(number, name, horizontal[0], vertical[0] if vertical else None, line))
         return found
 
     # -- đơn vị ---------------------------------------------------------------------------
@@ -247,18 +259,19 @@ class _Ifc:
             world = self.get(Ref(number), "IFCGEOMETRICREPRESENTATIONCONTEXT", count=5)[4]
             if world is not None and self.axes(world) != _Frame():
                 raise IfcError("WorldCoordinateSystem của IFC khác gốc tọa độ, chưa đọc được. Hãy xuất lại từ gốc 0.")
-        found = {
-            (tuple(args[2:]), args[1])
-            for name in ("IFCMAPCONVERSION", "IFCMAPCONVERSIONSCALED", "IFCRIGIDOPERATION")
-            for args in (self.get(Ref(n), name, count=5) for n in self.of(name))
-        }
+        found = {}
+        for name in ("IFCMAPCONVERSION", "IFCMAPCONVERSIONSCALED", "IFCRIGIDOPERATION"):
+            for number in self.of(name):
+                args = self.get(Ref(number), name, count=5)
+                crs = self.get(args[1], "IFCPROJECTEDCRS", count=7)
+                # Mỗi bối cảnh có thể trỏ tới một bản sao riêng của cùng hệ tọa độ, nên so nội dung.
+                found[repr((args[2:], crs[0], self.unit(crs[6]) if crs[6] else None))] = args[2:], crs
         if not found:
             warnings.append(_NO_MAP)
             return _Frame(), ""
         if len(found) > 1:
             raise IfcError("IFC có nhiều phép đổi tọa độ khác nhau, không rõ dùng phép nào.")
-        ((east, north, height, *rest), target) = found.pop()
-        crs = self.get(target, "IFCPROJECTEDCRS", count=7)
+        (east, north, height, *rest), crs = found.popitem()[1]
         if any(isinstance(v, Typed) and v.name != "IFCLENGTHMEASURE" for v in (east, north)):
             raise IfcError("IFC đặt vị trí bằng kinh, vĩ độ, chưa đọc được. Cần tọa độ lưới chiếu.")
         unit = self.unit(crs[6])[1] if crs[6] else length
@@ -296,12 +309,12 @@ class _Ifc:
             raise IfcError(f"{self.step.name(layout)} trong tệp có {len(rows)} đoạn, cần từ 1 đến {_MAX_SEGMENTS}.")
         return rows
 
-    def properties(self, number: int, name: str) -> dict[str, Value]:
-        """Thuộc tính đơn trong bộ thuộc tính `name` gắn với một đối tượng."""
-        found = {}
-        for definition in self.definitions.get(number, ()):
+    def property_set(self, definition: int) -> tuple[Value, dict[str, Value]]:
+        """Tên và các thuộc tính đơn. Nhớ lại vì hàng nghìn mốc có thể dùng chung một bộ lớn."""
+        if definition not in self.sets:
             args = self.get(Ref(definition), "IFCPROPERTYSET", count=5)
-            for ref in args[4] if args[2] == name and isinstance(args[4], list) else ():
+            found = {}
+            for ref in args[4] if isinstance(args[4], list) else ():
                 if isinstance(ref, Ref) and self.step.name(ref.id) == "IFCPROPERTYSINGLEVALUE":
                     prop = self.get(ref, "IFCPROPERTYSINGLEVALUE", count=3)
                     found[str(prop[0])] = prop[2]
@@ -309,10 +322,26 @@ class _Ifc:
                     prop = self.get(ref, "IFCPROPERTYENUMERATEDVALUE", count=3)
                     if isinstance(prop[2], list) and len(prop[2]) == 1:
                         found[str(prop[0])] = prop[2][0]
-        return found
+            self.sets[definition] = args[2], found
+        return self.sets[definition]
+
+    def properties(self, number: int, name: str) -> Mapping[str, Value]:
+        """Thuộc tính đơn trong bộ thuộc tính `name` gắn với một đối tượng."""
+        named = (self.property_set(definition) for definition in reversed(self.definitions.get(number, [])))
+        return ChainMap(*(found for title, found in named if title == name))
 
     def referents(self, layout: _Layout) -> list[int]:
-        return [r for a in (layout.id, self.parent.get(layout.id, -1)) for r in self.children(a, "IFCREFERENT")]
+        return [r for a in dict.fromkeys((*layout.lineage, self.parent.get(layout.id, -1))) for r in self.children(a, "IFCREFERENT")]
+
+    def origin(self, place: Ref) -> complex | None:
+        """Gốc của một mốc. Mốc được phép nghiêng theo dốc đường; mốc đặt kiểu lạ thì bỏ qua, không hỏng cả tuyến."""
+        try:
+            base, relative = self.get(place, "IFCLOCALPLACEMENT", count=2)[:2]
+            axes = self.get(relative, "IFCAXIS2PLACEMENT3D", "IFCAXIS2PLACEMENT2D", count=2)
+            x, y, _ = self.coordinates(axes[0], "IFCCARTESIANPOINT")
+            return self.placement(base).point(complex(x, y))
+        except IfcError:
+            return None
 
     def along(self, place: Value) -> float | None:
         """Khoảng cách từ đầu tuyến ghi trong IfcLinearPlacement, đơn vị của tệp. Vị trí theo tham số thì bỏ."""
@@ -326,9 +355,11 @@ class _Ifc:
 
     def start_station(self, layout: _Layout, start: complex, length: float, warnings: list[str]) -> float:
         """Lý trình đầu tuyến theo các IfcReferent có Pset_Stationing. `start` theo mét, tọa độ mô hình."""
-        offsets = []
+        offsets: list[tuple[float, int, float]] = []  # khoảng cách, thứ tự trước và sau mốc, lý trình suy ra ở đầu tuyến
+        falling = False
         for referent in self.referents(layout):
-            station = self.properties(referent, "Pset_Stationing").get("Station")
+            props = self.properties(referent, "Pset_Stationing")
+            station, incoming, rising = (props.get(k) for k in ("Station", "IncomingStation", "HasIncreasingStation"))
             place = self.get(Ref(referent), "IFCREFERENT", count=7)[5]
             if station is None or not isinstance(place, Ref):
                 continue
@@ -337,21 +368,27 @@ class _Ifc:
                 if along is None:
                     continue
                 distance = along * length
-            elif abs(self.placement(place).origin * length - start) <= 0.1:
+            elif (origin := self.origin(place)) is not None and abs(origin * length - start) <= 0.1:
                 distance = 0.0
             else:
                 continue
-            offsets.append((distance, _number(station, "lý trình") * length - distance))
+            back = distance
+            if (rising.value if isinstance(rising, Typed) else rising) in (Enum("F"), False):
+                falling, back = True, -distance
+            # Tại chỗ gãy, IncomingStation là lý trình tính từ phía đầu tuyến tới, Station áp dụng cho phía sau.
+            if incoming is not None and distance > _POSITION_TOL:
+                offsets.append((distance, 0, _number(incoming, "lý trình") * length - back))
+            offsets.append((distance, 1, _number(station, "lý trình") * length - back))
         if not offsets:
             warnings.append("IFC không ghi lý trình đầu tuyến, hệ thống lấy 0.")
             return 0.0
         offsets.sort()
-        if any(abs(o - offsets[0][1]) > _POSITION_TOL for _, o in offsets):
+        if falling or any(abs(o - offsets[0][2]) > _POSITION_TOL for *_, o in offsets):
             warnings.append(
                 "Lý trình trong IFC có chỗ gãy hoặc giảm dần. Hệ thống tính liên tục từ đầu tuyến, nên lý trình phía "
                 "sau có thể khác hồ sơ."
             )
-        return offsets[0][1]
+        return offsets[0][2]
 
 
 def _horizontal(rows: list[list[Value]], frame: _Frame, length: float, angle: float) -> list[_Segment]:
@@ -369,8 +406,8 @@ def _horizontal(rows: list[list[Value]], frame: _Frame, length: float, angle: fl
             r0 = r1 = 0
         elif size > _ZERO_LENGTH and kind == "CIRCULARARC" and (not r0 or not isclose(r0, r1, abs_tol=0.001)):
             raise IfcError(f"Cung tròn ở đoạn bình đồ {n} có bán kính không hợp lệ.")
-        elif size > _ZERO_LENGTH and kind == "CLOTHOID" and (not r0) == (not r1):
-            raise IfcError(f"Clothoid ở đoạn bình đồ {n} phải nối đoạn thẳng với cung tròn.")
+        elif size > _ZERO_LENGTH and kind == "CLOTHOID" and (r0 * r1 < 0 or r0 == r1):
+            raise IfcError(f"Clothoid ở đoạn bình đồ {n} phải nối đoạn thẳng với cung tròn, hoặc hai cung cùng chiều.")
         segments.append(
             _Segment(
                 kind,
@@ -405,14 +442,17 @@ def _elements(segments: list[_Segment], sta: float, warnings: list[str]) -> list
         if segment.kind == "LINE":
             elements.append(line.model_copy(update={"length": segment.length}))
         else:
-            if not used:  # RoadModel lấy gốc và phương vị từ đoạn thẳng đầu tuyến
+            joint = {used[-1].kind: used[-1].curvature[1], segment.kind: k0} if used else {}
+            # RoadModel lấy gốc và phương vị từ đoạn thẳng đầu tuyến, và coi clothoid kề cung là cong tới bán kính cung.
+            # Clothoid đã duỗi thẳng rồi mới vào cung thì cần một đoạn thẳng dài 0 ở giữa.
+            if not used or (len(joint) == 2 and joint.get("CLOTHOID") == 0 and "CIRCULARARC" in joint):
                 elements.append(line)
             if segment.kind == "CIRCULARARC":
                 element: Horizontal = Arc(
                     type="arc", sta_start=sta, length=segment.length, radius=1 / abs(k0), dir="left" if k0 > 0 else "right"
                 )
             else:
-                element = Spiral(type="spiral", sta_start=sta, length=segment.length, A=sqrt(segment.length / abs(k0 + k1)))
+                element = Spiral(type="spiral", sta_start=sta, length=segment.length, A=sqrt(segment.length / abs(k1 - k0)))
             elements.append(element)
         used.append(segment)
         sta += segment.length
@@ -421,11 +461,10 @@ def _elements(segments: list[_Segment], sta: float, warnings: list[str]) -> list
     for i, segment in enumerate(used):
         if segment.kind != "CLOTHOID":
             continue
-        near, far = (i + 1, i - 1) if segment.curvature[1] else (i - 1, i + 1)
-        arcs = [used[j] if 0 <= j < len(used) and used[j].kind == "CIRCULARARC" else None for j in (near, far)]
-        k = sum(segment.curvature)
-        if arcs[0] is None or arcs[1] is not None or not isclose(1 / arcs[0].curvature[0], 1 / k, abs_tol=0.001):
-            raise IfcError("Clothoid trong IFC không khớp cung tròn liền kề.")
+        for j, k in zip((i - 1, i + 1), segment.curvature, strict=True):
+            arc = used[j] if 0 <= j < len(used) and used[j].kind == "CIRCULARARC" else None
+            if k and (arc is None or not isclose(1 / arc.curvature[0], 1 / k, abs_tol=0.001)):
+                raise IfcError("Clothoid trong IFC không khớp cung tròn liền kề.")
     return elements
 
 
@@ -448,6 +487,7 @@ def _vertical(
     """Đổi các đoạn dốc, parabol và cung tròn thoải sang đỉnh PVI. `start`, `end`: lý trình hai đầu bình đồ."""
     points: list[VerticalPoint] = []
     previous: tuple[float, float, float] | None = None  # lý trình, cao độ, dốc cuối đoạn trước
+    leaving = size_before = 0.0  # dốc rời đỉnh giữ lại gần nhất, và chiều dài đoạn trước
     circles: list[float] = []
     for n, row in enumerate(rows, start=1):
         kind = row[8].value if isinstance(row[8], Enum) else "không rõ loại"
@@ -461,16 +501,23 @@ def _vertical(
         sta, elev = start + along, height + frame.z
         if size < 0:
             raise IfcError(f"Đoạn trắc dọc {n} có chiều dài âm.")
-        if previous and dist(previous[:2], (sta, elev)) > _POSITION_TOL:
+        # Dốc ghi làm tròn thì cao độ cuối đoạn dài lệch theo chiều dài.
+        if previous and (
+            abs(sta - previous[0]) > _POSITION_TOL or abs(elev - previous[1]) > max(_POSITION_TOL, size_before * _GRADE_TOL)
+        ):
             raise IfcError(f"Trắc dọc không liên tục tại lý trình {sta:g}, hãy kiểm tra tệp.")
         if size <= _ZERO_LENGTH:
             continue  # đoạn dài 0 đánh dấu điểm cuối tuyến
         if kind == "CONSTANTGRADIENT" and abs(g1 - g0) > _GRADE_TOL:
             raise IfcError(f"Đoạn dốc đều {n} có hai độ dốc khác nhau.")
-        if previous and abs(g0 - previous[2]) <= _GRADE_TOL:
-            points.pop()  # hai đoạn tiếp tuyến nhau thì điểm nối không phải đỉnh
-        elif previous is None:
-            points.append(VerticalPoint(sta=sta, elev=elev))
+        # Hai đoạn tiếp tuyến nhau thì điểm nối không phải đỉnh. So cả với dốc rời đỉnh trước, vì cong đứng chia thành
+        # nhiều đoạn thẳng rất ngắn thì từng chỗ đổi dốc không đáng kể nhưng cộng lại là cả đường cong.
+        if previous and max(abs(g0 - previous[2]), abs(g0 - leaving)) <= _GRADE_TOL:
+            points.pop()
+        else:
+            leaving = g0
+            if previous is None:
+                points.append(VerticalPoint(sta=sta, elev=elev))
         if kind == "CIRCULARARC":
             radius = None if row[7] is None else _number(row[7], "bán kính cong đứng") * length * frame.scale
             circles.append(_arc_as_parabola(n, size, g0, g1, radius))
@@ -483,6 +530,8 @@ def _vertical(
             points.append(
                 VerticalPoint(sta=sta + size / 2, elev=elev + g0 * size / 2, curve_length=size, curve_type="parabola")
             )
+            leaving = g1
+        size_before = size
         previous = (sta + size, elev + (g0 + g1) / 2 * size, g1)
         points.append(VerticalPoint(sta=previous[0], elev=previous[1]))
     if not points:
@@ -506,7 +555,7 @@ def _sections(values: dict[str, Value]) -> list[TypicalSection]:
     for value in values.values():
         section = TypicalSection.model_validate_json(str(value.value if isinstance(value, Typed) else value))
         if section.sta_to <= section.sta_from or any(
-            e.narrowest() < 0 or max(e.width, e.width_end or 0) <= 0 for e in section.elements
+            e.narrowest() < 0 or max(e.width, e.width_end or 0) <= 0 or not 1 <= (1 if e.count is None else e.count) <= _MAX_LANES for e in section.elements
         ):
             raise IfcError(f"Mặt cắt ngang trong {SECTION_PSET} không hợp lệ.")
         sections.append(section)
@@ -613,9 +662,10 @@ def _road(
         warnings.append(f"Không đối chiếu được hệ tọa độ “{file_crs[:80]}” của tệp với dự án vì không có mã EPSG.")
 
     # Tham số tuyến tính theo hệ trục của chính bố trí bình đồ, trắc dọc; không ghi thì theo tuyến.
-    own = ifc.placement(ifc.get(Ref(layout.id), "IFCALIGNMENT", count=7)[5])
+    # Bình đồ dùng chung thuộc tuyến mẹ, nên theo vị trí của tuyến mẹ.
     frames = []
-    for number in (layout.horizontal, layout.vertical):
+    for number, holder in ((layout.horizontal, layout.lineage[-1]), (layout.vertical, layout.id)):
+        own = ifc.placement(ifc.get(Ref(holder), "IFCALIGNMENT", count=7)[5])
         place = ifc.step.args(number)[5] if number is not None and len(ifc.step.args(number)) > 5 else None
         frame = ifc.placement(place) if place is not None else own
         if frame != own:
