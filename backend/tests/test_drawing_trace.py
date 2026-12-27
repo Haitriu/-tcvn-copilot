@@ -277,6 +277,17 @@ def test_confirmed_scan_builds_a_road_and_says_where_the_scale_came_from(db: Ses
         assert placed.rebuild_deviation_m < 1
         notes = " ".join(model.source.warnings)
         assert "dò trên hình trang 1 theo 2 điểm người dùng chạm" in notes and text in notes
+    # Ảnh không ghi khổ giấy: tỉ lệ in trên bản vẽ ra chiều dài sai hẳn so với bản đồ thì không dựng.
+    from io import BytesIO
+
+    from PIL import Image
+
+    bare = BytesIO()
+    Image.open(BytesIO(SCAN)).save(bare, "PNG", dpi=(72, 72))
+    with pytest.raises(ValueError, match="không ghi khổ giấy thật"):
+        build_confirmed(bare.getvalue(), _request(profile=[{"sta": 0, "elev": 5}, {"sta": read_pdf_plan(
+            bare.getvalue(), scale=2000, trace=TAPS).candidates[0].length_m, "elev": 6}]), PROJECT,
+            filename="chup.png", user="an", at=utcnow())  # fmt: skip
     # Đổi điểm sau khi tính thì tỉ lệ cũ không được lọt qua.
     with pytest.raises(ValueError, match="đã đổi sau khi tính tỉ lệ"):
         build(measured * 1.4, True)
@@ -337,3 +348,38 @@ def test_full_circle_of_headings() -> None:
     points = _path([(80, 0), (100 * pi * 1.3, 1 / 100), (80, 0)], (0, 0), 2.5)[::4]
     found = fit_tangent(points, 0.5)
     assert found is not None and [round(1 / p.curvature) if p.curvature else 0 for p in found] == [0, 100, 0]
+
+
+@pytest.mark.parametrize("width", [6, 12, 20])
+def test_thick_line_is_followed_along_its_middle(width: float) -> None:
+    truth = _path([(150, 0), (300, 1 / 500), (150, 0)], (80, 100), 0.1)
+    side = np.array([0, width / 2 - 1])
+    taps = [tuple(p + d) for p, d in ((truth[0], side), (truth[-1], -side))]
+    line, _ = trace_ink(_picture((truth, ""), width=width), taps)
+    pieces = fit_tangent(line, 1.5)
+    assert pieces is not None
+    assert [round(1 / abs(p.curvature)) for p in pieces if p.curvature] == [pytest.approx(500, rel=0.03)]
+
+
+def _photo(dpi: tuple[int, int] | None, kind: str = "PNG") -> bytes:
+    from io import BytesIO
+
+    from PIL import Image
+
+    picture = _picture((np.array([(100, 300), (700, 300)]), ""))
+    out = BytesIO()
+    Image.fromarray(np.uint8(picture)).save(out, kind, **({"dpi": dpi} if dpi else {}))
+    return out.getvalue()
+
+
+def test_photo_without_paper_size_does_not_take_a_printed_scale() -> None:
+    for dpi, unsized in ((None, True), ((72, 72), True), ((300, 300), False)):
+        data = _photo(dpi)
+        plan = read_pdf_plan(data, scale=1000, trace=[(100 / W, 300 / H), (700 / W, 300 / H)])
+        assert plan.unsized_image is unsized
+        assert any("khổ giấy thật" in w for w in plan.warnings) is unsized
+
+
+def test_png_with_uneven_resolution_is_refused() -> None:
+    with pytest.raises(PdfPlanError, match="ngang và dọc khác nhau"):
+        read_pdf_plan(_photo((200, 100)), scale=1000, trace=[(100 / W, 300 / H), (700 / W, 300 / H)])

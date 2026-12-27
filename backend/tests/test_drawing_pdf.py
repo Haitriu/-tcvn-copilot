@@ -265,7 +265,7 @@ def test_reverse_curve_alignment_lengths_and_radii() -> None:
         ("line", 50.0),
     ]
     doc = pymupdf.open()
-    page = doc.new_page(width=1190, height=842)
+    page = doc.new_page(width=1684, height=1190)  # đủ rộng để tuyến không tràn ra ngoài giấy
     shape = page.new_shape()
     _draw_elements(shape, (80, 600), plan)
     shape.finish(color=(0, 0, 0), width=0.5, closePath=False, oc=doc.add_ocg("CENTERLINE", on=True))
@@ -556,3 +556,192 @@ def test_start_chainage_comes_from_the_labels(mirrored: bool) -> None:
 )
 def test_start_chainage_is_not_guessed(labels: list) -> None:
     assert _with_labels(labels).start is None
+
+
+SHEET = (1684, 1190)
+CURVED = [("line", 100.0), ("arc", 300.0, 25.0, "left"), ("line", 100.0)]
+
+
+def _drawn_page(rotation: int = 0) -> tuple[pymupdf.Document, pymupdf.Page]:
+    doc = pymupdf.open()
+    page = doc.new_page(width=SHEET[0], height=SHEET[1])
+    page.set_rotation(rotation)
+    return doc, page
+
+
+def _stroke(page: pymupdf.Page, points: list, color: tuple = (1, 0, 0), layer: int = 0) -> None:
+    shape = page.new_shape()
+    shape.draw_polyline([pymupdf.Point(*p) for p in points])
+    shape.finish(color=color, width=0.5, closePath=False, oc=layer)
+    shape.commit()
+
+
+def _chords(plan: list[tuple], step_m: float, k: float, origin: tuple[float, float] = (100, 700)) -> list:
+    """Tuyến vẽ bằng dây cung dài `step_m`, `k` mét cho mỗi điểm giấy."""
+    x, y, heading, out = 0.0, 0.0, 0.0, [(0.0, 0.0)]
+    for piece in plan:
+        if piece[0] == "line":
+            x, y = x + piece[1] * cos(heading), y + piece[1] * sin(heading)
+            out.append((x, y))
+            continue
+        _, radius, sweep, side = piece
+        turn = radians(sweep) * (1 if side == "left" else -1)
+        count = max(2, round(radius * radians(sweep) / step_m))
+        for _ in range(count):
+            chord = 2 * radius * sin(abs(turn) / count / 2)
+            heading += turn / count / 2
+            x, y = x + chord * cos(heading), y + chord * sin(heading)
+            heading += turn / count / 2
+            out.append((x, y))
+    return [(origin[0] + a / k, origin[1] - b / k) for a, b in out]
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+def test_rotated_page_keeps_the_whole_line(rotation: int) -> None:
+    doc, page = _drawn_page(rotation)
+    _stroke(page, [(20, 40), (1660, 40)])
+    assert read_pdf_plan(doc.tobytes(), scale=1000).candidates[0].length_pt == pytest.approx(1640, abs=0.1)
+
+
+@pytest.mark.parametrize(
+    ("plan", "step", "scale"),
+    [
+        ([("line", 100.0), ("arc", 300.0, 25.0, "left"), ("arc", 300.0, 25.0, "right"), ("line", 100.0)], 5, 1000),
+        ([("line", 100.0), ("arc", 200.0, 30.0, "left"), ("arc", 400.0, 20.0, "left"), ("line", 100.0)], 2, 1000),
+        ([("line", 150.0), ("arc", 60.0, 76.4, "left"), ("line", 100.0)], 10, 2000),
+        ([("line", 300.0), ("arc", 600.0, 19.1, "left"), ("line", 200.0)], 50, 2000),
+    ],
+)
+def test_curves_drawn_with_chords_keep_count_and_radius(plan: list, step: float, scale: int) -> None:
+    doc, page = _drawn_page()
+    _stroke(page, _chords(plan, step, scale * 0.0254 / 72))
+    elements = read_pdf_plan(doc.tobytes(), scale=scale).candidates[0].elements
+    if [e.type for e in elements] != [p[0] for p in plan] or elements[0].length_m != pytest.approx(plan[0][1], rel=0.02):
+        elements = elements[::-1]
+    assert [e.type for e in elements] == [p[0] for p in plan]
+    for element, expected in zip(elements, plan, strict=True):
+        if expected[0] == "arc":
+            assert element.radius_m == pytest.approx(expected[1], rel=0.02)
+
+
+def test_hand_drawn_contours_do_not_use_up_the_reading_time() -> None:
+    doc, page = _drawn_page()
+    t = np.linspace(0, 1, 300)
+    for row in range(5):
+        r = np.random.default_rng(row)
+        y = sum(r.normal() * 2 / n * np.sin(2 * np.pi * n * t + r.uniform(0, 6)) for n in range(1, 30))
+        _stroke(page, list(zip(100 + 1400 * t, 200 + 60 * row + y, strict=True)))
+    assert read_pdf_plan(doc.tobytes(), scale=1000).status == "ok"
+
+
+def test_only_the_visible_part_of_a_clipped_line_counts() -> None:
+    seen = _stream_pdf(b"q 0 0 300 800 re W n 1 0 0 RG 100 400 m 500 400 l S Q 0 0 1 RG 100 100 m 250 100 l S")
+    first, second = read_pdf_plan(seen, scale=1000).candidates
+    assert (first.length_pt, second.length_pt) == (pytest.approx(200, abs=0.1), pytest.approx(150, abs=0.1))
+    hidden = _stream_pdf(b"q 0 0 50 50 re W n 1 0 0 RG 100 400 m 500 400 l S Q 0 0 1 RG 100 100 m 250 100 l S")
+    assert [c.length_pt for c in read_pdf_plan(hidden, scale=1000).candidates] == [pytest.approx(150, abs=0.1)]
+
+
+def test_line_running_off_the_paper_is_cut_at_the_edge() -> None:
+    doc, page = _drawn_page()
+    _stroke(page, [(1000, 300), (3000, 300)])
+    assert read_pdf_plan(doc.tobytes(), scale=1000).candidates[0].length_pt == pytest.approx(684, abs=0.1)
+
+
+def test_white_line_is_seen_only_on_a_dark_sheet() -> None:
+    for dark, length in ((False, 300), (True, 900)):
+        doc, page = _drawn_page()
+        if dark:
+            page.draw_rect(page.rect, color=None, fill=(0, 0, 0))
+        _stroke(page, [(100, 300), (1000, 300)], color=(1, 1, 1))
+        _stroke(page, [(100, 500), (400, 500)])
+        assert read_pdf_plan(doc.tobytes(), scale=1000).candidates[0].length_pt == pytest.approx(length, abs=0.1)
+
+
+def _layered(*lines: list) -> pdf.PdfPlanResult:
+    doc, page = _drawn_page()
+    layer = doc.add_ocg("TIM TUYEN", on=True)
+    for points in lines:
+        _stroke(page, points, layer=layer)
+    return read_pdf_plan(doc.tobytes(), scale=1000)
+
+
+def test_exploded_dash_dot_line_is_joined_and_declared() -> None:
+    dashes, x = [], 100.0
+    for _ in range(30):
+        dashes += [[(x, 300), (x + 20, 300)], [(x + 24, 300), (x + 25, 300)]]
+        x += 29
+    result = _layered(*dashes)
+    assert result.candidates[0].length_pt == pytest.approx(29 * 29 + 25, abs=0.2)
+    assert any("đã nối 59 chỗ hở" in w for w in result.warnings)
+
+
+def test_far_or_sideways_pieces_stay_apart_and_all_are_counted() -> None:
+    apart = _layered([(100, 300), (500, 300)], [(520, 300), (800, 300)], [(100, 310), (400, 310)])
+    assert apart.candidates[0].length_pt == pytest.approx(400, abs=0.1)
+    many = _layered(*([(100, 100 + 30 * i), (400 + i, 100 + 30 * i)] for i in range(9)))
+    assert len(many.candidates) == 5
+    assert any("Có 9 chuỗi" in w for w in many.warnings)
+
+
+def test_station_ticks_do_not_cut_the_line() -> None:
+    ticks = [[(x, 300), (x, 294)] for x in range(200, 900, 100)]
+    pieces = [[(x, 300), (x + 100, 300)] for x in range(100, 900, 100)]
+    assert _layered(*pieces, *ticks).candidates[0].length_pt == pytest.approx(800, abs=0.1)
+
+
+def _scale_of(*texts: str) -> pdf.PdfPlanResult:
+    return read_pdf_plan(make_plan_pdf(scale_text="<br>".join(texts)))
+
+
+@pytest.mark.parametrize(
+    ("texts", "value"),
+    [
+        (("BÌNH ĐỒ TỶ LỆ BẢN VẼ: 1/500",), 500),
+        (("TỶ LỆ (SCALE): 1:500",), 500),
+        (("TỶ LỆ 1:1000", "MÁI TALUY TL 1:1.5"), 1000),
+        (("TỶ LỆ 1:1000", "Độ dốc TL 1:2"), 1000),
+        (("Mái đắp tỷ lệ 1:1.5",), None),
+        (("BÌNH ĐỒ 1:1000", "TRẮC NGANG", "TỶ LỆ 1:200"), None),
+        (("TỶ LỆ NGANG 1:1000", "TỶ LỆ ĐỨNG 1:100"), None),
+        (("1:1000",), None),
+    ],
+)
+def test_scale_words_slopes_and_other_views(texts: tuple[str, ...], value: float | None) -> None:
+    assert _scale_of(*texts).scale_denominator == value
+
+
+def test_radius_with_a_comma_for_thousands() -> None:
+    labels = _scale_of("TỶ LỆ 1:1000", "R = 1,200 m").labels
+    assert [lb.value for lb in labels if lb.kind == "radius"][-1] == 1200
+
+
+def test_picture_too_large_for_memory_is_named() -> None:
+    def refuse(*_: object, **__: object) -> None:
+        raise RuntimeError("code=1: malloc of 300000000 bytes failed")
+
+    with pytest.raises(PdfPlanError, match="Hình quá lớn"):
+        pdf._open(make_plan_pdf(), None, refuse)
+
+
+def test_ticks_do_not_cut_an_unlayered_line_either() -> None:
+    doc, page = _drawn_page()
+    for x in range(100, 900, 100):
+        _stroke(page, [(x, 300), (x + 100, 300)])
+        if x > 100:
+            _stroke(page, [(x, 300), (x, 294)])
+    result = read_pdf_plan(doc.tobytes(), scale=1000)
+    assert result.candidates[0].selection == "longest"
+    assert result.candidates[0].length_pt == pytest.approx(800, abs=0.1)
+
+
+def test_long_winding_route_keeps_every_curve() -> None:
+    plan: list[tuple] = [("line", 100.0)]
+    for i in range(18):  # nhiều hơn mức khớp cả tuyến một lần
+        plan.append(("arc", (150.0, 300.0)[i // 2 % 2], 25.0, ("left", "right")[i % 2]))
+    plan.append(("line", 100.0))
+    doc, page = _drawn_page()
+    _stroke(page, _chords(plan, 5, 4000 * 0.0254 / 72))
+    arcs = [e for e in read_pdf_plan(doc.tobytes(), scale=4000).candidates[0].elements if e.type == "arc"]
+    assert len(arcs) == 18
+    assert sorted(e.radius_m for e in arcs) == pytest.approx(sorted(p[1] for p in plan if p[0] == "arc"), rel=0.02)

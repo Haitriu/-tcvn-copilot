@@ -21,6 +21,7 @@ _ANGLES = 16
 _REACH = 9  # nửa chiều dài mẫu dò trên hình thu nhỏ, đủ vượt khoảng hở của nét chấm gạch
 _BAND = 2  # nửa bề rộng dải dò lại, tính bằng ô của hình thu nhỏ
 _SNAP = 0.02  # ngón tay chạm lệch tối đa, so với cạnh dài
+_THICKEST = 30  # điểm ảnh, nửa bề dày nét lớn nhất còn lần theo tâm được
 _STEP = 6.0  # điểm ảnh giữa hai đỉnh đầu ra
 _OFFSETS = [(0, 1), (1, 0), (1, 1), (1, -1)]
 
@@ -120,10 +121,35 @@ def _snap(ink: np.ndarray, taps: list[tuple[float, float]]) -> list[tuple[int, i
     return stops
 
 
+def _middle(ink: np.ndarray, stop: tuple[int, int]) -> tuple[int, int]:
+    """Từ mép nét dày leo vào giữa nét, nếu không đầu tuyến bị lệch và khớp ra một cung rất nhỏ không có thật."""
+    r0, c0 = max(0, stop[0] - _THICKEST), max(0, stop[1] - _THICKEST)
+    depth = ndimage.distance_transform_edt(ink[r0 : stop[0] + _THICKEST + 1, c0 : stop[1] + _THICKEST + 1] > 0.5)
+    r, c = stop[0] - r0, stop[1] - c0
+    while True:
+        near = depth[max(0, r - 1) : r + 2, max(0, c - 1) : c + 2]
+        dr, dc = np.unravel_index(int(np.argmax(near)), near.shape)
+        if near[dr, dc] <= depth[r, c] + 0.2:
+            return r + r0, c + c0
+        r, c = max(0, r - 1) + int(dr), max(0, c - 1) + int(dc)
+
+
+def _half_width(ink: np.ndarray, path: np.ndarray) -> float:
+    """Nửa bề dày nét, đo quanh vài chục chỗ trên đường dò."""
+    found = []
+    for r, c in path[np.linspace(0, len(path) - 1, 60).astype(int)]:
+        r0, c0 = max(0, r - 2 * _THICKEST), max(0, c - 2 * _THICKEST)
+        depth = ndimage.distance_transform_edt(ink[r0 : r + 2 * _THICKEST + 1, c0 : c + 2 * _THICKEST + 1] > 0.5)
+        r, c = r - r0, c - c0
+        reach = max(1, round(depth[r, c])) + 1  # tâm nét cách đây không quá nửa bề dày
+        found.append(depth[max(0, r - reach) : r + reach + 1, max(0, c - reach) : c + reach + 1].max())
+    return float(np.median(found))
+
+
 def trace_ink(rgb: np.ndarray, taps: list[tuple[float, float]]) -> tuple[np.ndarray, float]:
     """Nét qua các điểm chạm. Trả các đỉnh (cột, hàng) ở tâm nét và phần chiều dài thật sự có mực."""
     ink = ink_of(rgb)
-    stops = _snap(ink, taps)
+    stops = [_middle(ink, stop) for stop in _snap(ink, taps)]
     for a, b in pairwise(stops):
         if np.hypot(a[0] - b[0], a[1] - b[1]) < 12:
             raise RasterTraceError("Hai điểm chạm liền nhau quá gần. Hãy chạm hai đầu của nét.")
@@ -139,7 +165,13 @@ def trace_ink(rgb: np.ndarray, taps: list[tuple[float, float]]) -> tuple[np.ndar
     path = _route(1 + 12 * (1 - ink) ** 2, fine_band, stops)
     covered = ndimage.maximum_filter(ink, 3)[tuple(path.T)] > 0.4
     _check_gaps(path, covered)
-    line = _center_line(ink, path)
+    half = min(_THICKEST / 2, _half_width(ink, path))
+    if half > 3:
+        # Trong nét dày chỗ nào cũng đậm như nhau nên đường đi lệch về một mép. Làm mờ để giữa nét đậm nhất rồi đi lại.
+        soft = ndimage.gaussian_filter(ink, 0.7 * half)
+        soft = np.minimum(1, soft / max(1e-6, float(np.percentile(soft[tuple(path.T)], 90))))
+        path = _route(1 + 40 * (1 - soft) ** 2, fine_band, stops)
+    line = _center_line(ink, path, max(6, round(2.4 * half)), max(4.0, half))
     reach = max(6, round(_SNAP * max(ink.shape)))
     line = _to_tip(ink, _to_tip(ink, line, reach)[::-1], reach)[::-1]
     return line, float(covered.mean())
@@ -172,14 +204,13 @@ def _check_gaps(path: np.ndarray, covered: np.ndarray) -> None:
         )
 
 
-def _center_line(ink: np.ndarray, path: np.ndarray) -> np.ndarray:
+def _center_line(ink: np.ndarray, path: np.ndarray, reach: int, smoothing: float) -> np.ndarray:
     """Đường răng cưa theo điểm ảnh thành đường qua tâm nét, đỉnh cách nhau khoảng `_STEP` điểm ảnh."""
     p = path[:, ::-1].astype(float)
-    smooth = ndimage.gaussian_filter1d(p, 4, axis=0, mode="nearest")
+    smooth = ndimage.gaussian_filter1d(p, smoothing, axis=0, mode="nearest")
     tangent = np.gradient(smooth, axis=0)
     tangent /= np.maximum(np.hypot(*tangent.T), 1e-9)[:, None]
     normal = np.column_stack([-tangent[:, 1], tangent[:, 0]])
-    reach = 6
     offsets = np.arange(-reach, reach + 0.25, 0.5)
     samples = p[:, None, :] + offsets[None, :, None] * normal[:, None, :]
     values = ndimage.map_coordinates(ink, [samples[..., 1], samples[..., 0]], order=1, mode="nearest")

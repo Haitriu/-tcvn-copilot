@@ -61,7 +61,8 @@ export async function straighten(file: File, corners: XY[], paper: Paper, wide: 
   const side = Math.min(MAX_SIDE, Math.max(...corners.map((p, i) => gap(p, corners[(i + 1) % 4]))));
   const ratio = paper ? paper[0] / paper[1] : wide ? A_RATIO : 1 / A_RATIO;
   // Độ phân giải trong tệp JPEG là số nguyên, nên chọn cỡ hình theo số đó.
-  const dpi = paper && Math.max(1, Math.floor(side / (Math.max(...paper) / 25.4)));
+  const fit = paper && Math.max(1, Math.floor(side / (Math.max(...paper) / 25.4)));
+  const dpi = paper && (fit === 72 || fit === 96 ? fit - 1 : fit);  // máy chủ coi 72 và 96 là ảnh không ghi khổ giấy
   const W = Math.round(dpi ? paper[0] / 25.4 * dpi : ratio >= 1 ? side : side * ratio);
   const H = Math.round(dpi ? paper[1] / 25.4 * dpi : ratio >= 1 ? side / ratio : side);
   const to = document.createElement("canvas");

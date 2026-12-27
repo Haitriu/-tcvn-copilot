@@ -276,6 +276,7 @@ export function PdfPlan({ id, file, onFile, flat, onFlat, anchors, onAnchors, on
           {c.id} · {c.length_m !== null ? fmt(c.length_m, 0) + " m" : fmt(c.length_pt, 0) + " pt"}</button>)}</div>}
       <p className="pdf-facts">Dài <strong>{length !== null ? fmt(length) + " m" : "chưa tính được"}</strong> · tỉ lệ {scaleNote} · trang {plan.page}/{plan.page_count}{main.layer && ` · lớp ${main.layer}`}</p>
       {length === null && <p className="msg warning" role="alert">Chưa xác định được tỉ lệ. Nhập mẫu số tỉ lệ ghi trên bản vẽ vào ô "Tỉ lệ 1:" rồi bấm Đọc lại.{applied.trace && !flat?.paper && " Ảnh chụp thường không còn đúng tỉ lệ ghi trên bản vẽ: hãy chọn hai điểm trên bản đồ ở dưới rồi tính tỉ lệ từ đó."}</p>}
+      {length !== null && !fromPoints && plan.unsized_image && <p className="msg warning" role="alert" data-testid="unsized">Ảnh không ghi khổ giấy thật nên tỉ lệ in trên bản vẽ thường ra chiều dài sai. Hãy chọn hai điểm trên bản đồ ở dưới rồi bấm Tính tỉ lệ từ hai điểm này.</p>}
       <div className="pdf-table"><table data-testid="pdf-elements"><thead><tr><th>#</th><th>Yếu tố</th><th>Dài (m)</th><th>R đo (m)</th><th>R ghi (m)</th><th>Lệch R</th></tr></thead>
         <tbody>{main.elements.map((e, i) => <tr key={i}><td>{i + 1}</td>
           <td><i className={"pdf-key " + e.type}/>{e.type === "line" ? "Thẳng" : e.dir === "left" ? "Cung trái" : "Cung phải"}</td>
@@ -290,8 +291,8 @@ export function PdfPlan({ id, file, onFile, flat, onFlat, anchors, onAnchors, on
       <div className="pdf-points">
         <PointInput label="1. Điểm đầu tuyến" value={anchors[0]} onPoint={p => onAnchors([p, ...anchors.slice(1)])}/>
         {anchors.length > 0 && <PointInput label="2. Hướng về cuối tuyến" value={anchors[1]} onPoint={p => onAnchors([anchors[0], p])}/>}</div>
-      {applied.trace && anchors.length === 2 && (length === null || fromPoints) && <button type="button" className={length === null || movedPoints ? "p" : "s"} disabled={reading} onClick={guessScale}>
-        {length === null ? "Tính tỉ lệ từ hai điểm này" : "Tính lại tỉ lệ từ hai điểm này"}</button>}
+      {applied.trace && anchors.length === 2 && (length === null || fromPoints || plan.unsized_image) && <button type="button" className={!fromPoints || movedPoints ? "p" : "s"} disabled={reading} onClick={guessScale}>
+        {!fromPoints ? "Tính tỉ lệ từ hai điểm này" : "Tính lại tỉ lệ từ hai điểm này"}</button>}
       {placed && movedPoints ? <p className="msg warning" role="alert" data-testid="pdf-distance">Hai điểm trên bản đồ đã đổi nhưng tỉ lệ vẫn tính từ hai điểm cũ. Hãy bấm Tính lại tỉ lệ.</p> : placed && fromPoints ? <p className="pdf-check" data-testid="pdf-distance">Tỉ lệ đang tính từ hai điểm trên bản đồ, nên không có gì để đối chiếu. Chọn lệch bao nhiêu thì chiều dài và bán kính sai bấy nhiêu.</p> : placed && <p className="pdf-check" data-testid="pdf-distance">Hai điểm chọn cách nhau <strong>{fmt(placed.picked, 1)} m</strong>, đầu và cuối tuyến theo bản vẽ cách nhau <strong>{fmt(placed.drawn, 1)} m</strong>.
         Chênh <strong>{signed(placed.picked - placed.drawn, 1)} m ({signed((placed.picked - placed.drawn) / placed.drawn * 100, 1)}%)</strong>. Tuyến giữ đúng chiều dài bản vẽ. Nếu đã bấm đúng hai đầu tuyến mà vẫn chênh nhiều, hãy xem lại tỉ lệ.</p>}
 
