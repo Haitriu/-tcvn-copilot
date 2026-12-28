@@ -5,6 +5,7 @@ umask 077
 export PYTHONPATH="$PWD/backend" ENV=dev LLM_PROVIDER=fake EMBEDDER=auto PERSONAL_AI=1
 # Lần đầu, hoặc sau khi lấy mã mới: cài đúng phiên bản thư viện đã khóa.
 command -v uv >/dev/null || { echo "Cần cài uv trước: https://docs.astral.sh/uv/"; exit 1; }
+echo "Đang kiểm tra thư viện…"
 uv sync --frozen --quiet
 if [[ ! -e frontend/node_modules/.package-lock.json || frontend/package-lock.json -nt frontend/node_modules/.package-lock.json ]]; then
     (cd frontend && npm ci --no-audit --no-fund)

@@ -12,4 +12,4 @@ if ! command -v tesseract > /dev/null; then
         || echo "Chưa cài được Tesseract, bỏ qua văn bản dạng quét."
 fi
 uv sync --frozen --quiet --python 3.12
-(cd frontend && npm ci --no-audit --no-fund --silent)
+(cd frontend && npm ci --no-audit --no-fund --loglevel=error)
