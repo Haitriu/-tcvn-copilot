@@ -9,6 +9,12 @@ Hệ thống chạy trên máy của GitHub (GitHub Codespaces) bằng tài kho�
 3. Một trang có nhiều ô chữ nhỏ hiện ra. Chờ tới khi phần dưới hiện **ĐÃ SẴN SÀNG**, rồi chạm vào địa chỉ `https://….app.github.dev`. Nếu trình duyệt hỏi mở cửa sổ mới thì cho phép.
 4. GitHub có thể hỏi có tiếp tục không, bấm **Continue**. Đăng nhập bằng tài khoản `demo` và mật khẩu in ngay dưới địa chỉ.
 
+**Không thấy ĐÃ SẴN SÀNG?** Chạm vào ô dưới cùng (Terminal), gõ lệnh này rồi Enter. Lệnh tự cài phần còn thiếu, mở hệ thống và in địa chỉ. Chạy lại lúc nào cũng được:
+
+```bash
+git pull; bash .devcontainer/dia-chi.sh
+```
+
 ## Dùng thử
 
 - **Duyệt bản vẽ**, bấm **Mở mẫu** ở mẫu cầu vượt: một ngón để xoay, hai ngón để dịch và thu phóng.
